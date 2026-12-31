@@ -114,7 +114,7 @@ private:
         QHash<QString, bool> itemEnabled;      /* "<scene uuid>/<item id>" */
         QHash<QString, bool> itemLocked;
         QHash<QString, QPair<bool, double>> audio; /* source id: muted, volume dB */
-        bool streaming = false, recording = false, replay = false;
+        bool streaming = false, recording = false, recordPaused = false, replay = false, virtualCamera = false;
         QHash<QString, QString> saved; /* replay output id: last saved file */
         int transitionMs = 0;
         QString transition; /* its name */

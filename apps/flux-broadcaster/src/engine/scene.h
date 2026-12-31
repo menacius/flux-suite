@@ -42,7 +42,18 @@ struct CanvasInfo {
     std::uint32_t height = 1920;
 };
 
-enum class LayerScaling { Bilinear, Fsr };
+enum class LayerScaling { Bilinear, Point, Bicubic, Lanczos, Area, Fsr, Count };
+
+/* Stable ids, as below; unknown ones are Bilinear. */
+inline constexpr const char *kLayerScalingIds[] = {"bilinear", "point", "bicubic", "lanczos", "area", "fsr"};
+inline const char *layer_scaling_id(LayerScaling scaling) { return kLayerScalingIds[static_cast<int>(scaling)]; }
+inline LayerScaling layer_scaling_from_id(const std::string &id)
+{
+    for (int i = 0; i < static_cast<int>(LayerScaling::Count); ++i)
+        if (id == kLayerScalingIds[i])
+            return static_cast<LayerScaling>(i);
+    return LayerScaling::Bilinear;
+}
 
 /* How a layer is mixed with what is under it, OBS's blending modes, in linear
  * light (as the canvas is). */
@@ -97,8 +108,9 @@ struct LayerTransform {
      * rectangle was set for, so that a source that changes size keeps its
      * scale, as in OBS; 0: not known, the rectangle stays as it is. */
     float forWidth = 0, forHeight = 0;
-    /* How it is scaled up when drawn larger than the source: bilinear, or
-     * FSR 1 (edge-adaptive upscale, then sharpening by fsrSharpness, 0..1). */
+    /* How it is scaled: bilinear (as drawn); point, bicubic, Lanczos or area,
+     * OBS's scale filtering, up and down; or FSR 1 where drawn larger than the
+     * source (edge-adaptive upscale, then sharpening by fsrSharpness, 0..1). */
     LayerScaling scaling = LayerScaling::Bilinear;
     float fsrSharpness = 0.9f;
 };
@@ -398,10 +410,12 @@ struct ActiveTransition {
      * and then cut in; or cut at the point and then faded in. */
     enum class AudioFade { Own, OutThenIn, Crossfade, OutThenCut, CutThenIn };
     AudioFade audioFade = AudioFade::Own;
-    /* Stinger: the share of its time that its sound takes from out to in,
-     * around the point (half before it and half after; all before it for
-     * OutThenCut, all after it for CutThenIn). 0: the whole transition. */
-    float audioShare = 0;
+    /* Stinger, as shares of its time: how long after its start the sound that
+     * leaves is silent (faded until then, or cut there), and how long before
+     * its video's end the sound that comes stops being silent (faded in from
+     * there to the end, or cut in there). A crossfade runs between the two.
+     * 0: that side is as without it, by the transition point. */
+    float audioIn = 0, audioOut = 0;
     /* Stinger with a track matte (OBS's): the scenes mix by the matte's
      * brightness instead of cutting at the point (which is then the sound's
      * only). Horizontal: the stinger on the left of the video, the matte on

@@ -37,6 +37,7 @@ FluxWindow {
         { k: "browser", icon: "source-browser", label: qsTr("Browser"), name: qsTr("Browser") },
         { k: "color", icon: "source-color", label: qsTr("Color Source"), name: qsTr("Color Source") },
         { k: "display", icon: "source-display", label: qsTr("Display Capture"), name: qsTr("Display Capture") },
+        { k: "game_capture", icon: "source-game", label: qsTr("Game Capture"), name: qsTr("Game Capture") },
         { k: "title", icon: "source-title", label: qsTr("Graphic"), name: qsTr("Graphic") },
         { k: "image", icon: "source-image", label: qsTr("Image"), name: qsTr("Image") },
         { k: "media", icon: "source-media", label: qsTr("Media Source"), name: qsTr("Media Source") },
@@ -60,7 +61,7 @@ FluxWindow {
     readonly property bool pluginKind: kind.startsWith("plugin:")
     readonly property bool listKind: pluginKind
                                      || ["audio_app", "audio_input", "audio_output", "display", "title", "ndi",
-                                         "camera", "virtual_set", "window"].indexOf(kind) >= 0
+                                         "camera", "virtual_set", "window", "game_capture"].indexOf(kind) >= 0
     /* Graphics that are virtual sets are chosen with the virtual sets; their
      * ids are told apart from the built-in sets' by "title:". */
     function isSet(title) { return !!title.meta && title.meta.typeIcon === "title-type-virtual-set" }
@@ -607,7 +608,7 @@ FluxWindow {
                         FormField {
                             id: pathField
                             Layout.fillWidth: true
-                            placeholderText: win.kind === "browser" ? "https://" : win.kind === "media" ? qsTr("File, or srt://host:9000") : qsTr("Image file")
+                            placeholderText: win.kind === "browser" ? "https://" : win.kind === "media" ? qsTr("File, or srt://host:9000, rist://@:5000") : qsTr("Image file")
                             font.family: Theme.monoFamily
                             font.pixelSize: Theme.smallFontSize
                             onTextChanged: win.suggest()

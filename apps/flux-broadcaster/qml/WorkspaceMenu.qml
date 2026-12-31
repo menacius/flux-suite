@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import Flux.Broadcaster
 
 /* The header's menu for scene collections or profiles (kind), as in OBS:
- * pick one to switch to it; new, duplicate, rename, remove, import, export.
+ * pick one to switch to it; new (its wizard), duplicate, rename, remove, import, export.
  * A scene collection is the scenes and sources, with their media, audio
  * channels and hotkeys; a profile the video (canvas size and frame rate),
  * the outputs and the monitoring device. The collection's menu also opens
@@ -18,11 +18,14 @@ Popup {
     readonly property string current: collection ? Workspace.collection : Workspace.profile
     readonly property bool fixed: collection ? Workspace.collectionFixed : Workspace.profileFixed
 
-    /* "", or the name being entered: "new", "duplicate", "rename"; or "remove" to confirm. */
+    /* "", or the name being entered: "duplicate", "rename"; or "remove" to confirm. */
     property string action: ""
     property string removing: ""
     signal transitionTableRequested()
     signal switcherRequested()
+    signal obsImportRequested()
+    signal createRequested(string kind)
+    signal missingFilesRequested()
 
     padding: 6
     width: 300
@@ -39,8 +42,7 @@ Popup {
     function accept() {
         const name = nameField.text.trim()
         if (problem.text !== "") return
-        if (action === "new") Workspace.create(kind, name)
-        else if (action === "duplicate") Workspace.duplicate(kind, name)
+        if (action === "duplicate") Workspace.duplicate(kind, name)
         else if (action === "rename") Workspace.rename(kind, name)
         action = ""
         close()
@@ -131,16 +133,15 @@ Popup {
             }
         }
 
-        /* Naming: new, duplicate, rename. */
+        /* Naming: duplicate, rename. */
         Column {
-            visible: menu.action === "new" || menu.action === "duplicate" || menu.action === "rename"
+            visible: menu.action === "duplicate" || menu.action === "rename"
             width: menu.width - 12
             spacing: 4
             topPadding: 6
             Text {
                 leftPadding: 8
-                text: menu.action === "new" ? (menu.collection ? qsTr("New scene collection") : qsTr("New profile"))
-                    : menu.action === "duplicate" ? qsTr("Duplicate “%1” as").arg(menu.current)
+                text: menu.action === "duplicate" ? qsTr("Duplicate “%1” as").arg(menu.current)
                     : qsTr("Rename “%1”").arg(menu.current)
                 color: Theme.text
                 font.family: Theme.fontFamily
@@ -193,7 +194,7 @@ Popup {
             enabled: !menu.fixed
             iconName: "add"
             label: qsTr("New…")
-            onClicked: menu.begin("new")
+            onClicked: { menu.close(); menu.createRequested(menu.kind) }
         }
         SelectableRow {
             width: menu.width - 12
@@ -215,6 +216,19 @@ Popup {
             iconName: "file-import"
             label: qsTr("Import…")
             onClicked: { menu.close(); importDialog.open() }
+        }
+        SelectableRow {
+            visible: menu.collection
+            width: menu.width - 12
+            iconName: "search"
+            label: qsTr("Missing files…")
+            onClicked: { menu.close(); menu.missingFilesRequested() }
+        }
+        SelectableRow {
+            width: menu.width - 12
+            iconName: "file-import"
+            label: qsTr("Import from OBS Studio…")
+            onClicked: { menu.close(); menu.obsImportRequested() }
         }
         SelectableRow {
             width: menu.width - 12

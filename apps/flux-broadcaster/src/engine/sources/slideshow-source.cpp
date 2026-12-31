@@ -175,14 +175,15 @@ bool SlideshowSource::addToGraph(SourceFrameContext &frame, SourcePicture &pictu
         return false;
     const double now = frame.timeSeconds;
     /* Paused, the time of the one showing stands still. */
-    if (m_paused)
+    const bool paused = m_paused || sources_held();
+    if (paused)
         m_shownAt += now - m_frameAt;
     m_frameAt = now;
 
     if (m_jump && !m_pending.valid())
         request(*m_jump);
 
-    const bool due = !m_hasPicture || m_jump || (!m_paused && now - m_shownAt >= m_settings.intervalSeconds);
+    const bool due = !m_hasPicture || m_jump || (!paused && now - m_shownAt >= m_settings.intervalSeconds);
     const bool last = m_position + 1 >= m_order.size();
     const bool stays = m_hasPicture && !m_jump && last && !m_settings.loop;
 

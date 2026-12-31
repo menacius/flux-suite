@@ -1,0 +1,78 @@
+# Blender 4.2.14 LTS MTL File: 'None'
+# www.blender.org
+
+newmtl Brass
+Kd 0.720000 0.500000 0.240000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 3
+Pr 0.280000
+Pm 1.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+
+newmtl Cream_Fabric
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd ../textures/fabric_cream.jpg
+map_Pr ../textures/fabric_cream_roughness.jpg
+map_Bump -bm 0.500000 ../textures/fabric_cream_normal.jpg
+
+newmtl Green_Glaze
+Kd 0.045000 0.100000 0.075000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.160000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+
+newmtl Linen_Shade
+Kd 0.800000 0.700000 0.550000
+Ks 0.500000 0.500000 0.500000
+Ke 1.150000 0.644000 0.287500
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.950000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+
+newmtl Warm_Bulb
+Kd 0.900000 0.800000 0.600000
+Ks 0.500000 0.500000 0.500000
+Ke 6.000000 3.960000 2.040000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.400000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000

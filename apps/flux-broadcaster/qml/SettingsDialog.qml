@@ -13,6 +13,8 @@ FluxWindow {
     escapeCloses: !Hotkeys.capturing
     onClosed: Hotkeys.cancelCapture()
     signal resetLayoutRequested()
+    signal restartRequested(bool safe)
+    signal setupRequested()
     signal sourceSettingsRequested(int source)
 
     title: qsTr("Settings")
@@ -26,10 +28,13 @@ FluxWindow {
 
     property int page: 0
     property int projectorTab: 0
+    signal multiviewRequested()
+    signal outputSettingsRequested(string id)
     /* In the order of the pages in the StackLayout below. */
     readonly property var pages: [
         { key: "general", icon: "settings", label: qsTr("General") },
         { key: "connection", icon: "stream", label: qsTr("Connection") },
+        { key: "accounts", icon: "user-circle", label: qsTr("Accounts") },
         { key: "appearance", icon: "palette", label: qsTr("Appearance") },
         { key: "video", icon: "canvas-main", label: qsTr("Video") },
         { key: "3d", icon: "source-virtual-set", label: qsTr("3D") },
@@ -153,6 +158,12 @@ FluxWindow {
         onAccepted: AppSettings.setValue("recordFolder", decodeURIComponent(selectedFolder.toString().replace(/^file:\/{3}/, "")))
     }
 
+    FolderDialog {
+        id: screenshotDialog
+        title: qsTr("Folder for screenshots")
+        onAccepted: AppSettings.setValue("screenshotFolder", decodeURIComponent(selectedFolder.toString().replace(/^file:\/{3}/, "")))
+    }
+
     windowContent: RowLayout {
         spacing: 0
 
@@ -252,10 +263,52 @@ FluxWindow {
                         onToggled: (on) => AppSettings.setValue("startMaximized", on)
                     }
                     Toggle {
+                        text: qsTr("Full screen takes the other windows too")
+                        hint: qsTr("When the main window goes full screen, the windows of docks do as well, each on its own screen; leaving it puts them back.")
+                        checked: dialog.values.fullScreenDockWindows === true
+                        onToggled: (on) => AppSettings.setValue("fullScreenDockWindows", on)
+                    }
+                    Toggle {
+                        text: qsTr("Date and time in the status bar")
+                        checked: dialog.values.statusClock === true
+                        onToggled: (on) => AppSettings.setValue("statusClock", on)
+                    }
+                    Choices {
+                        visible: dialog.values.statusClock === true
+                        options: [{ value: false, label: qsTr("Always") }, { value: true, label: qsTr("Only in full screen") }]
+                        current: dialog.values.statusClockFullScreenOnly === true
+                        onChosen: (value) => AppSettings.setValue("statusClockFullScreenOnly", value)
+                    }
+                    Toggle {
                         text: qsTr("Never let the computer sleep")
                         hint: qsTr("While Flux Broadcaster runs, the computer does not go to sleep by itself and the screens stay on. Sleep chosen by hand still works.")
                         checked: dialog.values.keepAwake === true
                         onToggled: (on) => AppSettings.setValue("keepAwake", on)
+                    }
+                    Divider {}
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Label { text: qsTr("Setup wizard") }
+                        Hint { text: qsTr("The questions of the first start again: video, stream, recording, sound and scenes. It starts from what you have now.") }
+                        FluxButton { text: qsTr("Run the wizard…"); iconName: "star"; compact: true
+                                     onClicked: dialog.setupRequested() }
+                    }
+                    Divider {}
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Label { text: qsTr("Safe mode") }
+                        Hint {
+                            text: fluxSafeMode
+                                  ? qsTr("Flux Broadcaster is in safe mode: plugins, VST3 effects and browser docks are off.")
+                                  : qsTr("Starts without plugins, VST3 effects and browser docks, to find which one causes trouble. Nothing is removed.")
+                        }
+                        FluxButton {
+                            text: fluxSafeMode ? qsTr("Restart normally") : qsTr("Restart in safe mode")
+                            iconName: "refresh"; compact: true
+                            onClicked: dialog.restartRequested(!fluxSafeMode)
+                        }
                     }
                     Divider {}
                     ColumnLayout {
@@ -323,6 +376,21 @@ FluxWindow {
                         }
                         Hint { text: qsTr("Outputs you already have keep their own folder (their settings).") }
                     }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Label { text: qsTr("Folder for screenshots") }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Field {
+                                Layout.fillWidth: true
+                                readOnly: true
+                                text: EngineController.screenshotFolder(dialog.values.screenshotFolder || "").replace(/\//g, "\\")
+                            }
+                            FluxButton { text: qsTr("Browse…"); compact: true; onClicked: screenshotDialog.open() }
+                        }
+                    }
                     Divider {}
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -347,6 +415,7 @@ FluxWindow {
                         onToggled: (on) => AppSettings.setValue("reconnect", on)
                     }
                     NumberField {
+                        wheelNeedsFocus: true
                         enabledEdit: connectionPage.reconnects
                         label: qsTr("Wait before each attempt")
                         suffix: qsTr("s"); from: 1; to: 60
@@ -354,6 +423,7 @@ FluxWindow {
                         onCommitted: (v) => AppSettings.setValue("reconnectDelay", Math.round(v))
                     }
                     NumberField {
+                        wheelNeedsFocus: true
                         enabledEdit: connectionPage.reconnects
                         label: qsTr("Attempts in a row (0: no limit)")
                         from: 0; to: 1000
@@ -361,6 +431,7 @@ FluxWindow {
                         onCommitted: (v) => AppSettings.setValue("reconnectAttempts", Math.round(v))
                     }
                     NumberField {
+                        wheelNeedsFocus: true
                         label: qsTr("Lost after this long without an answer")
                         suffix: qsTr("s"); from: 3; to: 60
                         value: dialog.values.reconnectTimeout
@@ -376,11 +447,39 @@ FluxWindow {
                         onToggled: (on) => AppSettings.setValue("reconnectOnPoor", on)
                     }
                     NumberField {
+                        wheelNeedsFocus: true
                         enabledEdit: connectionPage.reconnects && dialog.values.reconnectOnPoor === true
                         label: qsTr("After being poor for")
                         suffix: qsTr("s"); from: 15; to: 600
                         value: dialog.values.reconnectPoorSeconds
                         onCommitted: (v) => AppSettings.setValue("reconnectPoorSeconds", Math.round(v))
+                    }
+                    Item { Layout.fillHeight: true }
+                }
+
+                /* Accounts */
+                ColumnLayout {
+                    id: accountsPage
+                    spacing: 14
+                    property int tab: 0
+                    Heading { text: qsTr("Accounts") }
+                    Where { text: qsTr("Kept with the profile “%1”: another profile has accounts of its own.").arg(Workspace.profile) }
+                    FormTabs {
+                        labels: [qsTr("Installed"), qsTr("Get more")]
+                        current: accountsPage.tab
+                        controlled: true
+                        onPicked: (index) => accountsPage.tab = index
+                    }
+                    AccountsView {
+                        visible: accountsPage.tab === 0
+                        Layout.fillWidth: true
+                        onGetMore: accountsPage.tab = 1
+                        onOutputAdded: (id) => dialog.outputSettingsRequested(id)
+                    }
+                    ContentList {
+                        visible: accountsPage.tab === 1
+                        Layout.fillWidth: true
+                        type: "connector"
                     }
                     Item { Layout.fillHeight: true }
                 }
@@ -566,7 +665,7 @@ FluxWindow {
                 ColumnLayout {
                     spacing: 14
                     Heading { text: qsTr("Video") }
-                    Where { text: qsTr("The main canvas, kept with the scene collection “%1”. Further canvases (a vertical one) are added above the monitors.").arg(Workspace.collection) }
+                    Where { text: qsTr("The main canvas and the frame rate, kept with the profile “%1”. Further canvases (a vertical one) are added above the monitors and kept with the scene collection.").arg(Workspace.profile) }
                     Label { text: qsTr("Canvas size") }
                     Choices {
                         options: [
@@ -751,6 +850,15 @@ FluxWindow {
                                      onClicked: EngineController.addGlobalAudio("audio_input", "", "") }
                     }
                     Item { Layout.preferredHeight: 6 }
+                    NumberField {
+                        wheelNeedsFocus: true
+                        label: qsTr("Clear the mixer's peaks after")
+                        suffix: qsTr("s"); from: 0; to: 3600
+                        value: dialog.values.peakClearSeconds
+                        onCommitted: (v) => AppSettings.setValue("peakClearSeconds", Math.round(v))
+                    }
+                    Hint { text: qsTr("The red mark of a channel that peaked goes out by itself, so long after its last peak. 0: only with a click on it, which always works too.") }
+                    Item { Layout.preferredHeight: 6 }
                     Label { text: qsTr("Monitoring devices") }
                     Where { text: qsTr("Monitoring is kept with the profile “%1”. The same list is under the headphones button of the audio mixer.").arg(Workspace.profile) }
                     MonitorDevices { Layout.fillWidth: true }
@@ -771,6 +879,18 @@ FluxWindow {
                                                                     : qsTr("Monitoring: %1").arg(OutputController.monitorStatus)
                     }
                     Hint { text: qsTr("Each source's monitoring and devices are under its headphones in the mixer and in its audio settings; the master and the preview play on the first device. Audio is 48 kHz stereo.") }
+                    Item { Layout.preferredHeight: 6 }
+                    Label { text: qsTr("Virtual camera sound") }
+                    SettingChoice {
+                        iconName: "audio-desktop"
+                        Layout.fillWidth: true
+                        /* The first of the list is the default device: not offered. */
+                        options: [{id: "", label: qsTr("Only the camera's own audio device")}].concat(
+                                     OutputController.audioDevices("desktop").slice(1).map(d => ({id: d.id, label: d.name})))
+                        value: OutputController.virtualCameraOutput
+                        onChosen: (id) => OutputController.virtualCameraOutput = id
+                    }
+                    Hint { text: qsTr("The virtual camera sends the master. Programs that read DirectShow devices find it as “Flux Broadcaster Virtual Camera Audio”. Zoom, Teams, Discord and browsers only take a microphone: install a virtual audio cable, choose its input here and its output as the microphone there.") }
                     Item { Layout.fillHeight: true }
                 }
 
@@ -813,6 +933,8 @@ FluxWindow {
                                      Layout.alignment: Qt.AlignTop }
                     }
                     ScrollView {
+                        /* With nothing of its own to scroll, the wheel is the page's. */
+                        wheelEnabled: contentHeight > availableHeight + 1
                         id: devicesScroll
                         Layout.fillWidth: true
                         Layout.fillHeight: true
@@ -938,7 +1060,7 @@ FluxWindow {
                         live: dialog.visible && dialog.page === dialog.pageOf("projectors")
                     }
                     FormTabs {
-                        labels: [qsTr("Timers"), qsTr("Options")]
+                        labels: [qsTr("Timers"), qsTr("Multiview"), qsTr("Options")]
                         current: dialog.projectorTab
                         controlled: true
                         onPicked: (index) => {
@@ -948,7 +1070,12 @@ FluxWindow {
                     }
                     Divider {}
                     ScrollView {
+                        /* With nothing of its own to scroll, the wheel is the page's. */
+                        wheelEnabled: contentHeight > availableHeight + 1
                         id: projectorScroll
+                        /* As tall as the tab shown, not the longest one. */
+                        contentHeight: projectorTabs.height
+                        Layout.preferredHeight: contentHeight
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true
@@ -956,11 +1083,14 @@ FluxWindow {
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
                         StackLayout {
+                            id: projectorTabs
                             width: projectorScroll.availableWidth - 12
                             /* The shown tab's height, not the longest one's. */
-                            height: currentIndex === 0 ? timersTab.implicitHeight : optionsTab.implicitHeight
+                            height: currentIndex === 0 ? timersTab.implicitHeight
+                                    : currentIndex === 1 ? multiviewTab.implicitHeight : optionsTab.implicitHeight
                             currentIndex: dialog.projectorTab
                             TimersSettings { id: timersTab }
+                            MultiviewSettings { id: multiviewTab; onOpenRequested: dialog.multiviewRequested() }
                             ColumnLayout {
                                 id: optionsTab
                                 spacing: 14
@@ -1029,6 +1159,8 @@ FluxWindow {
                     }
                     Divider {}
                     ScrollView {
+                        /* With nothing of its own to scroll, the wheel is the page's. */
+                        wheelEnabled: contentHeight > availableHeight + 1
                         id: prompterScroll
                         Layout.fillWidth: true
                         Layout.fillHeight: true
@@ -1296,6 +1428,8 @@ FluxWindow {
                     Divider { visible: pluginsPage.log !== "" }
                     Label { visible: pluginsPage.log !== ""; text: qsTr("Log") }
                     ScrollView {
+                        /* With nothing of its own to scroll, the wheel is the page's. */
+                        wheelEnabled: contentHeight > availableHeight + 1
                         visible: pluginsPage.log !== ""
                         Layout.fillWidth: true
                         Layout.fillHeight: true

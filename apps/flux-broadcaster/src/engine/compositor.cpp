@@ -1,5 +1,6 @@
 #include "compositor.h"
 
+#include "nvidia-vfx.h"
 #include "plugins/video-filters.h"
 
 #include "luma-wipes.h"
@@ -70,30 +71,28 @@ TransitionLevels transition_levels(const ActiveTransition &transition, double pr
     /* As the picture moves: Swipe and Slide are eased. */
     const float t = transition_picture(transition.kind, progress);
     const float point = std::clamp(float(transition_point(transition)), 0.0001f, 0.9999f);
-    float from = 0.0f, to = 1.0f;
-    const bool timed = stinger && transition.audioShare > 0.0f;
-    if (timed) {
-        const bool oneSided = fade == Fade::OutThenCut || fade == Fade::CutThenIn;
-        const float side = oneSided ? transition.audioShare : transition.audioShare * 0.5f;
-        from = std::max(from, point - side);
-        to = std::min(to, point + side);
-    }
+    const bool timedIn = stinger && transition.audioIn > 0.0f, timedOut = stinger && transition.audioOut > 0.0f;
+    const bool timed = timedIn || timedOut;
+    /* When what leaves is silent, and when what comes starts and is all there. */
+    const float end = timedOut ? std::clamp(transition.videoEnd, 0.0001f, 1.0f) : 1.0f;
+    const float silent = timedIn ? std::min(transition.audioIn, 1.0f) : point;
+    const float back = timedOut ? std::max(end - transition.audioOut, 0.0f) : point;
     const auto across = [t](float a, float b) { return std::clamp((t - a) / std::max(b - a, 1e-6f), 0.0f, 1.0f); };
-    const bool past = t >= point;
 
     TransitionLevels levels;
     if (fade == Fade::Crossfade) {
-        levels.in = across(from, to);
+        const float from = timedIn ? silent : 0.0f;
+        levels.in = across(from, std::max(from, timedOut ? back : 1.0f));
         levels.out = 1.0f - levels.in;
     } else {
         /* Through a colour, as OBS's mix_a and mix_b. */
         const float c = transition.colorPoint;
-        levels.out = fade == Fade::CutThenIn ? (past ? 0.0f : 1.0f)
+        levels.out = fade == Fade::CutThenIn ? (t >= silent ? 0.0f : 1.0f)
                      : color                 ? (1.0f - t) * (1.0f - obs_smoothstep(0.0f, c, t))
-                                             : 1.0f - across(from, point);
-        levels.in = fade == Fade::OutThenCut ? (past ? 1.0f : 0.0f)
+                                             : 1.0f - across(0.0f, silent);
+        levels.in = fade == Fade::OutThenCut ? (t >= back ? 1.0f : 0.0f)
                     : color                  ? t * obs_smoothstep(c, 1.0f, t)
-                                             : across(point, to);
+                                             : across(back, end);
     }
     levels.both = timed ? std::min(1.0f, levels.out + levels.in) : 1.0f;
     return levels;
@@ -128,7 +127,7 @@ DrawConstants layer_constants(const Canvas &canvas, const LayerTransform &t, con
     k.uvRect[3] = 1.0f - t.cropBottom / sh;
     if (t.flipH)
         std::swap(k.uvRect[0], k.uvRect[2]);
-    if (t.flipV)
+    if (t.flipV != picture.flipped)
         std::swap(k.uvRect[1], k.uvRect[3]);
     k.params[0] = std::clamp(t.opacity, 0.0f, 1.0f);
     k.params[3] = W / H;
@@ -136,6 +135,43 @@ DrawConstants layer_constants(const Canvas &canvas, const LayerTransform &t, con
     k.color[1] = toneMapHdr ? 1.0f : 0.0f;
     k.color[2] = picture.layout == PixelLayout::Nv12 ? float(picture.yuv) : picture.peak;
     return k;
+}
+
+/* A layer whose effects draw outside its picture: the quad grows by the
+ * margin on each side that is not cropped, and reads the larger texture. */
+void spread_layer(const Canvas &canvas, LayerTransform t, const SourcePicture &of, SourcePicture &picture,
+                  DrawConstants &constants, bool toneMapHdr)
+{
+    const float sw = float(std::max(1u, of.width)), sh = float(std::max(1u, of.height));
+    const float u0 = t.cropLeft / sw, u1 = 1.0f - t.cropRight / sw;
+    const float v0 = t.cropTop / sh, v1 = 1.0f - t.cropBottom / sh;
+    if (u1 - u0 <= 0.0f || v1 - v0 <= 0.0f)
+        return;
+    const float left = t.cropLeft <= 0.0f ? of.spreadX : 0.0f, right = t.cropRight <= 0.0f ? of.spreadX : 0.0f;
+    const float top = t.cropTop <= 0.0f ? of.spreadY : 0.0f, bottom = t.cropBottom <= 0.0f ? of.spreadY : 0.0f;
+    /* The same on the screen: a flipped picture's margins change sides. */
+    const float perU = t.width / (u1 - u0), perV = t.height / (v1 - v0);
+    const float toLeft = (t.flipH ? right : left) * perU, toRight = (t.flipH ? left : right) * perU;
+    const float up = (t.flipV ? bottom : top) * perV, down = (t.flipV ? top : bottom) * perV;
+    const float angle = t.rotation * kPi / 180.0f, c = std::cos(angle), s = std::sin(angle);
+    const float dx = (toRight - toLeft) * 0.5f, dy = (down - up) * 0.5f;
+    const float cx = t.x + t.width * 0.5f + c * dx - s * dy, cy = t.y + t.height * 0.5f + s * dx + c * dy;
+    t.width += toLeft + toRight;
+    t.height += up + down;
+    t.x = cx - t.width * 0.5f;
+    t.y = cy - t.height * 0.5f;
+    constants = layer_constants(canvas, t, of, toneMapHdr);
+    const float wide = 1.0f + 2.0f * of.spreadX, high = 1.0f + 2.0f * of.spreadY;
+    float *uv = constants.uvRect;
+    uv[0] = (u0 - left + of.spreadX) / wide;
+    uv[2] = (u1 + right + of.spreadX) / wide;
+    uv[1] = (v0 - top + of.spreadY) / high;
+    uv[3] = (v1 + bottom + of.spreadY) / high;
+    if (t.flipH)
+        std::swap(uv[0], uv[2]);
+    if (t.flipV)
+        std::swap(uv[1], uv[3]);
+    picture.texture = of.spread;
 }
 
 DrawConstants full_target()
@@ -565,6 +601,8 @@ SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePi
     if (input.layout != PixelLayout::Linear) {
         const RGHandle decoded = frame.graph.createTexture(desc, name + " decoded");
         DrawConstants k = full_target();
+        if (input.flipped)
+            std::swap(k.uvRect[1], k.uvRect[3]);
         k.color[0] = input.scale;
         k.color[1] = toneMapHdr ? 1.0f : 0.0f;
         k.color[2] = input.layout == PixelLayout::Nv12 ? float(input.yuv) : input.peak;
@@ -595,9 +633,25 @@ SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePi
         current = decoded;
     }
 
+    /* What effects draw outside the source's picture (a shadow) has a margin
+     * around it, which only the layer shows. */
+    const bool spreads = owner.starts_with("source:");
+    std::uint32_t padX = 0, padY = 0;
+    int place = -1;
     for (const VideoFilter &filter : filters) {
+        ++place;
         if (!filter.enabled)
             continue;
+        if (filter.kind.starts_with("nvidia_")) {
+            const std::uint32_t before = desc.width;
+            current = applyNvidiaFilter(frame, filter, current, desc, name,
+                                        owner + "#" + std::to_string(place));
+            if (desc.width != before) { /* super resolved: the margin with it */
+                padX = std::uint32_t(std::uint64_t(padX) * desc.width / before);
+                padY = std::uint32_t(std::uint64_t(padY) * desc.width / before);
+            }
+            continue;
+        }
         if (VideoEffects::handles(filter.kind)) {
             if (!m_effects)
                 m_effects = m_effectsMaking.valid() ? m_effectsMaking.get()
@@ -605,7 +659,23 @@ SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePi
             RGHandle mask;
             if (filter.kind == "dynamic_mask")
                 mask = maskPicture(frame, SourceId(filter.value("source", 0.0)), toneMapHdr);
-            current = m_effects->apply(frame.graph, filter, current, desc, name, mask);
+            if (spreads) {
+                auto [x, y] = VideoEffects::spread(filter, desc.width - 2 * padX, desc.height - 2 * padY, padX, padY);
+                /* Within what a texture can be. */
+                x = std::min(x, (16384 - (desc.width - 2 * padX)) / 2);
+                y = std::min(y, (16384 - (desc.height - 2 * padY)) / 2);
+                if (x > padX || y > padY) {
+                    x = std::max(x, padX);
+                    y = std::max(y, padY);
+                    desc.width += 2 * (x - padX);
+                    desc.height += 2 * (y - padY);
+                    current = m_effects->window(frame.graph, current, desc, -int(x - padX), -int(y - padY),
+                                                name + " margin");
+                    padX = x;
+                    padY = y;
+                }
+            }
+            current = m_effects->apply(frame.graph, filter, current, desc, name, mask, padX, padY);
             continue;
         }
         ID3D12Resource *lutTexture = nullptr;
@@ -649,7 +719,76 @@ SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePi
     result.format = kCanvasFormat;
     result.width = input.width;
     result.height = input.height;
+    if (padX || padY) {
+        const RGTextureDesc inner{desc.width - 2 * padX, desc.height - 2 * padY, kCanvasFormat};
+        result.spread = current;
+        result.spreadX = float(padX) / float(inner.width);
+        result.spreadY = float(padY) / float(inner.height);
+        /* Built only if something reads it. */
+        result.texture = m_effects->window(frame.graph, current, inner, int(padX), int(padY), name + " without margin");
+    }
     return result;
+}
+
+RGHandle Compositor::applyNvidiaFilter(SourceFrameContext &frame, const VideoFilter &filter, RGHandle from,
+                                       RGTextureDesc &desc, const std::string &name, const std::string &key)
+{
+    using Kind = NvidiaVideoEffects::Kind;
+    const CompositorPipelines &pipelines = frame.pipelines;
+    const int choice = int(filter.value("mode", 0.0));
+    Kind kind = Kind::ArtifactReduction;
+    float scale = 1.0f;
+    int mode = choice;
+    if (filter.kind == "nvidia_background") {
+        kind = filter.value("effect", 0.0) > 0.5 ? Kind::BlurBackground : Kind::RemoveBackground;
+    } else if (filter.kind == "nvidia_denoise") {
+        kind = Kind::Denoise;
+    } else if (filter.kind == "nvidia_upscale") {
+        kind = Kind::SuperResolution;
+        static constexpr float kScales[] = {4.0f / 3.0f, 1.5f, 2.0f, 3.0f, 4.0f};
+        scale = kScales[std::clamp(int(filter.value("factor", 1.0)), 0, 4)];
+    } else if (filter.kind != "nvidia_cleanup") {
+        return from;
+    }
+    const NvidiaVideoEffects::Request request = NvidiaVideoEffects::instance().update(
+        frame.context, frame.graph, key, kind, std::clamp(mode, 0, 1), scale,
+        float(filter.value("strength", 0.5)), desc.width, desc.height);
+
+    if (request.picture.valid()) {
+        const RGHandle picture = request.picture;
+        frame.graph.addPass(name + " to NVIDIA", [from, picture, &pipelines](PassContext &pass) {
+            ID3D12GraphicsCommandList *list = pass.list();
+            bind_target(pass, picture, pipelines);
+            list->SetPipelineState(pipelines.get(Pipeline::MonitorAlpha));
+            list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter,
+                                                 pass.srvTable({pass.srv(from), pass.srv(from)}));
+            const DrawConstants k = full_target();
+            list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter, sizeof(DrawConstants) / 4,
+                                                &k, 0);
+            list->DrawInstanced(4, 1, 0, 0);
+        }).read(from).write(picture);
+    }
+    if (!request.result.valid())
+        return from; /* as it is until the first result */
+
+    /* Back into canvas units; a super resolved picture stays that large. */
+    desc.width = request.resultDesc.width;
+    desc.height = request.resultDesc.height;
+    const RGHandle next = frame.graph.createTexture(desc, name + " " + filter.kind);
+    const RGHandle result = request.result;
+    frame.graph.addPass(name + " from NVIDIA", [result, next, &pipelines](PassContext &pass) {
+        ID3D12GraphicsCommandList *list = pass.list();
+        bind_target(pass, next, pipelines);
+        list->SetPipelineState(pipelines.get(Pipeline::DecodeRgba));
+        list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter,
+                                             pass.srvTable({pass.srv(result), pass.srv(result)}));
+        DrawConstants k = full_target();
+        k.color[0] = 1.0f;
+        list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter, sizeof(DrawConstants) / 4,
+                                            &k, 0);
+        list->DrawInstanced(4, 1, 0, 0);
+    }).read(result).write(next);
+    return next;
 }
 
 RGHandle Compositor::maskPicture(SourceFrameContext &frame, SourceId id, bool toneMapHdr)
@@ -674,7 +813,9 @@ const SourcePicture *Compositor::shown(SourceFrameContext &frame, SourceId id, c
     if (!raw || !m_state)
         return raw;
     const auto filters = m_state->sourceFilters.find(id);
-    if (filters == m_state->sourceFilters.end() || !has_enabled(filters->second))
+    const bool none = filters == m_state->sourceFilters.end() || !has_enabled(filters->second);
+    /* A bottom-up picture is turned over before anything takes it as it is. */
+    if (none && !raw->flipped)
         return raw;
     /* Only HDR pictures differ between SDR and HDR canvases. */
     const bool key = raw->layout == PixelLayout::ScRgb && toneMapHdr;
@@ -682,7 +823,9 @@ const SourcePicture *Compositor::shown(SourceFrameContext &frame, SourceId id, c
     if (found == m_filtered.end())
         found = m_filtered
                     .emplace(std::pair{id, key},
-                             applyFilters(frame, *raw, filters->second, toneMapHdr, "Source " + std::to_string(id),
+                             applyFilters(frame, *raw,
+                                          none ? std::vector<VideoFilter>{} : filters->second, toneMapHdr,
+                                          "Source " + std::to_string(id),
                                           "source:" + std::to_string(id)))
                     .first;
     return found->second ? &*found->second : nullptr;
@@ -697,18 +840,59 @@ const SourcePicture *Compositor::upscaled(SourceFrameContext &frame, SourceId id
     const float w = std::max(1.0f, float(input.width) - x0 - std::max(0.0f, t.cropRight));
     const float h = std::max(1.0f, float(input.height) - y0 - std::max(0.0f, t.cropBottom));
     const float sharpness = std::exp2(-2.0f * (1.0f - std::clamp(t.fsrSharpness, 0.0f, 1.0f)));
-    char key[160];
-    std::snprintf(key, sizeof key, "%llu %d %u %u %g %g %g %g %g", static_cast<unsigned long long>(id),
-                  input.layout == PixelLayout::ScRgb && toneMapHdr ? 1 : 0, width, height, x0, y0, w, h, sharpness);
+    const bool fsr = t.scaling == LayerScaling::Fsr;
+    char key[180];
+    std::snprintf(key, sizeof key, "%llu %d %d %u %u %g %g %g %g %g", static_cast<unsigned long long>(id),
+                  int(t.scaling), input.layout == PixelLayout::ScRgb && toneMapHdr ? 1 : 0, width, height, x0, y0, w,
+                  h, fsr ? sharpness : 0.0f);
     if (const auto found = m_upscaled.find(key); found != m_upscaled.end())
         return &found->second;
 
-    const std::string name = "Source " + std::to_string(id) + " FSR";
+    const std::string name = "Source " + std::to_string(id) + (fsr ? " FSR" : " scale");
     /* Into canvas units first (filters already did it). */
     const SourcePicture linear = input.layout == PixelLayout::Linear ? input
                                                                      : applyFilters(frame, input, {}, toneMapHdr, name, {});
     const CompositorPipelines &pipelines = frame.pipelines;
     const RGTextureDesc desc{width, height, kCanvasFormat};
+    if (!fsr) {
+        /* Across (into a picture as wide as written, as high as the part
+         * read), then down. */
+        const float cx = std::floor(x0), cy = std::floor(y0), cw = std::round(w), ch = std::round(h);
+        const RGHandle across = frame.graph.createTexture({width, std::uint32_t(ch), kCanvasFormat}, name + " across");
+        const RGHandle done = frame.graph.createTexture(desc, name + " down");
+        const RGHandle source = linear.texture;
+        for (int pass = 0; pass < 2; ++pass) {
+            DrawConstants k = full_target();
+            k.uvRect[0] = cx;
+            k.uvRect[1] = pass ? 0.0f : cy;
+            k.uvRect[2] = cw;
+            k.uvRect[3] = ch;
+            k.params[0] = float(width);
+            k.params[1] = float(height);
+            k.params[2] = float(pass);
+            k.color[3] = float(int(t.scaling)); /* 1 point .. 4 area */
+            const RGHandle from = pass ? across : source, to = pass ? done : across;
+            frame.graph.addPass(name + (pass ? " down" : " across"), [from, to, k, &pipelines](PassContext &context) {
+                ID3D12GraphicsCommandList *list = context.list();
+                bind_target(context, to, pipelines);
+                list->SetPipelineState(pipelines.get(Pipeline::Resample));
+                ID3D12Resource *texture = context.resource(from);
+                const DXGI_FORMAT format = context.desc(from).format;
+                list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter,
+                                                     context.srvTable({{texture, format, 0}, {texture, format, 0}}));
+                list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter,
+                                                    sizeof(DrawConstants) / 4, &k, 0);
+                list->DrawInstanced(4, 1, 0, 0);
+            }).read(from).write(to);
+        }
+        SourcePicture result;
+        result.texture = done;
+        result.layout = PixelLayout::Linear;
+        result.format = kCanvasFormat;
+        result.width = width;
+        result.height = height;
+        return &m_upscaled.emplace(key, result).first->second;
+    }
     const RGHandle easu = frame.graph.createTexture(desc, name + " EASU");
     const RGHandle rcas = frame.graph.createTexture(desc, name + " RCAS");
 
@@ -830,7 +1014,7 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
                                transform.cropBottom == 0;
             const float sx = placed.width / W, sy = placed.height / H;
             if (layer->blend == LayerBlend::Normal && progress >= 1.0 && transform.opacity >= 0.999f && whole && !transform.flipH && !transform.flipV &&
-                std::fmod(transform.rotation, 360.0f) == 0.0f && transform.scaling != LayerScaling::Fsr &&
+                std::fmod(transform.rotation, 360.0f) == 0.0f && transform.scaling == LayerScaling::Bilinear &&
                 sx > 0 && sy > 0 && std::abs(sx - sy) <= 0.001f * std::max(sx, sy)) {
                 if (group != open)
                     closeGroup();
@@ -855,9 +1039,10 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
             }
             /* The texture at the size the canvas shows at (whole, the crop
              * left out shows larger), in steps of 16 pixels; the full size
-             * while it moves, or for FSR, which reads it by the pixel. */
+             * while it moves, or for FSR and the scale filters, which read
+             * it by the pixel. */
             float shows = 1.0f;
-            if (progress >= 1.0 && transform.scaling != LayerScaling::Fsr) {
+            if (progress >= 1.0 && transform.scaling == LayerScaling::Bilinear) {
                 const float cropW = std::max(1.0f, W - transform.cropLeft - transform.cropRight);
                 const float cropH = std::max(1.0f, H - transform.cropTop - transform.cropBottom);
                 shows = std::min(1.0f, std::max(std::abs(placed.width) / cropW, std::abs(placed.height) / cropH));
@@ -890,6 +1075,8 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
         std::vector<Draw> &out = group ? grouped : draws;
         const auto layerDraw = [&](const SourcePicture &of, const LayerTransform &at) {
             Draw draw{of, layer_constants(targetSize, at, of, toneMapHdr)};
+            if (of.spread.valid())
+                spread_layer(targetSize, at, of, draw.picture, draw.constants, toneMapHdr);
             draw.blend = layer->blend;
             draw.constants.color[3] = CompositorPipelines::blend_output(layer->blend);
             return draw;
@@ -915,14 +1102,17 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
             out.push_back(layerDraw(*pic, placed));
             continue;
         }
-        /* FSR 1 where the layer is drawn larger than its (cropped) picture. */
-        if (transform.scaling == LayerScaling::Fsr) {
+        /* FSR 1 where the layer is drawn larger than its (cropped) picture; the
+         * scale filters wherever it is drawn at another size. */
+        if (transform.scaling != LayerScaling::Bilinear && !pic->spread.valid()) {
             const std::uint32_t w = std::uint32_t(std::lround(std::abs(placed.width)));
             const std::uint32_t h = std::uint32_t(std::lround(std::abs(placed.height)));
             const float cropW = float(pic->width) - transform.cropLeft - transform.cropRight;
             const float cropH = float(pic->height) - transform.cropTop - transform.cropBottom;
             if (w >= 1 && h >= 1 && w <= 8192 && h <= 8192 && cropW >= 1 && cropH >= 1 &&
-                (float(w) > cropW * 1.01f || float(h) > cropH * 1.01f)) {
+                (transform.scaling == LayerScaling::Fsr
+                     ? float(w) > cropW * 1.01f || float(h) > cropH * 1.01f
+                     : std::abs(float(w) - cropW) > 0.5f || std::abs(float(h) - cropH) > 0.5f)) {
                 if (const SourcePicture *up = upscaled(frame, layer->pictured(), *pic, transform, w, h, toneMapHdr)) {
                     placed.cropLeft = placed.cropTop = placed.cropRight = placed.cropBottom = 0;
                     out.push_back(layerDraw(*up, placed));

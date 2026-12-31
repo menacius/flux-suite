@@ -1,5 +1,6 @@
 #include "engine.h"
 
+#include "nvidia-vfx.h"
 #include "plugins/video-filters.h"
 
 #include "media/media-clock.h"
@@ -8,6 +9,7 @@
 #include "sources/audio-source.h"
 #include "sources/camera-source.h"
 #include "sources/generator-sources.h"
+#include "sources/game-capture-source.h"
 #include "sources/graphics-capture-source.h"
 #include "sources/image-source.h"
 #include "sources/virtual-set-source.h"
@@ -68,6 +70,7 @@ Engine::~Engine()
     stop();
     m_context->waitForGpu();
     PluginVideoFilters::instance().clear();
+    NvidiaVideoEffects::instance().clear();
     {
         std::lock_guard lock(m_reaperMutex);
         m_reaperStop = true;
@@ -124,9 +127,54 @@ void Engine::setVideoSinks(std::vector<std::shared_ptr<media::VideoFrameSink>> s
 
 namespace {
 
+/* "#RRGGBB" or "#AARRGGBB". */
+std::uint32_t argb(const std::string &text, std::uint32_t fallback)
+{
+    if ((text.size() != 7 && text.size() != 9) || text[0] != '#')
+        return fallback;
+    const std::uint32_t value = std::uint32_t(std::strtoul(text.c_str() + 1, nullptr, 16));
+    return text.size() == 7 ? value | 0xFF000000u : value;
+}
+
+/* Keys: subtitle...; see the source settings window. */
+SubtitleSettings subtitle_settings(const SourceSettings &settings)
+{
+    SubtitleSettings s;
+    const auto flag = [&](const char *key, bool fallback) { return setting(settings, key, fallback ? "1" : "0") == "1"; };
+    const auto number = [&](const char *key, double fallback) {
+        const std::string value = setting(settings, key);
+        return value.empty() ? fallback : std::atof(value.c_str());
+    };
+    s.show = flag("subtitles", true);
+    s.autoLoad = flag("subtitleAuto", true);
+    s.file = setting(settings, "subtitleFile");
+    s.encoding = setting(settings, "subtitleEncoding", "auto");
+    s.embedded = flag("subtitleEmbedded", true);
+    s.track = std::max(0, int(number("subtitleTrack", 0)));
+    s.font = setting(settings, "subtitleFont", "Arial");
+    s.size = number("subtitleSize", s.size);
+    s.bold = flag("subtitleBold", false);
+    s.italic = flag("subtitleItalic", false);
+    s.color = argb(setting(settings, "subtitleColor"), s.color);
+    s.outlineColor = argb(setting(settings, "subtitleOutlineColor"), s.outlineColor);
+    s.outline = number("subtitleOutline", s.outline);
+    s.shadow = flag("subtitleShadow", false);
+    s.box = flag("subtitleBox", false);
+    s.boxColor = argb(setting(settings, "subtitleBoxColor"), s.boxColor);
+    s.vertical = setting(settings, "subtitleVertical", "bottom");
+    s.align = setting(settings, "subtitleAlign", "center");
+    s.marginV = number("subtitleMarginV", s.marginV);
+    s.marginH = number("subtitleMarginH", s.marginH);
+    s.lineSpacing = number("subtitleLineSpacing", 1.0);
+    s.delay = number("subtitleDelayMs", 0) / 1000.0;
+    s.fileStyles = flag("subtitleFileStyles", true);
+    return s;
+}
+
 MediaSettings media_settings(const SourceSettings &settings)
 {
     MediaSettings media;
+    media.subtitles = subtitle_settings(settings);
     media.path = setting(settings, "path");
     media.loop = setting(settings, "loop", "1") == "1";
     media.hardware = setting(settings, "hardware", "1") == "1";
@@ -143,6 +191,12 @@ MediaSettings media_settings(const SourceSettings &settings)
                   : start == "transition" ? MediaStart::AfterTransition
                                           : MediaStart::Always;
     media.bufferSeconds = std::atof(setting(settings, "bufferMs", "200").c_str()) / 1000.0;
+    media.speed = std::atof(setting(settings, "speed", "100").c_str()) / 100.0;
+    media.keepPitch = setting(settings, "keepPitch", "1") == "1";
+    const std::string blend = setting(settings, "frameBlend", "off");
+    media.frameBlend = blend == "blend"    ? FrameBlend::Blend
+                       : blend == "smooth" ? FrameBlend::Smooth
+                                           : FrameBlend::Off;
     media.in = std::atof(setting(settings, "in", "0").c_str());
     media.out = std::atof(setting(settings, "out", "0").c_str());
     /* The playlist: one entry a line; two or more make one. An entry that
@@ -180,6 +234,7 @@ MediaSettings media_settings(const SourceSettings &settings)
     media.playlistMode = mode == "once"      ? PlaylistMode::Once
                          : mode == "shuffle" ? PlaylistMode::Shuffle
                          : mode == "repeat"  ? PlaylistMode::RepeatOne
+                         : mode == "manual"  ? PlaylistMode::Manual
                                              : PlaylistMode::Loop;
     return media;
 }
@@ -382,6 +437,11 @@ SourceId Engine::createSource(SourceKind kind, const SourceSettings &settings, s
                                                              setting(settings, "cursor", "1") == "1",
                                                              setting(settings, "captureFormat", "auto"),
                                                              setting(settings, "audio", "1") == "1");
+            break;
+        case SourceKind::GameCapture:
+            source = std::make_shared<GameCaptureSource>(bridge(), setting(settings, "target"),
+                                                         setting(settings, "compatible", "1") == "1",
+                                                         setting(settings, "audio", "1") == "1", canvas().fps);
             break;
         case SourceKind::Camera:
             source = std::make_shared<CameraSource>(*m_context, camera_settings(settings));
@@ -798,6 +858,7 @@ void Engine::updateOnAir(const RenderState &state, double time)
                 projected.merge(inScene);
         }
     }
+    const bool waits = sources_held();
     for (const auto &[id, source] : m_sources) {
         if (!source)
             continue;
@@ -814,13 +875,14 @@ void Engine::updateOnAir(const RenderState &state, double time)
             source->setInUse(true);
             continue;
         }
-        source->presence()->program.set(time, std::max(moving ? level(out, in) : in ? 1.0f : 0.0f,
-                                                       held ? key->second : 0.0f) * (1.0f - state.black(time)));
+        source->presence()->program.set(time, waits ? 0.0f
+                                                    : std::max(moving ? level(out, in) : in ? 1.0f : 0.0f,
+                                                               held ? key->second : 0.0f) * (1.0f - state.black(time)));
         const bool cued = preview.count(id) > 0, cuedNext = previewNext.count(id) > 0;
-        source->presence()->preview.set(time, swaps ? level(cued, cuedNext) : cued ? 1.0f : 0.0f);
+        source->presence()->preview.set(time, waits ? 0.0f : swaps ? level(cued, cuedNext) : cued ? 1.0f : 0.0f);
         /* What leaves goes on until it is gone: its sound goes out with the
          * transition. */
-        source->setOnAir(held || out || (in && !moving) ? OnAir::On : in ? entering : OnAir::Off, time);
+        source->setOnAir(waits ? OnAir::Off : held || out || (in && !moving) ? OnAir::On : in ? entering : OnAir::Off, time);
         const bool pictured = drawn.count(id) || !elsewhere.count(id);
         source->setInUse((pictured && (held || in || out || cued || cuedNext ||
                                        projected.count(id) > 0)) ||
@@ -1500,6 +1562,48 @@ void Engine::copyToReadback(ID3D12GraphicsCommandList *list, const ThumbSlot &sl
     list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
 }
 
+void Engine::takeScreenshot(EngineOutput output, std::function<void(SceneThumbnail &&)> done)
+{
+    std::lock_guard lock(m_shotMutex);
+    m_shotsWanted[std::size_t(output)].push_back(std::move(done));
+}
+
+std::vector<const Engine::ThumbSlot *> Engine::addScreenshotPasses(RenderGraph &graph,
+                                                                  const Compositor::Targets &targets)
+{
+    std::vector<const ThumbSlot *> used;
+    std::lock_guard lock(m_shotMutex);
+    for (std::size_t i = 0; i < m_shots.size(); ++i) {
+        Shot &shot = m_shots[i];
+        if (shot.slot.pending || m_shotsWanted[i].empty() ||
+            !ensureReadback(shot.slot, m_ringWidth, m_ringHeight, L"Flux Broadcaster screenshot"))
+            continue;
+        const RGHandle target = graph.importTexture(shot.slot.texture.Get(), {m_ringWidth, m_ringHeight, kSdrFormat},
+                                                    D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                                                    "Screenshot");
+        /* Without studio mode the preview is the program. */
+        addMonitorPass(graph, i == 1 && targets.preview.valid() ? targets.preview : targets.program, target);
+        shot.done = std::move(m_shotsWanted[i]);
+        m_shotsWanted[i].clear();
+        used.push_back(&shot.slot);
+    }
+    return used;
+}
+
+void Engine::collectScreenshots()
+{
+    for (Shot &shot : m_shots) {
+        if (!shot.slot.pending || m_context->completedFrameValue() < shot.slot.fence)
+            continue;
+        SceneThumbnail picture;
+        if (!readBack(shot.slot, picture))
+            picture = {};
+        for (std::size_t i = 0; i < shot.done.size(); ++i)
+            shot.done[i](i + 1 < shot.done.size() ? SceneThumbnail(picture) : std::move(picture));
+        shot.done.clear();
+    }
+}
+
 void Engine::setThumbnailInterval(double seconds)
 {
     m_thumbInterval = seconds < 0.0 ? -1.0 : seconds;
@@ -1661,6 +1765,7 @@ void Engine::renderFrame(const RenderState &state, double time)
         }
     }
     collectThumbnails(state);
+    collectScreenshots();
     {
         std::lock_guard lock(m_ringMutex);
         const std::uint64_t interfaceDone = m_interfaceFence->GetCompletedValue();
@@ -1714,6 +1819,7 @@ void Engine::renderFrame(const RenderState &state, double time)
         return found == sources.end() ? nullptr : found->second.get();
     };
     PluginVideoFilters::instance().beginFrame(*m_context, state);
+    NvidiaVideoEffects::instance().beginFrame(*m_context);
     m_compositor.beginFrame(state);
     /* The monitors are SDR: HDR sources are tone mapped in this canvas. */
     m_compositor.buildCanvas(frame, state, view, targets, m_ringWidth, m_ringHeight, lookup, true);
@@ -1723,6 +1829,7 @@ void Engine::renderFrame(const RenderState &state, double time)
         addMonitorPass(graph, targets.preview, previewMonitor);
     ThumbSlot *thumbSlot = addThumbnailPass(graph, frame, state, view, lookup);
     const std::vector<ThumbSlot *> previewSlots = addSourcePreviewPasses(graph, frame, sources, lookup);
+    const std::vector<const ThumbSlot *> shotSlots = addScreenshotPasses(graph, targets);
     VirtualSetSource::warmViews(frame);
     const std::vector<ProjectorDraw> projected = dueProjectors(state, time);
 
@@ -1861,7 +1968,10 @@ void Engine::renderFrame(const RenderState &state, double time)
         copyToReadback(list, *thumbSlot);
     for (const ThumbSlot *used : previewSlots)
         copyToReadback(list, *used);
+    for (const ThumbSlot *used : shotSlots)
+        copyToReadback(list, *used);
     PluginVideoFilters::instance().record(list);
+    NvidiaVideoEffects::instance().record(list);
 
     m_context->endGpuTimer(list);
     const std::uint64_t fence = m_context->endFrame();
@@ -1872,7 +1982,14 @@ void Engine::renderFrame(const RenderState &state, double time)
         used->fence = fence;
         used->pending = true;
     }
+    for (Shot &shot : m_shots)
+        for (const ThumbSlot *used : shotSlots)
+            if (used == &shot.slot) {
+                shot.slot.fence = fence;
+                shot.slot.pending = true;
+            }
     PluginVideoFilters::instance().submitted(fence);
+    NvidiaVideoEffects::instance().submitted(fence);
     for (const auto &[signal, value] : frame.afterSubmit)
         m_context->queue()->Signal(signal.Get(), value);
     m_pool->endFrame(fence);

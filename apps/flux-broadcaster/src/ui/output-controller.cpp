@@ -1,4 +1,7 @@
 #include "output-controller.h"
+#include "../engine/media/vst3-host.h"
+#include "file-name.h"
+#include "engine/media/remux.h"
 #include "engine/media/connection-quality.h"
 #include "language.h"
 #include "engine/media/media-clock.h"
@@ -9,6 +12,8 @@
 #include "workspace.h"
 #include "engine/engine.h"
 
+#include <QGuiApplication>
+#include <QWindow>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -28,6 +33,7 @@
 #include <dpapi.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 
@@ -88,16 +94,6 @@ QString legacy_label(const QString &kind)
     return OutputController::tr("Mic/Aux");
 }
 
-bool same_filters(const std::vector<media::AudioFilterSpec> &a, const std::vector<media::AudioFilterSpec> &b)
-{
-    if (a.size() != b.size())
-        return false;
-    for (std::size_t i = 0; i < a.size(); ++i)
-        if (a[i].kind != b[i].kind || a[i].enabled != b[i].enabled || a[i].values != b[i].values)
-            return false;
-    return true;
-}
-
 OutputKind output_kind(const QString &kind)
 {
     if (kind == QLatin1String("record"))
@@ -128,6 +124,11 @@ QString encode_letter(int index)
 
 namespace {
 OutputController *g_outputs = nullptr;
+}
+
+QString OutputController::protectSecret(const QString &text)
+{
+    return protect(text);
 }
 
 OutputController *OutputController::create(QQmlEngine *, QJSEngine *)
@@ -163,11 +164,17 @@ OutputController::OutputController(QObject *parent) : QObject(parent)
     connect(EngineController::instance(), &EngineController::audioSourcesChanged, &m_channelTimer,
             qOverload<>(&QTimer::start));
     load();
+    m_manager->mixer().setMasterFilters(m_masterFilters);
     applyChannels();
 
+    m_remuxPool.setMaxThreadCount(1);
     m_statusTimer.setInterval(250);
     connect(&m_statusTimer, &QTimer::timeout, this, &OutputController::pollStatus);
     m_statusTimer.start();
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
+        keepVstStates();
+        media::vst3_shutdown();
+    });
 
     m_levelTimer.setInterval(33);
     connect(&m_levelTimer, &QTimer::timeout, this, &OutputController::updateLevels);
@@ -238,6 +245,8 @@ OutputController::~OutputController()
     m_manager.reset();
     if (g_outputs == this)
         g_outputs = nullptr;
+    /* The files just finished may still be being remuxed. */
+    m_remuxPool.waitForDone();
 }
 
 /* ---- settings file ---- */
@@ -287,7 +296,9 @@ void OutputController::loadVersion1(const QJsonObject &root)
     stream.secret = unprotect(s.value(QStringLiteral("keyProtected")).toString());
     if (stream.secret.isEmpty())
         stream.secret = s.value(QStringLiteral("key")).toString();
-    stream.protocol = stream.server.startsWith(QLatin1String("srt://")) ? QStringLiteral("srt") : QStringLiteral("rtmp");
+    stream.protocol = stream.server.startsWith(QLatin1String("srt://"))    ? QStringLiteral("srt")
+                      : stream.server.startsWith(QLatin1String("rist://")) ? QStringLiteral("rist")
+                                                                           : QStringLiteral("rtmp");
     apply(stream);
     Output record = makeOutput(QStringLiteral("record"));
     const QJsonObject r = root.value(QStringLiteral("record")).toObject();
@@ -297,14 +308,17 @@ void OutputController::loadVersion1(const QJsonObject &root)
     m_outputs = {stream, record};
 }
 
-void OutputController::load()
+void OutputController::load(bool switched)
 {
     QFile file(settingsPath());
     if (!file.open(QIODevice::ReadOnly)) {
         /* First run: what a streamer usually wants. */
         m_outputs.push_back(makeOutput(QStringLiteral("stream")));
         m_outputs.push_back(makeOutput(QStringLiteral("record")));
-        adoptLegacyChannels({}, true);
+        /* Not for another new profile: the collection's sound is its own,
+         * and a microphone must not come on by itself. */
+        if (!switched)
+            adoptLegacyChannels({}, true);
         return;
     }
     const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
@@ -343,7 +357,17 @@ void OutputController::load()
             output.audioBitrate = o.value(QStringLiteral("audioBitrate")).toInt(output.audioBitrate);
             output.encoder = o.value(QStringLiteral("encoder")).toString(output.encoder);
             output.gpu = o.value(QStringLiteral("gpu")).toString();
-            output.audioTrack = std::clamp(o.value(QStringLiteral("audioTrack")).toInt(1), 1, media::kAudioTracks);
+            /* Before several could be chosen: one, "audioTrack". */
+            const int single = std::clamp(o.value(QStringLiteral("audioTrack")).toInt(1), 1, media::kAudioTracks);
+            output.audioTracks = o.value(QStringLiteral("audioTracks")).toInt(1 << (single - 1)) &
+                                 int(media::kAllAudioTracks);
+            if (!output.audioTracks)
+                output.audioTracks = 1;
+            output.fileName = o.value(QStringLiteral("fileName")).toString();
+            output.splitMinutes = std::max(0, o.value(QStringLiteral("splitMinutes")).toInt());
+            output.splitMegabytes = std::max(0, o.value(QStringLiteral("splitMegabytes")).toInt());
+            output.remux = o.value(QStringLiteral("remux")).toBool();
+            output.delaySeconds = std::clamp(o.value(QStringLiteral("delaySeconds")).toInt(), 0, 900);
             output.profile = o.value(QStringLiteral("encodingProfile")).toString();
             m_outputs.push_back(std::move(output));
         }
@@ -368,8 +392,10 @@ void OutputController::load()
                         audio.value(QStringLiteral("monitorDevice")).toString()});
     m_monitors = std::move(kept);
     m_monitorMaster = audio.value(QStringLiteral("monitorMaster")).toBool(false);
+    m_virtualCameraOutput = audio.value(QStringLiteral("virtualCameraOutput")).toString();
     m_monitorPreview = audio.value(QStringLiteral("monitorPreview")).toBool(false);
     m_masterVolumeDb = std::clamp(audio.value(QStringLiteral("masterVolumeDb")).toDouble(0.0), -60.0, 12.0);
+    m_masterFilters = audio_filters_from_json(audio.value(QStringLiteral("masterFilters")).toArray());
 }
 
 void OutputController::save()
@@ -401,7 +427,12 @@ void OutputController::save()
             {QStringLiteral("preset"), o.preset},
             {QStringLiteral("keyframeSeconds"), o.keyframeSeconds},
             {QStringLiteral("audioBitrate"), o.audioBitrate},
-            {QStringLiteral("audioTrack"), o.audioTrack},
+            {QStringLiteral("audioTracks"), o.audioTracks},
+            {QStringLiteral("fileName"), o.fileName},
+            {QStringLiteral("splitMinutes"), o.splitMinutes},
+            {QStringLiteral("splitMegabytes"), o.splitMegabytes},
+            {QStringLiteral("remux"), o.remux},
+            {QStringLiteral("delaySeconds"), o.delaySeconds},
             {QStringLiteral("encodingProfile"), o.profile},
             {QStringLiteral("encoder"), o.encoder},
             {QStringLiteral("gpu"), o.gpu},
@@ -419,7 +450,9 @@ void OutputController::save()
         {QStringLiteral("audio"), QJsonObject{{QStringLiteral("monitorDevice"), monitorDevice()},
                                               {QStringLiteral("monitors"), monitors},
                                               {QStringLiteral("monitorMaster"), m_monitorMaster},
+                                              {QStringLiteral("virtualCameraOutput"), m_virtualCameraOutput},
                                               {QStringLiteral("masterVolumeDb"), m_masterVolumeDb},
+                                              {QStringLiteral("masterFilters"), audio_filters_to_json(m_masterFilters)},
                                               {QStringLiteral("monitorPreview"), m_monitorPreview}}},
     };
 
@@ -515,7 +548,12 @@ QVariantList OutputController::outputs() const
             {QStringLiteral("preset"), o.preset},
             {QStringLiteral("keyframeSeconds"), o.keyframeSeconds},
             {QStringLiteral("audioBitrate"), o.audioBitrate},
-            {QStringLiteral("audioTrack"), o.audioTrack},
+            {QStringLiteral("audioTracks"), o.audioTracks},
+            {QStringLiteral("fileName"), o.fileName},
+            {QStringLiteral("splitMinutes"), o.splitMinutes},
+            {QStringLiteral("splitMegabytes"), o.splitMegabytes},
+            {QStringLiteral("remux"), o.remux},
+            {QStringLiteral("delaySeconds"), o.delaySeconds},
             {QStringLiteral("profile"), profileOf(o, profiles)},
             {QStringLiteral("encoder"), o.encoder},
             {QStringLiteral("gpu"), o.gpu},
@@ -531,7 +569,7 @@ QString OutputController::stateName(const media::OutputStatus &status) const
         return QStringLiteral("off");
     switch (status.stats.state) {
     case media::MuxerState::Connecting: return QStringLiteral("connecting");
-    case media::MuxerState::Active: return QStringLiteral("live");
+    case media::MuxerState::Active: return status.paused ? QStringLiteral("paused") : QStringLiteral("live");
     case media::MuxerState::Reconnecting: return QStringLiteral("reconnecting");
     case media::MuxerState::Failed: return QStringLiteral("failed");
     case media::MuxerState::Stopped: return QStringLiteral("off");
@@ -548,7 +586,7 @@ QVariantMap OutputController::status() const
         const media::MuxerStats &stats = status.stats;
         QVariantMap map;
         map[QStringLiteral("state")] = stateName(status);
-        map[QStringLiteral("time")] = clock_text(status.active ? runningSeconds(o.id) : 0);
+        map[QStringLiteral("time")] = clock_text(status.active ? runningSeconds(o.id) - status.pausedSeconds : 0);
         const auto run = m_runs.find(o.id);
         const bool watched = status.active && run != m_runs.end();
         map[QStringLiteral("quality")] = watched ? run->second.quality : -1;
@@ -565,8 +603,10 @@ QVariantMap OutputController::status() const
         map[QStringLiteral("error")] = flux::broadcaster::ui::engineText(QString::fromStdString(stats.error));
         map[QStringLiteral("target")] = targetText(o);
         map[QStringLiteral("lastSaved")] = QFileInfo(QString::fromStdString(status.lastSaved)).fileName();
-        /* What the output carries: its track's loudness (EBU R 128). */
-        const media::Loudness loud = m_manager->mixer().loudness(o.audioTrack - 1);
+        map[QStringLiteral("delayLeft")] = status.active ? int(std::ceil(stats.delayLeft)) : 0;
+        /* What the output carries: its first track's loudness (EBU R 128). */
+        const media::Loudness loud =
+            m_manager->mixer().loudness(std::countr_zero(unsigned(o.audioTracks ? o.audioTracks : 1)));
         map[QStringLiteral("lufsShort")] = loud.shortTerm;
         map[QStringLiteral("lufsIntegrated")] = loud.integrated;
         if (status.encode >= 0 && status.encode < int(encodes.size())) {
@@ -625,6 +665,54 @@ bool OutputController::recording() const
     return std::any_of(m_outputs.begin(), m_outputs.end(), [this](const Output &o) {
         return o.kind == QLatin1String("record") && m_manager->active(o.id.toStdString());
     });
+}
+
+bool OutputController::virtualCamera() const
+{
+    return m_manager->virtualCameraActive();
+}
+
+void OutputController::setVirtualCamera(bool on)
+{
+    if (on) {
+        std::string error;
+        if (!m_manager->startVirtualCamera(error))
+            setError(tr("The virtual camera could not start: %1")
+                         .arg(flux::broadcaster::ui::engineText(QString::fromStdString(error))));
+    } else {
+        m_manager->stopVirtualCamera();
+    }
+    emit statusChanged();
+}
+
+bool OutputController::recordingPaused() const
+{
+    bool any = false;
+    for (const Output &o : m_outputs) {
+        if (o.kind != QLatin1String("record"))
+            continue;
+        const media::OutputStatus status = m_manager->status(o.id.toStdString());
+        if (!status.active)
+            continue;
+        if (!status.paused)
+            return false;
+        any = true;
+    }
+    return any;
+}
+
+void OutputController::setRecordingPaused(bool paused)
+{
+    for (const Output &o : m_outputs)
+        if (o.kind == QLatin1String("record"))
+            m_manager->setPaused(o.id.toStdString(), paused);
+    emit statusChanged();
+}
+
+void OutputController::toggleOutputPause(const QString &id)
+{
+    m_manager->setPaused(id.toStdString(), !m_manager->status(id.toStdString()).paused);
+    emit statusChanged();
 }
 
 bool OutputController::live() const
@@ -715,8 +803,34 @@ void OutputController::watchRun(const Output &output, const media::OutputStatus 
     }
 }
 
+bool OutputController::openVstEditor(const QString &target, double uid, const QString &title)
+{
+    QWindow *window = QGuiApplication::focusWindow();
+    return media::vst3_open_editor(target.section(QLatin1Char(':'), 1, 1).toStdString(), std::uint64_t(uid),
+                                   window ? reinterpret_cast<void *>(window->winId()) : nullptr, title.toStdString());
+}
+
+/* What was changed in plugins' own windows goes into the collection; the
+ * instances of filters removed are let go. */
+void OutputController::keepVstStates()
+{
+    if (EngineController *engine = EngineController::instance())
+        for (const media::Vst3Change &change : media::vst3_take_changes()) {
+            if (change.owner == "master")
+                setMasterFilterState(change.uid, change.state);
+            if (change.owner.rfind("master", 0) == 0)
+                continue; /* "master/...": instances that follow the master's */
+            engine->setAudioFilterState(QString::fromStdString(change.owner).toULongLong(), change.uid, change.state);
+        }
+    media::vst3_collect();
+}
+
 void OutputController::pollStatus()
 {
+    if (++m_vstPolls >= 4) {
+        m_vstPolls = 0;
+        keepVstStates();
+    }
     /* A source shows in the mixer once it is known to have sound. */
     QStringList silent;
     for (const Channel &channel : m_channels) {
@@ -765,6 +879,12 @@ void OutputController::pollStatus()
             continue;
         }
         watchRun(o, status);
+        if (o.namer) {
+            /* A split recording names its next file with what is on then. */
+            o.namer->setValues(fileNameValues(o));
+            if (!status.stats.file.empty() && o.kind == QLatin1String("record") && o.format != QLatin1String("hls"))
+                o.path = QString::fromUtf8(status.stats.file.c_str());
+        }
         /* Surface new output errors once. */
         const QString error = flux::broadcaster::ui::engineText(QString::fromStdString(status.stats.error));
         if (!error.isEmpty() && error != o.lastError) {
@@ -847,7 +967,12 @@ bool OutputController::startOutput(Output &o)
     v.preset = std::clamp(o.preset, 1, 7);
     v.keyframeSeconds = std::clamp(o.keyframeSeconds, 0.5, 10.0);
     config.audioBitrateKbps = std::uint32_t(std::clamp(o.audioBitrate, 64, 320));
-    config.audioTrack = std::clamp(o.audioTrack, 1, media::kAudioTracks) - 1;
+    config.audioTracks = std::uint32_t(o.audioTracks) & media::kAllAudioTracks;
+    if (!config.audioTracks)
+        config.audioTracks = 1;
+    /* RTMP and WHIP carry one audio stream: the lowest of the chosen. */
+    if (o.kind == QLatin1String("stream") && o.protocol != QLatin1String("srt") && o.protocol != QLatin1String("rist"))
+        config.audioTracks &= ~config.audioTracks + 1;
     config.replaySeconds = o.replaySeconds;
 
     if (o.kind == QLatin1String("stream")) {
@@ -859,6 +984,7 @@ bool OutputController::startOutput(Output &o)
         }
         media::MuxerSettings &target = config.target;
         target.network = true;
+        target.delaySeconds = std::clamp(o.delaySeconds, 0, 900);
         const QVariantMap settings = AppSettings::instance()->values();
         target.reconnect = settings.value(QStringLiteral("reconnect")).toBool();
         target.retrySeconds = std::clamp(settings.value(QStringLiteral("reconnectDelay")).toDouble(), 1.0, 60.0);
@@ -874,6 +1000,22 @@ bool OutputController::startOutput(Output &o)
                 url.setQuery(query);
             }
             target.url = url.toString(QUrl::FullyEncoded).toStdString();
+            target.format = "mpegts";
+        } else if (o.protocol == QLatin1String("rist")) {
+            /* The key, when set, is the shared secret: AES-256 unless the
+             * address says otherwise. */
+            QString address = server;
+            if (!key.isEmpty()) {
+                QUrl url(server);
+                QUrlQuery query(url);
+                query.removeQueryItem(QStringLiteral("secret"));
+                query.addQueryItem(QStringLiteral("secret"), QString::fromLatin1(QUrl::toPercentEncoding(key)));
+                if (!query.hasQueryItem(QStringLiteral("aes-type")))
+                    query.addQueryItem(QStringLiteral("aes-type"), QStringLiteral("256"));
+                url.setQuery(query);
+                address = url.toString(QUrl::FullyEncoded);
+            }
+            target.url = address.toStdString();
             target.format = "mpegts";
         } else if (o.protocol == QLatin1String("whip")) {
             target.url = server.toStdString();
@@ -898,12 +1040,16 @@ bool OutputController::startOutput(Output &o)
             return false;
         }
         if (o.kind == QLatin1String("record")) {
-            const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH-mm-ss"));
-            const QString base = QStringLiteral("%1 %2").arg(o.name, stamp);
+            const bool hls = o.format == QLatin1String("hls");
+            const bool mp4 = o.format == QLatin1String("mp4");
             media::MuxerSettings &target = config.target;
-            if (o.format == QLatin1String("hls")) {
-                /* A playlist and its segments in a folder of their own. */
-                const QString folder = QDir(o.folder).filePath(base);
+            /* HLS: a playlist and its segments in a folder of their own. */
+            o.namer = std::make_shared<FileNamer>(o.folder, filePattern(o),
+                                                  hls ? QString() : mp4 ? QStringLiteral(".mp4")
+                                                                        : QStringLiteral(".mkv"));
+            o.namer->setValues(fileNameValues(o));
+            if (hls) {
+                const QString folder = o.namer->next();
                 QDir().mkpath(folder);
                 o.path = QDir(folder).filePath(QStringLiteral("index.m3u8"));
                 target.format = "hls";
@@ -911,9 +1057,13 @@ bool OutputController::startOutput(Output &o)
                 target.options["hls_list_size"] = "0";
                 target.options["hls_segment_type"] = "mpegts";
             } else {
-                const bool mp4 = o.format == QLatin1String("mp4");
-                o.path = QDir(o.folder).filePath(base + (mp4 ? QStringLiteral(".mp4") : QStringLiteral(".mkv")));
+                o.path = o.namer->next();
                 target.format = mp4 ? "mp4" : "matroska";
+                target.splitSeconds = o.splitMinutes * 60.0;
+                target.splitBytes = std::int64_t(o.splitMegabytes) * 1024 * 1024;
+                target.nextUrl = [namer = o.namer] { return namer->next().toUtf8().toStdString(); };
+                if (o.remux && !mp4)
+                    target.fileDone = [this](const std::string &file) { remux(QString::fromUtf8(file.c_str())); };
             }
             target.url = o.path.toUtf8().toStdString(); /* FFmpeg takes UTF-8 paths */
         }
@@ -979,6 +1129,7 @@ void OutputController::toggleKind(const QString &kind)
 void OutputController::stopAll()
 {
     m_manager->stopAll();
+    m_manager->stopVirtualCamera();
     emit statusChanged();
 }
 
@@ -988,16 +1139,95 @@ void OutputController::saveReplay(const QString &id)
     if (!o)
         return;
     const bool mp4 = o->format == QLatin1String("mp4");
-    const QString path = QDir(o->folder).filePath(
-        QStringLiteral("%1 %2.%3")
-            .arg(o->name, QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH-mm-ss")),
-                 mp4 ? QStringLiteral("mp4") : QStringLiteral("mkv")));
+    FileNamer namer(o->folder, filePattern(*o), mp4 ? QStringLiteral(".mp4") : QStringLiteral(".mkv"));
+    namer.setValues(fileNameValues(*o));
     media::MuxerSettings target;
-    target.url = path.toUtf8().toStdString();
+    target.url = namer.next().toUtf8().toStdString();
     target.format = mp4 ? "mp4" : "matroska";
+    if (o->remux && !mp4)
+        target.fileDone = [this](const std::string &file) { remux(QString::fromUtf8(file.c_str())); };
     std::string error;
     if (!m_manager->saveReplay(id.toStdString(), target, error))
         setError(tr("%1: %2").arg(o->name, QString::fromStdString(error)));
+}
+
+QString OutputController::filePattern(const Output &o)
+{
+    return o.fileName.trimmed().isEmpty() ? QStringLiteral("{output} {date} {time}") : o.fileName;
+}
+
+QHash<QString, QString> OutputController::fileNameValues(const Output &o) const
+{
+    QHash<QString, QString> values{{QStringLiteral("output"), o.name},
+                                   {QStringLiteral("profile"), Workspace::instance()->profile()},
+                                   {QStringLiteral("collection"), Workspace::instance()->collection()},
+                                   {QStringLiteral("fps"), QString::number(canvasFps())}};
+    EngineController *engine = EngineController::instance();
+    if (!engine)
+        return values;
+    const QVariantList scenes = engine->scenes();
+    const int program = engine->programIndex();
+    if (program >= 0 && program < scenes.size())
+        values.insert(QStringLiteral("scene"), scenes[program].toMap().value(QStringLiteral("name")).toString());
+    const auto size = o.width > 0 && o.height > 0 ? std::pair{o.width, o.height} : sourceSize(o);
+    values.insert(QStringLiteral("resolution"), QStringLiteral("%1x%2").arg(size.first).arg(size.second));
+    /* {Graphic.Field}: that field of the graphic's row last taken;
+     * {Graphic}: its first field. */
+    for (const QVariant &item : engine->graphics()) {
+        const QVariantMap graphic = item.toMap();
+        const QString name = graphic.value(QStringLiteral("name")).toString().trimmed().toLower();
+        const QVariantList rows = graphic.value(QStringLiteral("cells")).toList();
+        const QStringList columns = graphic.value(QStringLiteral("columns")).toStringList();
+        if (name.isEmpty() || rows.isEmpty())
+            continue;
+        const int row = std::clamp(graphic.value(QStringLiteral("row")).toInt(), 0, int(rows.size()) - 1);
+        const QVariantList cells = rows[row].toList();
+        for (qsizetype i = 0; i < cells.size() && i < columns.size(); ++i)
+            values.insert(name + QLatin1Char('.') + columns[i].trimmed().toLower(), cells[i].toString());
+        if (!cells.isEmpty())
+            values.insert(name, cells.first().toString());
+    }
+    return values;
+}
+
+QString OutputController::fileNamePreview(const QString &id, const QString &pattern) const
+{
+    const Output *o = find(id);
+    if (!o)
+        return {};
+    Output shown = *o;
+    shown.fileName = pattern;
+    QHash<QString, QString> values = fileNameValues(shown);
+    values.insert(QStringLiteral("part"), QStringLiteral("1"));
+    return expand_file_name(filePattern(shown), values, QDateTime::currentDateTime());
+}
+
+/* Safe from any thread (the muxers' when a file is complete). */
+void OutputController::remux(const QString &path)
+{
+    m_remuxPool.start([this, path] {
+        const QFileInfo file(path);
+        const QString base = file.dir().filePath(file.completeBaseName());
+        QString target = base + QStringLiteral(".mp4");
+        for (int n = 2; QFile::exists(target); ++n)
+            target = QStringLiteral("%1 (%2).mp4").arg(base).arg(n);
+        std::string error;
+        const bool ok = media::remux_to_mp4(path.toUtf8().toStdString(), target.toUtf8().toStdString(), error);
+        QMetaObject::invokeMethod(this, [this, ok, path, target, error] {
+            if (ok)
+                emit remuxed(QDir::toNativeSeparators(target));
+            else
+                setError(tr("%1 could not be remuxed to MP4: %2")
+                             .arg(QFileInfo(path).fileName(), QString::fromStdString(error)));
+        });
+    });
+}
+
+void OutputController::remuxFiles(const QList<QUrl> &files)
+{
+    for (const QUrl &url : files)
+        if (url.isLocalFile())
+            remux(url.toLocalFile());
 }
 
 void OutputController::setOutputSetting(const QString &id, const QString &key, const QVariant &value)
@@ -1067,8 +1297,21 @@ void OutputController::setOutputSetting(const QString &id, const QString &key, c
         o->keyframeSeconds = value.toDouble();
     else if (key == QLatin1String("audioBitrate"))
         o->audioBitrate = value.toInt();
-    else if (key == QLatin1String("audioTrack"))
-        o->audioTrack = std::clamp(value.toInt(), 1, media::kAudioTracks);
+    else if (key == QLatin1String("audioTracks")) {
+        const int tracks = value.toInt() & int(media::kAllAudioTracks);
+        if (!tracks)
+            return; /* always one */
+        o->audioTracks = tracks;
+    } else if (key == QLatin1String("fileName"))
+        o->fileName = value.toString().trimmed();
+    else if (key == QLatin1String("splitMinutes"))
+        o->splitMinutes = std::clamp(value.toInt(), 0, 24 * 60);
+    else if (key == QLatin1String("splitMegabytes"))
+        o->splitMegabytes = std::clamp(value.toInt(), 0, 1024 * 1024);
+    else if (key == QLatin1String("remux"))
+        o->remux = value.toBool();
+    else if (key == QLatin1String("delaySeconds"))
+        o->delaySeconds = std::clamp(value.toInt(), 0, 900);
     else
         return;
     /* Set by hand: no longer what the profile gave. */
@@ -1218,7 +1461,7 @@ QString OutputController::saveProfile(const QString &id, const QString &name)
     return o->profile;
 }
 
-QVariantMap OutputController::suggestProfiles(double uploadKbps) const
+QVariantMap OutputController::suggestProfiles(double uploadKbps, const QVariantMap &planned) const
 {
     media::ProfileRequest request;
     request.uploadKbps = uploadKbps;
@@ -1229,7 +1472,16 @@ QVariantMap OutputController::suggestProfiles(double uploadKbps) const
         request.fps = video.value(QStringLiteral("fps")).toInt();
     }
     bool sized = false;
+    if (!planned.isEmpty()) {
+        request.canvasWidth = planned.value(QStringLiteral("width")).toInt();
+        request.canvasHeight = planned.value(QStringLiteral("height")).toInt();
+        request.fps = planned.value(QStringLiteral("fps")).toInt();
+        request.platforms.push_back(
+            media::platform_of_server(planned.value(QStringLiteral("server")).toString().toStdString()));
+    }
     for (const Output &o : m_outputs) {
+        if (!planned.isEmpty())
+            break;
         if (o.kind != QLatin1String("stream") || !o.goLive || !o.enabled)
             continue;
         request.platforms.push_back(media::platform_of_server(o.server.toStdString()));
@@ -1477,6 +1729,7 @@ void OutputController::applyChannels()
             channel.tracks = info.tracks;
             channel.mono = info.mono;
             channel.pan = info.pan;
+            channel.hidden = info.mixerHidden;
             channel.filterSpecs = std::move(info.filters);
             channel.input = std::move(info.input);
             channel.presence = std::move(info.presence);
@@ -1487,13 +1740,13 @@ void OutputController::applyChannels()
             const auto old = std::find_if(m_channels.begin(), m_channels.end(),
                                           [&](const Channel &c) { return c.id == channel.id; });
             const bool sameInput = old != m_channels.end() && old->input == channel.input;
-            if (sameInput && same_filters(old->filterSpecs, channel.filterSpecs)) {
+            if (sameInput && media::same_audio_filters(old->filterSpecs, channel.filterSpecs)) {
                 channel.filters = old->filters;
             } else if (sameInput && old->filters && old->filters->canUpdate(channel.filterSpecs)) {
                 old->filters->update(channel.filterSpecs);
                 channel.filters = old->filters;
             } else if (!channel.filterSpecs.empty())
-                channel.filters = std::make_shared<media::AudioFilterChain>(channel.filterSpecs);
+                channel.filters = std::make_shared<media::AudioFilterChain>(channel.filterSpecs, channel.id.toStdString());
             channels.push_back(std::move(channel));
         }
     }
@@ -1535,6 +1788,7 @@ void OutputController::applyChannels()
     }
     m_manager->mixer().setMonitors(m_openMonitors);
     m_manager->mixer().setMonitorMaster(m_monitorMaster);
+    m_manager->setVirtualCameraOutput(m_virtualCameraOutput.toStdString());
     m_manager->mixer().setMonitorPreview(m_monitorPreview);
     m_manager->mixer().setMasterGain(float(std::pow(10.0, m_masterVolumeDb / 20.0)));
     std::fprintf(stderr, "[audio] %.3f s: mixer channels set (%zu)\n", media::now_seconds(), mixerChannels.size());
@@ -1588,6 +1842,16 @@ void OutputController::setMonitorMaster(bool on)
     scheduleSave();
 }
 
+void OutputController::setVirtualCameraOutput(const QString &device)
+{
+    if (device == m_virtualCameraOutput)
+        return;
+    m_virtualCameraOutput = device;
+    m_manager->setVirtualCameraOutput(device.toStdString());
+    emit monitorsChanged();
+    scheduleSave();
+}
+
 void OutputController::setMasterVolumeDb(double db)
 {
     db = std::clamp(db, -60.0, 12.0);
@@ -1597,6 +1861,29 @@ void OutputController::setMasterVolumeDb(double db)
     m_manager->mixer().setMasterGain(float(std::pow(10.0, db / 20.0)));
     emit masterVolumeChanged();
     scheduleSave();
+}
+
+void OutputController::setMasterFilters(std::vector<media::AudioFilterSpec> filters, bool live)
+{
+    m_masterFilters = std::move(filters);
+    m_manager->mixer().setMasterFilters(m_masterFilters);
+    emit masterFiltersChanged();
+    if (!live)
+        scheduleSave();
+}
+
+void OutputController::setMasterFilterState(std::uint64_t uid, const std::string &state)
+{
+    for (auto &filter : m_masterFilters) {
+        if (!filter.values.count("_uid") || std::uint64_t(filter.values.at("_uid")) != uid ||
+            filter.text["state"] == state)
+            continue;
+        filter.text["state"] = state;
+        /* For the instances made later, and those of the other mixes. */
+        m_manager->mixer().setMasterFilters(m_masterFilters);
+        media::vst3_share_state("master", uid, state);
+        scheduleSave();
+    }
 }
 
 void OutputController::setMonitorPreview(bool on)
@@ -1610,7 +1897,8 @@ void OutputController::setMonitorPreview(bool on)
 
 bool OutputController::anyActive() const
 {
-    return std::any_of(m_outputs.begin(), m_outputs.end(),
+    /* The virtual camera too: it has the canvas's size. */
+    return virtualCamera() || std::any_of(m_outputs.begin(), m_outputs.end(),
                        [this](const Output &output) { return m_manager->active(output.id.toStdString()); });
 }
 
@@ -1627,10 +1915,16 @@ void OutputController::reloadProfile()
     m_nextOutput = 1;
     m_monitors = {Monitor{QStringLiteral("mon1"), QString(), QString()}};
     m_monitorMaster = false;
+    m_virtualCameraOutput.clear();
     m_monitorPreview = false;
     m_masterVolumeDb = 0.0;
-    load();
+    m_masterFilters.clear();
+    load(true);
+    m_manager->mixer().setMasterFilters(m_masterFilters);
     emit masterVolumeChanged();
+    emit masterFiltersChanged();
+    if (EngineController *engine = EngineController::instance())
+        emit engine->filtersChanged(QStringLiteral("audio:master"));
     emit monitorsChanged();
     applyChannels();
     emit outputsChanged();
@@ -1707,6 +2001,7 @@ QVariantList OutputController::channelList(bool all, bool visibleOnly) const
                                 {QStringLiteral("tracks"), int(channel.tracks)},
                                 {QStringLiteral("mono"), channel.mono},
                                 {QStringLiteral("pan"), channel.pan},
+                                {QStringLiteral("hidden"), channel.hidden},
                                 {QStringLiteral("active"), channel.inProgram},
                                 {QStringLiteral("preview"), channel.inPreview},
                                 {QStringLiteral("global"), channel.global},
@@ -1818,6 +2113,18 @@ void OutputController::setChannelPan(const QString &id, double pan)
          * control holds its own value. */
         return;
     }
+}
+
+void OutputController::setChannelHidden(const QString &id, bool hidden)
+{
+    for (Channel &channel : m_channels) {
+        if (channel.id != id)
+            continue;
+        channel.hidden = hidden;
+        if (EngineController *engine = EngineController::instance())
+            engine->setSourceAudio(id.toULongLong(), QStringLiteral("mixerHidden"), hidden ? QStringLiteral("1") : QStringLiteral("0"));
+    }
+    emit channelsChanged();
 }
 
 void OutputController::setChannelOffset(const QString &id, double ms)

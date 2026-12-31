@@ -1,7 +1,8 @@
-# Online themes and plugins
+# Online themes, plugins and connectors
 
 The list Flux Broadcaster shows under Settings > Appearance > Online themes and
-Settings > Plugins > Online plugins (`apps/flux-broadcaster/src/ui/content-store.h`).
+Settings > Plugins > Online plugins and
+Settings > Accounts > Get more (`apps/flux-broadcaster/src/ui/content-store.h`).
 
 ## Where it is
 
@@ -31,7 +32,7 @@ While there is no file there, the app says nothing is offered yet.
 }
 ```
 
-- `type`: `theme` or `plugin`.
+- `type`: `theme`, `plugin` or `connector`.
 - `id`: lower case letters, digits, `.`, `_`, `-`; it names the theme's folder.
 - `url`: relative to the list, or a full HTTPS address under
   `https://software.omniatv.com/flux-suite/`.
@@ -43,6 +44,38 @@ While there is no file there, the app says nothing is offered yet.
   theme's JSON file alone.
 - A plugin: a zip with the DLL at its top (and its `.svg` and other files), or
   the DLL alone. It is put in `<data>/plugins` at the next start of the app.
+
+- A connector: one JSON file (`connectors/`), data only:
+
+  ```json
+  {
+    "schema": 1, "name": "Twitch", "color": "#9146FF", "short": "Tw",
+    "note": { "en": "...", "el": "..." },
+    "fields": [ { "id": "channel", "label": { "en": "Channel name" },
+                  "match": "twitch\\.tv/([A-Za-z0-9_]+)" } ],
+    "docks": [ { "id": "chat", "title": { "en": "Chat" }, "enabled": true,
+                 "url": "https://www.twitch.tv/popout/{channel}/chat" } ],
+    "stream": { "server": "rtmp://live.twitch.tv/app",
+                "keyUrl": "https://dashboard.twitch.tv/u/{channel}/settings/stream" }
+  }
+  ```
+
+  Pages must be `https://`, the server `rtmp://`, `rtmps://` or empty (the
+  network gives it). `match` takes the field out of a pasted address (first
+  group); `enabled: false` leaves a dock off in a new account.
+
+  Sign-in through the network's API (`twitch`, `youtube`, `kick`, by the
+  connector's id; `src/ui/account-link.cpp`) needs an application registered
+  with the network. `"auth": { "clientId": "...", "clientSecret": "..." }`
+  gives one to every user; without it each user types their own. A published
+  connector is public, secret included.
+  `facebook` and `instagram` sign in too, with one Meta application for both:
+  the same App ID in each as `clientId`, and never its App Secret (the sign-in
+  does not use it, and Meta forbids it in programs). Leave Valid OAuth Redirect URIs empty: Meta
+  takes no Facebook address there, and allows the sign-in's one by itself.
+  A secret does not go into the repository: keep it in
+  `secrets.local.json` here (ignored by git), `{ "youtube": { "clientId":
+  "...", "clientSecret": "..." } }`, and publishing adds it to the connector.
 
 ## Publishing
 

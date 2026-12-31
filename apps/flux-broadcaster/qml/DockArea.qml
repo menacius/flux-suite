@@ -5,18 +5,10 @@ import QtQuick.Controls.Basic
  * DockManager says so once it has rebuilt the area, so that emptying it on
  * the way does not hide it and lose its size. */
 SplitView {
+    id: area
     property bool hasDocks: false
+    property Item fillHandle: null  // PairHandle
+    property Item usualFill: null
     visible: hasDocks
-    handle: Item {
-        implicitWidth: 8
-        implicitHeight: 8
-        Rectangle {
-            anchors.centerIn: parent
-            width: parent.width > parent.height ? 48 : 3
-            height: parent.width > parent.height ? 3 : 48
-            radius: Theme.r(1.5)
-            color: SplitHandle.pressed ? Theme.accent : Theme.borderStrong
-            visible: SplitHandle.hovered || SplitHandle.pressed
-        }
-    }
+    handle: PairHandle { split: area }
 }

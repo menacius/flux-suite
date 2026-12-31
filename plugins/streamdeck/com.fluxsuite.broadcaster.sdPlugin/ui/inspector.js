@@ -19,7 +19,9 @@ const FIELDS = {
     stream: [time],
     record: [time],
     output: [select("output", "Output", "outputs")],
-    scene: [select("scene", "Scene", "scenes"),
+    scene: [select("scene", "Scene", "scenes", { clears: ["input", "camera"] }),
+        select("input", "Virtual set", "sceneSets", { empty: "As it is", clears: ["camera"] }),
+        select("camera", "Camera", "cameras", { empty: "The one it is on" }),
         options("target", "Target", [["auto", "Automatic (preview in Studio Mode)"], ["program", "Program"], ["preview", "Preview"]])],
     source: [select("scene", "Scene", "scenes", { empty: "The scene on air" }), select("source", "Source", "sources")],
     filter: [select("source", "Source", "filterSources"), select("filter", "Filter", "filters")],
@@ -32,7 +34,7 @@ const FIELDS = {
     "scene-transition": [select("transition", "Transition", "transitions"), number("duration", "Duration (ms)", "Keep the same")],
     collection: [select("collection", "Collection", "collections")],
     profile: [select("profile", "Profile", "profiles")],
-    camera: [select("input", "Virtual set", "sets"), select("camera", "Camera", "cameras", { empty: "The one it is on" }),
+    camera: [select("input", "Virtual set", "sets", { clears: ["camera"] }), select("camera", "Camera", "cameras", { empty: "The one it is on" }),
         options("action", "Action", [["select", "Show this camera"], ["selectplay", "Show it and play from its start"],
             ["toggle", "Play / Pause"], ["restart", "Play from its start"], ["forward", "Play forwards"],
             ["reverse", "Play in reverse"], ["turn", "Turn around"], ["pause", "Pause"], ["reset", "Back to its start"],
@@ -40,7 +42,7 @@ const FIELDS = {
             ["bounce", "Animation: back and forth"]]),
         options("target", "Target", [["auto", "Automatic (preview in Studio Mode)"], ["program", "Program"], ["preview", "Preview"]]),
         select("scene", "Show in", "scenes", { empty: "Every scene" }), time],
-    "camera-adjust": [select("input", "Virtual set", "sets"), select("camera", "Camera", "cameras", { empty: "The one it is on" }),
+    "camera-adjust": [select("input", "Virtual set", "sets", { clears: ["camera"] }), select("camera", "Camera", "cameras", { empty: "The one it is on" }),
         select("field", "Adjusts", "cameraFields", { empty: "Depth of field" }),
         options("mode", "Key does", [["up", "More"], ["down", "Less"], ["set", "Set to"], ["reset", "Reset"]]),
         number("value", "Set to", "0"), number("step", "Step", "The field's own")],
@@ -89,6 +91,8 @@ function render() {
         }
         control.addEventListener("change", () => {
             settings[field.key] = field.type === "checkbox" ? control.checked : control.value;
+            /* What was chosen out of the old one is not in the new one. */
+            for (const key of field.clears || []) delete settings[key];
             send({ event: "setSettings", context: uuid, payload: settings });
             /* The plugin hears of it, and sends the lists that depend on it. */
             send({ event: "getSettings", context: uuid });

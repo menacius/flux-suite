@@ -89,6 +89,7 @@ bool signed_by_us(const QByteArray &payload, const QByteArray &base64)
 QString data_root() { return Workspace::dataRootPath(); }
 QString content_folder() { return data_root() + QStringLiteral("/content"); }
 QString pending_folder(const QString &id) { return content_folder() + QStringLiteral("/pending/") + id; }
+QString connector_file(const QString &id) { return data_root() + QStringLiteral("/connectors/") + id + QStringLiteral(".json"); }
 
 QJsonObject read_installed()
 {
@@ -194,6 +195,25 @@ bool unpack(const QString &package, const QString &single, const QString &folder
     return true;
 }
 
+/* A connector as the app can use it: a name, and pages over HTTPS only. A
+ * server, if it names one, takes a stream. */
+bool usable_connector(const QJsonObject &connector)
+{
+    if (connector.value(QStringLiteral("schema")).toInt() != 1 ||
+        connector.value(QStringLiteral("name")).toString().trimmed().isEmpty())
+        return false;
+    const auto https = [](const QString &url) { return url.isEmpty() || url.startsWith(QLatin1String("https://")); };
+    for (const QJsonValue &dock : connector.value(QStringLiteral("docks")).toArray()) {
+        const QString url = dock.toObject().value(QStringLiteral("url")).toString();
+        if (url.isEmpty() || !https(url))
+            return false;
+    }
+    const QJsonObject stream = connector.value(QStringLiteral("stream")).toObject();
+    const QString server = stream.value(QStringLiteral("server")).toString();
+    return https(stream.value(QStringLiteral("keyUrl")).toString()) &&
+           (server.isEmpty() || server.startsWith(QLatin1String("rtmp://")) || server.startsWith(QLatin1String("rtmps://")));
+}
+
 } // namespace
 
 ContentStore *ContentStore::instance()
@@ -255,6 +275,26 @@ void ContentStore::applyPending()
     }
     if (changed)
         write_installed(installed);
+}
+
+QVariantList ContentStore::connectors() const
+{
+    QVariantList list;
+    const QJsonObject installed = read_installed();
+    for (const QString &key : installed.keys()) {
+        const QString id = key.section(QLatin1Char(':'), 1);
+        if (!key.startsWith(QLatin1String("connector:")) || !safe_path(id) || id.contains(QLatin1Char('/')))
+            continue;
+        QFile file(connector_file(id));
+        if (!file.open(QIODevice::ReadOnly))
+            continue;
+        QJsonObject connector = QJsonDocument::fromJson(file.readAll()).object();
+        if (!usable_connector(connector))
+            continue;
+        connector.insert(QStringLiteral("id"), id);
+        list.append(connector.toVariantMap());
+    }
+    return list;
 }
 
 void ContentStore::refresh()
@@ -337,7 +377,8 @@ void ContentStore::readCatalog(const QByteArray &payload, const QUrl &base)
         item.size = qint64(object.value(QStringLiteral("size")).toDouble());
         const bool from = base.isLocalFile() ? item.url.isLocalFile() : trusted(item.url);
         /* One that is not as it should be is left out, not the whole list. */
-        if ((item.type != QLatin1String("theme") && item.type != QLatin1String("plugin")) ||
+        if ((item.type != QLatin1String("theme") && item.type != QLatin1String("plugin") &&
+             item.type != QLatin1String("connector")) ||
             !ids.match(item.id).hasMatch() || item.name.isEmpty() || item.version.isEmpty() || !from ||
             !hashes.match(QString::fromLatin1(item.sha256)).hasMatch() || item.size <= 0 || item.size > kMaxPackage ||
             entry(item.key()))
@@ -472,9 +513,36 @@ void ContentStore::install(const QString &key)
 void ContentStore::finishInstall(const Entry &item, const QString &package)
 {
     QString error;
-    const bool theme = item.type == QLatin1String("theme");
-    if (!(theme ? installTheme(item, package, &error) : stagePlugin(item, package, &error)))
+    const bool done = item.type == QLatin1String("theme")       ? installTheme(item, package, &error)
+                      : item.type == QLatin1String("connector") ? installConnector(item, package, &error)
+                                                                : stagePlugin(item, package, &error);
+    if (!done)
         m_actionError = tr("%1: %2").arg(item.name, error);
+}
+
+bool ContentStore::installConnector(const Entry &item, const QString &package, QString *error)
+{
+    QFile source(package);
+    const QByteArray data = source.open(QIODevice::ReadOnly) ? source.read(kMaxCatalog) : QByteArray();
+    if (!usable_connector(QJsonDocument::fromJson(data).object())) {
+        *error = tr("The package has no connector.");
+        return false;
+    }
+    const QString path = connector_file(item.id);
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+        *error = tr("The download could not be saved.");
+        return false;
+    }
+    QJsonObject installed = read_installed();
+    installed.insert(item.key(), QJsonObject{{QStringLiteral("name"), item.name}, {QStringLiteral("version"), item.version}});
+    if (!write_installed(installed)) {
+        *error = tr("The download could not be saved.");
+        return false;
+    }
+    emit connectorsChanged();
+    return true;
 }
 
 bool ContentStore::installTheme(const Entry &item, const QString &package, QString *error)
@@ -568,6 +636,11 @@ void ContentStore::remove(const QString &key)
         delete_files(ThemeManager::instance()->folder(), item.value(QStringLiteral("files")).toArray());
         installed.remove(key);
         ThemeManager::instance()->reload();
+    } else if (key.startsWith(QLatin1String("connector:"))) {
+        /* The accounts made with it stay, for when it is downloaded again. */
+        if (safe_path(id) && !id.contains(QLatin1Char('/')))
+            QFile::remove(connector_file(id));
+        installed.remove(key);
     } else if (item.value(QStringLiteral("files")).toArray().isEmpty()) {
         /* Downloaded and not yet put in place. */
         if (safe_path(id))
@@ -580,5 +653,7 @@ void ContentStore::remove(const QString &key)
     }
     if (!write_installed(installed))
         m_actionError = tr("The download could not be saved.");
+    if (m_actionType == QLatin1String("connector"))
+        emit connectorsChanged();
     rebuild();
 }

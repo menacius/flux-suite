@@ -51,6 +51,24 @@ Item {
     /* Groups side by side (the bottom area, a window) or one under the other. */
     function isRow(area) { return area === "bottom" || areaNames.indexOf(area) < 0 }
     property var dockWindows: ({})      // area id -> DockWindow
+    /* The dock windows are full screen with the main one (Settings →
+     * General). A minimised main window changes nothing. */
+    property bool windowsFullScreen: false
+    readonly property bool fullScreenTogether: AppSettings.values.fullScreenDockWindows === true
+    onFullScreenTogetherChanged: followFullScreen()
+    function followFullScreen() {
+        const v = mainWindow ? mainWindow.visibility : Window.Windowed
+        if (v === Window.Minimized || v === Window.Hidden)
+            return
+        windowsFullScreen = fullScreenTogether && v === Window.FullScreen
+        /* One on the main window's screen stays behind it. */
+        if (windowsFullScreen)
+            Qt.callLater(mainWindow.requestActivate)
+    }
+    Connections {
+        target: manager.mainWindow
+        function onVisibilityChanged() { manager.followFullScreen() }
+    }
     function splitOf(area) { return areas[area] || (dockWindows[area] ? dockWindows[area].split : null) }
     function inWindow(id) { const f = find(id); return f !== null && areaNames.indexOf(f.area) < 0 }
     readonly property var dockNames: withPlugins({
@@ -221,7 +239,7 @@ Item {
                         }
                         return null
                     }
-                    const beside = id === "transitions" ? holding("scenes") : id === "masks" ? holding("performance") : id === "media" ? holding("sources") : id === "keyer" || id === "teleprompter" || id.startsWith("plugin:") ? holding("titles") : null
+                    const beside = id === "transitions" ? holding("scenes") : id === "masks" ? holding("performance") : id === "media" ? holding("sources") : id === "keyer" || id === "teleprompter" || id.startsWith("plugin:") || id.startsWith("web:") ? holding("titles") : null
                     const above = id === "cues" ? holding("titles") : null
                     if (beside) beside.groups[beside.at].docks.push(id)
                     else if (above) {
@@ -238,6 +256,65 @@ Item {
             if (result.areas[w.id].length === 0) delete result.areas[w.id]
         result.windows = result.windows.filter(w => result.areas[w.id] !== undefined)
         return result
+    }
+
+    /* Where the docks of another profile's accounts were, for its return:
+     * { id: { area, window, group, index, beside, current, hidden, entry,
+     * size, cross } }. */
+    property var places: ({})
+    function rememberPlaces(ids) {
+        capture()
+        const next = Object.assign({}, places)
+        for (const id of ids) {
+            const f = find(id)
+            if (!f) continue
+            const g = layout.areas[f.area][f.group]
+            next[id] = { area: f.area, window: layout.windows.find(w => w.id === f.area) || null, group: f.group, index: f.index,
+                         beside: g.docks.filter(d => d !== id), current: g.current === id, hidden: isHidden(id),
+                         entry: { tabs: g.tabs, tabPosition: g.tabPosition, stacked: g.stacked },
+                         size: layout.sizes.docks[id], cross: (layout.sizes.cross || {})[id] }
+        }
+        places = next
+    }
+    /* Docks just made go where they were; the ids without a place. */
+    function restorePlaces(ids) {
+        const known = ids.filter(id => places[id])
+        known.sort((a, b) => places[a].group - places[b].group || places[a].index - places[b].index)
+        if (known.length > 0) change(next => {
+            for (const id of known) takeOut(next, id)
+            for (const id of known) {
+                const p = places[id]
+                const mate = p.beside.find(d => docks[d] && find(d, next))
+                if (mate) {
+                    const f = find(mate, next)
+                    const g = next.areas[f.area][f.group]
+                    g.docks.splice(Math.min(p.index, g.docks.length), 0, id)
+                    if (p.current) g.current = id
+                } else {
+                    if (!next.areas[p.area] && p.window) {
+                        next.windows.push(copy(p.window))
+                        next.areas[p.area] = []
+                    }
+                    const groups = next.areas[p.area] || next.areas.right
+                    const at = Math.min(p.group, groups.length)
+                    groups.splice(at, 0, Object.assign(newGroup(id), p.entry, { stacked: p.entry.stacked === true && at > 0 }))
+                }
+                if (p.size !== undefined) next.sizes.docks[id] = p.size
+                if (p.cross !== undefined) next.sizes.cross[id] = p.cross
+                next.hidden = next.hidden.filter(h => h !== id)
+                if (p.hidden) next.hidden.push(id)
+            }
+        })
+        return ids.filter(id => !places[id])
+    }
+
+    /* The set of docks changed (browser docks come and go). */
+    function refreshDocks() {
+        capture()
+        layout = normalized(layout)
+        apply()
+        ++revision
+        store()
     }
 
     /* { area, group, index } of a dock in a layout (default: the current one). */
@@ -257,6 +334,8 @@ Item {
 
     /* Reads the sizes the user dragged to into `layout`. */
     function capture() {
+        /* Areas just built have not their sizes yet: the layout's hold. */
+        if (settling.running) return
         const next = copy(layout)
         if (areas.left && areas.left.visible) next.sizes.left = Math.round(areas.left.width)
         if (areas.right && areas.right.visible) next.sizes.right = Math.round(areas.right.width)
@@ -299,7 +378,9 @@ Item {
         }
     }
 
+    Timer { id: settling; interval: 100 }
     function apply() {
+        settling.restart()
         const empty = split => { while (split.count > 0) split.takeItem(0).destroy() }
         for (const area of areaNames) empty(areas[area])
         for (const area in dockWindows) empty(dockWindows[area].split)
@@ -639,13 +720,14 @@ Item {
         profile = data.profile || ""
         hotkeyOverrides = data.hotkeys || {}
         views = data.views || {}
+        places = data.places || {}
         locked = data.locked === true
         layout = normalized(data.current)
         apply()
     }
     function store() {
         LayoutStore.save(JSON.stringify({ current: layout, profiles: profiles, profile: profile,
-                                          hotkeys: hotkeyOverrides, views: views, locked: locked }))
+                                          hotkeys: hotkeyOverrides, views: views, places: places, locked: locked }))
     }
     /* After the user drags a boundary. */
     function sizesChanged() { saveTimer.restart() }

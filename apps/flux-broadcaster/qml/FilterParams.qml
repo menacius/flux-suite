@@ -198,6 +198,35 @@ ColumnLayout {
                                                    (paramRow.modelData.options || []).length - 1))
                 onActivated: (i) => form.pane.setValue(paramRow.modelData.key, values ? values[i] : i)
             }
+            /* vsteditor: the VST3 plugin's own window */
+            FluxButton {
+                visible: paramRow.modelData.type === "vsteditor"
+                property bool failed: false
+                text: failed ? qsTr("The plugin has no window or did not start") : qsTr("Open the plugin's window…")
+                compact: true
+                onClicked: failed = !OutputController.openVstEditor(form.pane.target,
+                        form.pane.selected.values["_uid"], form.pane.selected.name)
+            }
+            /* sidechain: another source's sound drives the filter; stored by its number */
+            FormChoice {
+                visible: paramRow.modelData.type === "sidechain"
+                Layout.fillWidth: true
+                iconName: "volume"
+                readonly property var others: {
+                    if (paramRow.modelData.type !== "sidechain")
+                        return []
+                    const own = String(form.pane.target).split(":")[1]
+                    return OutputController.channels.filter(c => String(c.id) !== own)
+                }
+                readonly property int found: others.findIndex(c => Number(c.id) === paramRow.current)
+                model: [qsTr("None: its own sound")].concat(others.map(c => c.name),
+                        paramRow.current > 0 && found < 0 ? [qsTr("(a source that is gone)")] : [])
+                currentIndex: paramRow.current <= 0 ? 0 : found >= 0 ? found + 1 : others.length + 1
+                onActivated: (i) => {
+                    if (i <= others.length)
+                        form.pane.setValue(paramRow.modelData.key, i === 0 ? 0 : Number(others[i - 1].id))
+                }
+            }
             /* color: a swatch and a picker */
             Rectangle {
                 visible: paramRow.modelData.type === "color"

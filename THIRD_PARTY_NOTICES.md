@@ -13,6 +13,10 @@ The user interface icons of Flux Motion and Flux Broadcaster are from Tabler Ico
 The license text is in `LICENSES/Tabler-Icons-MIT.txt` and ships with the icons
 as `apps/flux-motion/data/icons/TABLER-LICENSE.txt`.
 
+The social network logos of Flux Broadcaster's Accounts
+(`apps/flux-broadcaster/resources/icons/brand-*.svg`) are from Simple Icons
+(https://simpleicons.org), CC0 1.0. The logos are trademarks of their owners.
+
 Flux Motion reads compressed Blender scenes with zlib 1.3.1
 (https://zlib.net), copyright (C) Jean-loup Gailly and Mark Adler,
 zlib License, and Zstandard 1.5.6 (https://facebook.github.io/zstd/),
@@ -28,6 +32,19 @@ GPL-3.0-or-later. Subdivision Surface is evaluated with OpenSubdiv 3.6.0
 (https://github.com/PixarAnimationStudios/OpenSubdiv), copyright Pixar,
 Tomorrow Open Source Technology License 1.0; its license and notice are in
 `LICENSES/OpenSubdiv-License.txt` and `LICENSES/OpenSubdiv-NOTICE.txt`.
+
+Flux Broadcaster's game capture speaks the protocol of the graphics hook of
+OBS Studio (https://github.com/obsproject/obs-studio), GPL-2.0-or-later, used
+here under GPL-3.0-or-later, and runs that project's hook, injector and offset
+programs. The package ships those files unmodified, from OBS Studio 33.0.3, in
+`game-capture`; their source code is at that address, at tag `33.0.3`
+(`game-capture/SOURCE.txt`).
+
+Flux Broadcaster sends and receives RIST with librist
+(https://code.videolan.org/rist/librist), copyright (c) the librist authors,
+BSD 2-Clause License, shipped as built by obs-deps
+(https://github.com/obsproject/obs-deps) in `librist.dll`. Its license text is
+in `LICENSES/librist-BSD-2-Clause.txt`.
 
 Flux Broadcaster receives WebRTC with libdatachannel 0.24.2
 (https://github.com/paullouisageneau/libdatachannel), copyright (c) Paul-Louis
@@ -77,3 +94,8 @@ Flux Broadcaster's browser sources use the loader of the Microsoft WebView2 SDK,
 (C) Microsoft Corporation, under the license in
 `LICENSES/WebView2-SDK-License.txt`. The WebView2 runtime itself is part of
 Windows and is not distributed here.
+
+Flux Broadcaster hosts VST3 effects with Steinberg's VST 3 SDK 3.8.1
+(https://github.com/steinbergmedia/vst3sdk), copyright (c) Steinberg Media
+Technologies GmbH, MIT License (`LICENSES/VST3-SDK-MIT.txt`). VST is a
+trademark of Steinberg Media Technologies GmbH.

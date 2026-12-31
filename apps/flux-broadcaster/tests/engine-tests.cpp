@@ -23,6 +23,7 @@
 #include "engine/sources/frame-health.h"
 #include "engine/sources/image-source.h"
 #include "engine/sources/media-source.h"
+#include "engine/sources/subtitle-overlay.h"
 #include "engine/plugins/plugin-manager.h"
 #include "flux-render/camera-motion.h"
 
@@ -201,6 +202,43 @@ std::string media_source_waits_for_the_transition()
     state = source.state();
     if (!state.waiting || state.position > 0.001)
         return "did not go back to the start when it left the program";
+    return {};
+}
+
+/* While the program's window is not open yet a file that always plays stands
+ * ready at its start; then it plays, in the program or not. FLUX_TEST_MEDIA. */
+std::string media_source_waits_for_the_window()
+{
+    char path[1024] = {};
+    std::size_t length = 0;
+    if (getenv_s(&length, path, sizeof path, "FLUX_TEST_MEDIA") != 0 || length == 0)
+        return {};
+    const auto pause = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+    for (const engine::OnAir place : {engine::OnAir::Off, engine::OnAir::On}) {
+        engine::g_sourcesHeld = true;
+        engine::MediaSettings settings;
+        settings.path = path;
+        engine::MediaSource source(settings);
+        for (int i = 0; i < 12; ++i) {
+            source.setOnAir(engine::OnAir::Off, media::now_seconds());
+            pause(100);
+        }
+        const auto before = source.state();
+        engine::g_sourcesHeld = false;
+        if (!before.waiting || before.position > 0.001 || source.queued() < 2)
+            return "played before the window opened, or was not ready";
+        if (source.starting())
+            return "still counts as loading while it waits";
+        const double start = media::now_seconds();
+        source.setOnAir(place, start);
+        pause(700);
+        const auto state = source.state();
+        const double expected = media::now_seconds() - start;
+        std::printf("  %s: position %.3f after %.3f s\n", place == engine::OnAir::On ? "on air" : "off air",
+                    state.position, expected);
+        if (state.waiting || std::abs(state.position - expected) > 0.02)
+            return "did not start with the window";
+    }
     return {};
 }
 
@@ -969,30 +1007,46 @@ std::string transition_rules()
                 return name + ": what both scenes have changes";
         }
     }
-    /* A stinger's own time for its sound: a fifth of it, around the point. */
+    /* A stinger's own times for its sound: silent a tenth after its start, and
+     * back from a fifth before its video's end. */
     stinger.point = 0.5f;
+    stinger.videoEnd = 0.9f;
     stinger.audioFade = Fade::OutThenIn;
     if (engine::transition_levels(stinger, 0.45).both != 1.0f)
         return "without a time for its sound, a stinger changes what both scenes have";
-    stinger.audioShare = 0.2f;
-    const auto is = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
-    const auto l1 = engine::transition_levels(stinger, 0.39), l2 = engine::transition_levels(stinger, 0.45),
-               l3 = engine::transition_levels(stinger, 0.5), l4 = engine::transition_levels(stinger, 0.55),
-               l5 = engine::transition_levels(stinger, 0.61);
-    if (!is(l1.out, 1) || !is(l1.in, 0) || !is(l2.out, 0.5f) || !is(l3.out, 0) || !is(l3.in, 0) ||
-        !is(l4.in, 0.5f) || !is(l5.in, 1) || !is(l5.out, 0))
-        return "a stinger's sound does not keep to its time";
-    if (!is(l1.both, 1) || !is(l2.both, 0.5f) || !is(l3.both, 0) || !is(l4.both, 0.5f) || !is(l5.both, 1))
-        return "what both scenes have does not go out and in with a timed stinger";
+    stinger.audioIn = 0.1f;
+    stinger.audioOut = 0.2f;
+    /* out, in and both at a moment, -1: any */
+    const auto is = [&stinger](double at, float out, float in, float both) {
+        const auto l = engine::transition_levels(stinger, at);
+        const auto same = [](float a, float b) { return b < 0 || std::abs(a - b) < 1e-3f; };
+        return same(l.out, out) && same(l.in, in) && same(l.both, both);
+    };
+    if (!is(0, 1, 0, 1) || !is(0.05, 0.5f, 0, 0.5f) || !is(0.1, 0, 0, 0) || !is(0.5, 0, 0, 0) || !is(0.7, 0, 0, 0) ||
+        !is(0.8, 0, 0.5f, 0.5f) || !is(0.9, 0, 1, 1) || !is(0.95, 0, 1, 1))
+        return "a stinger's sound does not keep to its In and Out";
     stinger.audioFade = Fade::OutThenCut;
-    if (!is(engine::transition_levels(stinger, 0.4).out, 0.5f) || !is(engine::transition_levels(stinger, 0.501).in, 1))
-        return "a timed fade out and cut does not end at the point";
+    if (!is(0.05, 0.5f, 0, -1) || !is(0.69, 0, 0, -1) || !is(0.71, 0, 1, -1))
+        return "a timed fade out does not cut in at its Out";
     stinger.audioFade = Fade::CutThenIn;
-    if (!is(engine::transition_levels(stinger, 0.499).out, 1) || !is(engine::transition_levels(stinger, 0.6).in, 0.5f))
-        return "a timed cut and fade in does not start at the point";
+    if (!is(0.09, 1, 0, -1) || !is(0.11, 0, 0, -1) || !is(0.8, 0, 0.5f, -1))
+        return "a timed cut is not at its In";
     stinger.audioFade = Fade::Crossfade;
-    if (!is(engine::transition_levels(stinger, 0.45).in, 0.25f) || !is(engine::transition_levels(stinger, 0.45).both, 1))
-        return "a timed crossfade is not around the point";
+    if (!is(0.09, 1, 0, 1) || !is(0.4, 0.5f, 0.5f, 1) || !is(0.71, 0, 1, 1))
+        return "a timed crossfade does not run from its In to its Out";
+    /* Each side by itself: the other is as without them. */
+    stinger.audioFade = Fade::OutThenIn;
+    stinger.audioOut = 0;
+    if (!is(0.05, 0.5f, 0, -1) || !is(0.3, 0, 0, 0) || !is(0.75, 0, 0.5f, 0.5f))
+        return "with only an In, the sound does not come in from the point";
+    stinger.audioIn = 0;
+    stinger.audioOut = 0.2f;
+    if (!is(0.25, 0.5f, 0, 0.5f) || !is(0.6, 0, 0, 0) || !is(0.8, 0, 0.5f, 0.5f))
+        return "with only an Out, the sound does not go out to the point";
+    /* Longer than the transition: they overlap, and nothing breaks. */
+    stinger.audioIn = stinger.audioOut = 5.0f;
+    if (!is(0, 1, 0, 1) || !is(0.45, 0.55f, 0.5f, 1) || !is(1, 0, 1, 1))
+        return "an In and Out longer than the stinger are wrong";
 
     /* Every OBS luma wipe is built in and can be read. */
     for (const char *id : {"linear_h", "clock", "iris", "stripes", "stripes_h", "watercolor"}) {
@@ -1099,6 +1153,103 @@ std::string mixer_mono_and_pan()
     if (!is(got, 0.25f, 0.05f))
         return text("master at half", got);
     return {};
+}
+
+/* The master's filters: on every track (one unlike the master has its own),
+ * the program taps and one that leaves a source out, but not on a tap of
+ * chosen sources; before the master's volume; changed and removed live. */
+std::string mixer_master_filters()
+{
+    const auto steady = [](float level) {
+        auto input = std::make_shared<engine::MediaAudioInput>();
+        const std::vector<float> samples(std::size_t(media::kAudioRate) * 3 * media::kAudioChannels, level);
+        input->pushSamples(samples.data(), media::kAudioRate * 3, media::now_seconds() - 0.2);
+        return input;
+    };
+    media::AudioChannel a, b;
+    a.id = "1";
+    a.input = steady(0.1f);
+    b.id = "2";
+    b.input = steady(0.2f);
+    b.tracks = 1; /* on the first track only */
+    media::AudioMixer mixer;
+    std::mutex mutex;
+    std::map<std::string, float> last;
+    float jump = 0.0f;
+    const auto keep = [&](const char *name) {
+        return [&, name = std::string(name)](const float *s, std::uint32_t frames, double) {
+            std::lock_guard lock(mutex);
+            if (name == "track 1")
+                for (std::uint32_t f = 1; f < frames; ++f)
+                    jump = std::max(jump, std::abs(s[f * 2] - s[f * 2 - 2]));
+            last[name] = s[(frames - 1) * 2];
+        };
+    };
+    const int one = mixer.addListener(keep("track 1"), 0), two = mixer.addListener(keep("track 2"), 1),
+              three = mixer.addListener(keep("track 3"), 2);
+    media::AudioTapSpec without, only;
+    without.exclude = {"1"};
+    only.listedOnly = true;
+    only.only = {"1"};
+    const int program = mixer.addTap({}, keep("program")), minus = mixer.addTap(without, keep("without 1")),
+              chosen = mixer.addTap(only, keep("only 1"));
+    const auto gain = [](double db) {
+        return std::vector<media::AudioFilterSpec>{{"gain", "gain", true, {{"db", db}}}};
+    };
+    mixer.setChannels({a, b});
+    const auto check = [&](const char *when, float factor, float volume) -> std::string {
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        std::lock_guard lock(mutex);
+        const std::map<std::string, float> wanted{{"track 1", 0.3f * factor * volume}, {"track 2", 0.1f * factor * volume},
+                                                  {"track 3", 0.1f * factor * volume}, {"program", 0.3f * factor * volume},
+                                                  {"without 1", 0.2f * factor * volume}, {"only 1", 0.1f * volume}};
+        for (const auto &[name, level] : wanted)
+            if (std::abs(last[name] - level) > 2e-3f)
+                return std::string(when) + ": " + name + " is " + std::to_string(last[name]) + ", not " +
+                       std::to_string(level);
+        return {};
+    };
+    std::string error = check("no filters", 1.0f, 1.0f);
+    {
+        std::lock_guard lock(mutex);
+        jump = 0.0f; /* the start itself is a step */
+    }
+    if (error.empty()) {
+        mixer.setMasterFilters(gain(-6.0206));
+        error = check("-6 dB", 0.5f, 1.0f);
+    }
+    if (error.empty()) {
+        mixer.setMasterFilters(gain(6.0206));
+        error = check("changed to +6 dB", 2.0f, 1.0f);
+    }
+    if (error.empty()) {
+        mixer.setMasterGain(0.5f);
+        error = check("with the volume", 2.0f, 0.5f);
+    }
+    if (error.empty()) {
+        a.tracks = 1; /* now track 2 has nothing, and one more routing */
+        b.tracks = media::kAllAudioTracks;
+        mixer.setChannels({a, b});
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        std::lock_guard lock(mutex);
+        if (std::abs(last["track 2"] - 0.2f) > 2e-3f)
+            error = "rerouted: track 2 is " + std::to_string(last["track 2"]);
+        a.tracks = media::kAllAudioTracks;
+        b.tracks = 1;
+    }
+    if (error.empty()) {
+        mixer.setChannels({a, b});
+        mixer.setMasterFilters({});
+        error = check("removed", 1.0f, 0.5f);
+    }
+    for (const int id : {one, two, three})
+        mixer.removeListener(id);
+    for (const int id : {program, minus, chosen})
+        mixer.removeTap(id);
+    /* A step of 0.3 at once would be a click. */
+    if (error.empty() && jump > 0.02f)
+        error = "a change clicks: a step of " + std::to_string(jump);
+    return error;
 }
 
 /* FLUX_TEST_ASIO names an installed ASIO driver (part of its name): it opens
@@ -1564,6 +1715,109 @@ std::string projector_timer_rules()
         return "no source, nothing timed";
     return {};
 }
+/* A PGS stream of one white box, shown from 1 s to 3 s. */
+std::string pgs_stream()
+{
+    std::string out;
+    const auto be = [](std::string &to, std::uint32_t value, int bytes) {
+        for (int i = bytes - 1; i >= 0; --i)
+            to.push_back(char((value >> (8 * i)) & 0xFF));
+    };
+    const auto segment = [&](double seconds, int type, const std::string &data) {
+        out += "PG";
+        be(out, std::uint32_t(seconds * 90000), 4);
+        be(out, 0, 4);
+        be(out, std::uint32_t(type), 1);
+        be(out, std::uint32_t(data.size()), 2);
+        out += data;
+    };
+    const auto composition = [&](int number, bool shown) {
+        std::string data;
+        be(data, 1920, 2);
+        be(data, 1080, 2);
+        be(data, 0x10, 1);
+        be(data, std::uint32_t(number), 2);
+        be(data, shown ? 0x80 : 0, 1);
+        be(data, 0, 2);
+        be(data, shown ? 1 : 0, 1);
+        if (shown) {
+            be(data, 0, 2);
+            be(data, 0, 2);
+            be(data, 900, 2); /* x */
+            be(data, 950, 2); /* y */
+        }
+        return data;
+    };
+    std::string window, palette, object, rle;
+    be(window, 1, 1);
+    be(window, 0, 1);
+    be(window, 900, 2);
+    be(window, 950, 2);
+    be(window, 40, 2);
+    be(window, 10, 2);
+    be(palette, 0, 2);
+    for (const int value : {1, 235, 128, 128, 255}) /* index, Y, Cr, Cb, A */
+        be(palette, std::uint32_t(value), 1);
+    for (int line = 0; line < 10; ++line)
+        for (const int value : {0, 0x80 | 40, 1, 0, 0}) /* 40 of colour 1, end of line */
+            be(rle, std::uint32_t(value), 1);
+    be(object, 0, 2);
+    be(object, 0, 1);
+    be(object, 0xC0, 1);
+    be(object, std::uint32_t(rle.size() + 4), 3);
+    be(object, 40, 2);
+    be(object, 10, 2);
+    object += rle;
+    segment(1, 0x16, composition(0, true));
+    segment(1, 0x17, window);
+    segment(1, 0x14, palette);
+    segment(1, 0x15, object);
+    segment(1, 0x80, {});
+    segment(3, 0x16, composition(1, false));
+    segment(3, 0x17, window);
+    segment(3, 0x80, {});
+    return out;
+}
+
+/* Tracks inside a container: FFmpeg takes a subtitle file as one with a
+ * single track. */
+std::string subtitle_tracks_read()
+{
+    using namespace flux::broadcaster::engine;
+    const auto folder = std::filesystem::temp_directory_path();
+    const auto read = [&](const char *name, const std::string &bytes, std::shared_ptr<SubtitleTrack> &track) {
+        const std::filesystem::path file = folder / name;
+        std::ofstream(file, std::ios::binary) << bytes;
+        EmbeddedSubtitles embedded;
+        const bool ok = embedded.open(file.string(), nullptr) && embedded.automatic() == 1 && embedded.choose(1);
+        for (int i = 0; ok && i < 1000 && embedded.read(16); ++i) {
+        }
+        track = ok ? embedded.track() : nullptr;
+        embedded.close();
+        std::error_code ignored;
+        std::filesystem::remove(file, ignored);
+        return ok;
+    };
+    std::shared_ptr<SubtitleTrack> text, picture;
+    if (!read("flux-embedded.srt", "1\n00:00:01,000 --> 00:00:02,500\n<i>one</i>\ntwo\n\n2\n00:00:03,000 --> "
+                                   "00:00:04,000\nthree\n", text))
+        return "a text track could not be opened";
+    if (text->segments.size() != 2 || text->segments[0].text != L"one\ntwo" || text->segments[0].spans.empty() ||
+        !text->segments[0].spans[0].italic || std::abs(text->segments[0].end - 2.5) > 0.01)
+        return "the text track's lines differ";
+    if (!read("flux-embedded.sup", pgs_stream(), picture))
+        return "a PGS track could not be opened";
+    /* The reader counts from the file's first timestamp: here the line's. */
+    if (picture->segments.size() != 1 || !picture->segments[0].picture ||
+        std::abs(picture->segments[0].end - picture->segments[0].start - 2.0) > 0.05)
+        return "the PGS line is wrong";
+    const auto drawn = draw_subtitle(picture->segments[0], {}, 960, 540);
+    if (!drawn || drawn->width != 20 || drawn->height != 5 || drawn->x != 450 || drawn->y != 475 ||
+        drawn->pixels[3] != 255 || drawn->pixels[0] < 240)
+        return "the PGS picture is drawn wrong";
+    return {};
+}
+
 } // namespace
 
 std::string teleprompter_rules()
@@ -2052,7 +2306,7 @@ std::string stream_gives_up_as_told()
         video.type = media::MediaType::Video;
         audio.type = media::MediaType::Audio;
         const double begin = media::now_seconds();
-        media::Muxer muxer(target, video, audio, {});
+        media::Muxer muxer(target, video, {audio}, {});
         while (muxer.stats().state != media::MuxerState::Failed && media::now_seconds() - begin < 30)
             Sleep(50);
         if (muxer.stats().state != media::MuxerState::Failed)
@@ -2328,6 +2582,84 @@ std::string every_video_encoder_encodes()
     return problems;
 }
 
+std::string subtitle_files_read()
+{
+    using namespace flux::broadcaster::engine;
+    std::string error;
+    const auto read = [&](const char *name, const std::string &bytes, const std::string &encoding = "auto") {
+        return parse_subtitles(bytes, name, encoding, 25.0, error);
+    };
+    const auto srt = read("a.srt", "1\r\n00:00:01,000 --> 00:00:03,500\r\n<i>one</i>\r\ntwo\r\n\r\n"
+                                   "2\r\n00:00:03,000 --> 00:00:04,000\r\nthree\r\n");
+    if (!srt || srt->format != "SubRip" || srt->segments.size() != 3)
+        return "SubRip: " + error;
+    if (srt->segments[0].text != L"one\ntwo" || srt->segments[0].spans.size() != 1 || !srt->segments[0].spans[0].italic)
+        return "SubRip text or italics";
+    if (srt->segments[1].text != L"one\ntwo\nthree" || srt->at(3.2) != 1 || srt->at(0.5) != -1 || srt->at(4.0) != -1)
+        return "overlapping cues";
+    const auto vtt = read("a.vtt", "WEBVTT\n\nNOTE x\n\n00:01.000 --> 00:02.000 align:start\nA &amp; B\n");
+    if (!vtt || vtt->format != "WebVTT" || vtt->segments[0].text != L"A & B")
+        return "WebVTT: " + error;
+    const auto ass = read("a.ass", "[Script Info]\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, "
+                                   "MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,D,,0,0,0,,"
+                                   "{\\an8\\c&H0000FF&}red, comma\\Nnext\n");
+    if (!ass || ass->segments[0].text != L"red, comma\nnext" || ass->segments[0].spans.empty() ||
+        ass->segments[0].spans[0].color != 0xFFFF0000u)
+        return "SubStation: " + error;
+    const auto micro = read("a.sub", "{25}{50}first|second\n");
+    if (!micro || micro->format != "MicroDVD" || micro->segments[0].start != 1.0 ||
+        micro->segments[0].text != L"first\nsecond")
+        return "MicroDVD: " + error;
+    const auto viewer = read("a.sub", "00:00:01.00,00:00:02.00\nx[br]y\n\n");
+    if (!viewer || viewer->format != "SubViewer" || viewer->segments[0].text != L"x\ny")
+        return "SubViewer: " + error;
+    const auto mpl = read("a.txt", "[10][20]/x|y\n");
+    if (!mpl || mpl->format != "MPL2" || mpl->segments[0].start != 1.0)
+        return "MPL2: " + error;
+    const auto sami = read("a.smi", "<SAMI><BODY><SYNC Start=1000><P Class=ENCC>hello<br>there\n"
+                                    "<SYNC Start=2000><P Class=ENCC>&nbsp;</BODY></SAMI>");
+    if (!sami || sami->segments.size() != 1 || sami->segments[0].text != L"hello\nthere")
+        return "SAMI: " + error;
+    /* "Kalimera" in Windows-1253, found by itself and by name. */
+    const std::string greek = "1\n00:00:01,000 --> 00:00:02,000\n\xCA\xE1\xEB\xE7\xEC\xDD\xF1\xE1 "
+                              "\xF3\xE1\xF2 \xEA\xE1\xEB\xDE\n";
+    const auto named = read("g.srt", greek, "1253");
+    const auto found = read("g.srt", greek);
+    if (!named || !found || named->segments[0].text.compare(0, 2, L"\x039A\x03B1") != 0 ||
+        (GetACP() == 1252 && found->segments[0].text != named->segments[0].text))
+        return "Greek encoding";
+
+    namespace fs = std::filesystem;
+    const fs::path folder = fs::temp_directory_path() / "flux-subtitle-test";
+    fs::create_directories(folder);
+    for (const char *name : {"film.mp4", "film.en.srt", "film.el.srt", "other.srt"})
+        std::ofstream(folder / name) << "1\n00:00:01,000 --> 00:00:02,000\nx\n";
+    const auto beside = [&] {
+        const std::u8string path = (folder / "film.mp4").u8string();
+        const std::string file = find_subtitle_file({path.begin(), path.end()});
+        return fs::path(std::u8string(file.begin(), file.end())).filename().string();
+    };
+    const std::string greekFirst = beside();
+    std::ofstream(folder / "film.srt") << "x";
+    const std::string exact = beside();
+    fs::remove_all(folder);
+    if (greekFirst != "film.el.srt" || exact != "film.srt")
+        return "the file beside the video: " + greekFirst + ", " + exact;
+
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    SubtitleSettings settings;
+    settings.box = settings.shadow = true;
+    const auto picture = draw_subtitle(srt->segments[0], settings, 1280, 720);
+    if (SUCCEEDED(com))
+        CoUninitialize();
+    if (!picture || std::all_of(picture->pixels.begin(), picture->pixels.end(), [](std::uint8_t v) { return v == 0; }))
+        return "nothing drawn";
+    if (picture->y < 360 || picture->y + int(picture->height) > 725 || picture->x + int(picture->width) / 2 < 600 ||
+        picture->x + int(picture->width) / 2 > 680)
+        return "drawn in the wrong place";
+    return {};
+}
+
 int main(int argc, char **argv)
 {
     const std::vector<std::pair<const char *, std::function<std::string()>>> tests = {
@@ -2340,6 +2672,7 @@ int main(int argc, char **argv)
         {"hidden source keeps few pictures", hidden_source_keeps_few_pictures},
         {"media source decodes on the GPU", media_source_decodes_on_gpu},
         {"media source waits for the transition", media_source_waits_for_the_transition},
+        {"media source waits for the window", media_source_waits_for_the_window},
         {"audio cut does not thump", audio_cut_does_not_thump},
         {"media source starts at the transition point", media_source_starts_at_the_transition_point},
         {"media source plays until it is gone", media_source_plays_until_it_is_gone},
@@ -2365,6 +2698,7 @@ int main(int argc, char **argv)
         {"encoding profile suggestions", encoding_profile_suggestions},
         {"stream gives up as told", stream_gives_up_as_told},
         {"mixer mono and pan", mixer_mono_and_pan},
+        {"mixer master filters", mixer_master_filters},
         {"projector timer rules", projector_timer_rules},
         {"teleprompter rules", teleprompter_rules},
         {"monitoring device routing", monitoring_routes},
@@ -2380,6 +2714,8 @@ int main(int argc, char **argv)
         {"OpenEXR image decodes", exr_image_decodes},
         {"virtual set camera clock rules", camera_clock_rules},
         {"layer bounds rules", layer_bounds_rules},
+        {"subtitle files read and drawn", subtitle_files_read},
+        {"subtitle tracks inside a file read", subtitle_tracks_read},
         {"GPU stall names the missing signal", gpu_stall_names_the_missing_signal},
     };
     int failed = 0;

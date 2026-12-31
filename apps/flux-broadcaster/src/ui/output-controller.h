@@ -16,7 +16,11 @@
 #include "engine/media/audio-mixer.h"
 #include "engine/media/encoding-profiles.h"
 
+#include <QHash>
+#include <QHash>
 #include <QObject>
+#include <QThreadPool>
+#include <QThreadPool>
 #include <array>
 #include <QTimer>
 #include <QVariantList>
@@ -28,6 +32,7 @@
 
 class QQmlEngine;
 class QJSEngine;
+class FileNamer;
 
 class PluginBridge;
 
@@ -47,12 +52,19 @@ class OutputController : public QObject {
      * kbps, dropped, droppedPercent, megabytes, error, target, encode
      * ("A", "B"...), encodeLabel, shared (outputs in the same encode),
      * lastSaved, quality (streams, as connectionQuality), congestion (percent).
-     * time: how long the output has been running. */
+     * time: how long the output has been running, without what a recording
+     * was paused; state is "paused" then. */
     Q_PROPERTY(QVariantMap status READ status NOTIFY statusChanged)
     /* Running encodes: letter, label, feedLabel, outputs (names), encodeMs, skipped. */
     Q_PROPERTY(QVariantList encodes READ encodes NOTIFY statusChanged)
     Q_PROPERTY(bool streaming READ streaming NOTIFY statusChanged)
     Q_PROPERTY(bool recording READ recording NOTIFY statusChanged)
+    /* The program is a camera of this computer for other programs. */
+    Q_PROPERTY(bool virtualCamera READ virtualCamera NOTIFY statusChanged)
+    /* The playback device the camera's sound also plays on; empty: none. */
+    Q_PROPERTY(QString virtualCameraOutput READ virtualCameraOutput WRITE setVirtualCameraOutput NOTIFY monitorsChanged)
+    /* Every recording that runs is on hold. */
+    Q_PROPERTY(bool recordingPaused READ recordingPaused NOTIFY statusChanged)
     /* Some output that Go Live starts is running. */
     Q_PROPERTY(bool live READ live NOTIFY statusChanged)
     Q_PROPERTY(QString liveTime READ liveTime NOTIFY statusChanged)
@@ -87,6 +99,9 @@ class OutputController : public QObject {
      * kept with the profile. Its own signal: the mixer's strips are not
      * rebuilt while it moves. */
     Q_PROPERTY(double masterVolumeDb READ masterVolumeDb WRITE setMasterVolumeDb NOTIFY masterVolumeChanged)
+    /* How many filters the master has; they are EngineController's
+     * filters("audio:master"), kept with the profile. */
+    Q_PROPERTY(int masterFilterCount READ masterFilterCount NOTIFY masterFiltersChanged)
     Q_PROPERTY(bool monitorPreview READ monitorPreview WRITE setMonitorPreview NOTIFY channelsChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
 
@@ -100,6 +115,8 @@ public:
     QVariantList encodes() const;
     bool streaming() const;
     bool recording() const;
+    bool recordingPaused() const;
+    bool virtualCamera() const;
     bool live() const;
     QString liveTime() const;
     int connectionQuality() const;
@@ -122,14 +139,22 @@ public:
     Q_INVOKABLE void setChannelMonitorOn(const QString &id, const QString &monitor, bool on);
     bool monitorMaster() const { return m_monitorMaster; }
     void setMonitorMaster(bool on);
+    QString virtualCameraOutput() const { return m_virtualCameraOutput; }
+    void setVirtualCameraOutput(const QString &device);
     double masterVolumeDb() const { return m_masterVolumeDb; }
     void setMasterVolumeDb(double db);
+    int masterFilterCount() const { return int(m_masterFilters.size()); }
+    const std::vector<flux::broadcaster::media::AudioFilterSpec> &masterFilters() const { return m_masterFilters; }
+    /* live: a slider being dragged, not saved yet. */
+    void setMasterFilters(std::vector<flux::broadcaster::media::AudioFilterSpec> filters, bool live);
     bool monitorPreview() const { return m_monitorPreview; }
     void setMonitorPreview(bool on);
     QString monitorStatus() const;
     bool monitorOk() const;
     /* The running controller (QML makes one). */
     static OutputController *instance();
+    /* A stream key as profiles keep it (DPAPI, this Windows user only). */
+    static QString protectSecret(const QString &text);
     Q_INVOKABLE bool anyActive() const;
     /* The longest-running output of a kind (stream, record); -1 when none runs. */
     double elapsedSeconds(const QString &kind) const;
@@ -148,6 +173,13 @@ public:
     /* Starts every output of a kind (record, replay), or stops them when some run. */
     Q_INVOKABLE void toggleKind(const QString &kind);
     Q_INVOKABLE void stopAll();
+    Q_INVOKABLE void setVirtualCamera(bool on);
+    Q_INVOKABLE void toggleVirtualCamera() { setVirtualCamera(!virtualCamera()); }
+    /* Puts every recording on hold, or lets them go on. */
+    Q_INVOKABLE void setRecordingPaused(bool paused);
+    Q_INVOKABLE void toggleRecordingPause() { setRecordingPaused(!recordingPaused()); }
+    /* The same for one recording output. */
+    Q_INVOKABLE void toggleOutputPause(const QString &id);
     Q_INVOKABLE void saveReplay(const QString &id);
     /* One output's hotkeys, kept with it in the profile. */
     Q_INVOKABLE void setOutputHotkeys(const QString &id, const QString &action, const QStringList &keys);
@@ -160,6 +192,9 @@ public:
     /* The mixer's strips: those with sound, and with visibleOnly those of
      * the sources on the program or in the preview (and the global ones). */
     Q_INVOKABLE QVariantList channelsFor(bool visibleOnly) const;
+    /* The window of a VST3 filter (target "audio:<source>", its _uid);
+     * false: the plugin has none or could not be started. */
+    Q_INVOKABLE bool openVstEditor(const QString &target, double uid, const QString &title);
 
     /* Keys as in `outputs`. Encoder settings apply the next time the output starts. */
     Q_INVOKABLE void setOutputSetting(const QString &id, const QString &key, const QVariant &value);
@@ -174,13 +209,19 @@ public:
     /* What a measured upload speed can carry, for the Go Live streams that
      * run at once: {streams, budgetKbps, profiles: [{id, name, summary,
      * needsFps}]}. */
-    Q_INVOKABLE QVariantMap suggestProfiles(double uploadKbps) const;
+    /* planned {width, height, fps, server}: for one stream not made yet. */
+    Q_INVOKABLE QVariantMap suggestProfiles(double uploadKbps, const QVariantMap &planned = {}) const;
     /* The profile to every stream output that starts with Go Live; how many
      * got it (running ones use it from their next start). */
     Q_INVOKABLE int applyProfileToStreams(const QString &profile);
     /* Stream key, SRT stream id or WHIP bearer token. */
     Q_INVOKABLE void setOutputSecret(const QString &id, const QString &secret);
     Q_INVOKABLE void openOutputFolder(const QString &id) const;
+    /* MKV (or other) recordings into MP4 files beside them, without encoding
+     * again. remuxed or lastError follows for each. */
+    Q_INVOKABLE void remuxFiles(const QList<QUrl> &files);
+    /* What an output's file name template would give now. */
+    Q_INVOKABLE QString fileNamePreview(const QString &id, const QString &pattern) const;
 
     /* Audio devices: kind desktop (playback devices) or input; device "" is
      * the default. */
@@ -197,11 +238,14 @@ public:
      * (right); turns the other side down. */
     Q_INVOKABLE void setChannelMono(const QString &id, bool mono);
     Q_INVOKABLE void setChannelPan(const QString &id, double pan);
+    Q_INVOKABLE void setChannelHidden(const QString &id, bool hidden);
     /* mode: off, only (monitor only, not in the outputs), both (monitor and output). */
     Q_INVOKABLE void setChannelMonitor(const QString &id, const QString &mode);
 
 signals:
     void masterVolumeChanged();
+    void masterFiltersChanged();
+    void remuxed(const QString &path);
     void outputsChanged();
     void statusChanged();
     void channelsChanged();
@@ -239,7 +283,15 @@ private:
         QString encoder = QStringLiteral("auto"); /* auto, nvenc, mf, x264 */
         QString gpu;                              /* "": the one that renders */
         int audioBitrate = 160;
-        int audioTrack = 1; /* 1..6: the mixer track it carries */
+        /* The mixer tracks it carries (bit n: track n + 1), an audio
+         * stream each. */
+        int audioTracks = 1;
+        /* Recording and replay files: see file-name.h. "": the default. */
+        QString fileName;
+        int splitMinutes = 0, splitMegabytes = 0; /* 0: one file */
+        bool remux = false;                       /* MKV to MP4 afterwards */
+        int delaySeconds = 0;                     /* streams */
+        std::shared_ptr<FileNamer> namer;         /* while it records */
 
         QString profile;   /* the encoding profile last chosen */
         QString path;      /* the file being recorded */
@@ -264,6 +316,7 @@ private:
         std::uint32_t tracks = flux::broadcaster::media::kAllAudioTracks;
         bool mono = false;
         double pan = 0; /* -100..100 */
+        bool hidden = false; /* kept out of the mixer; heard all the same */
         std::vector<flux::broadcaster::media::AudioFilterSpec> filterSpecs;
         std::shared_ptr<flux::broadcaster::media::AudioFilterChain> filters;
         std::shared_ptr<flux::broadcaster::media::AudioInput> input;
@@ -302,7 +355,7 @@ private:
     QStringList monitorIds(const Channel &channel) const;
 
     QString settingsPath() const;
-    void load();
+    void load(bool switched = false); /* switched: another profile, not the start */
     void loadVersion1(const QJsonObject &root);
     void save();
     void scheduleSave();
@@ -313,10 +366,17 @@ private:
     void setError(const QString &error);
     void updateLevels();
     void pollStatus();
+    void keepVstStates();
+    void setMasterFilterState(std::uint64_t uid, const std::string &state);
+    int m_vstPolls = 0;
     Output *find(const QString &id);
     const Output *find(const QString &id) const;
     Output makeOutput(const QString &kind);
     bool startOutput(Output &output);
+    void remux(const QString &path);
+    /* The values of the {names} of a file name template. */
+    QHash<QString, QString> fileNameValues(const Output &output) const;
+    static QString filePattern(const Output &output);
     /* The size of what the output shows, {0, 0} when unknown. */
     std::pair<int, int> sourceSize(const Output &output) const;
     static void copyProfile(Output &output, const flux::broadcaster::media::EncodingProfile &profile,
@@ -345,12 +405,15 @@ private:
     QVariantMap m_levels;
     std::vector<Monitor> m_monitors{Monitor{QStringLiteral("mon1"), QString(), QString()}};
     bool m_monitorMaster = false;
+    QString m_virtualCameraOutput;
     double m_masterVolumeDb = 0.0;
+    std::vector<flux::broadcaster::media::AudioFilterSpec> m_masterFilters;
     bool m_monitorPreview = false;
     std::array<std::shared_ptr<flux::broadcaster::media::AudioMonitor>, flux::broadcaster::media::kMonitorBuses>
         m_openMonitors;
     QString m_lastError;
 
+    QThreadPool m_remuxPool; /* one at a time */
     QTimer m_statusTimer;
     QTimer m_levelTimer;
     QTimer m_saveTimer;

@@ -220,5 +220,10 @@ Item {
             onObjectAdded: (index, object) => menu.insertItem(index + 1, object)
             onObjectRemoved: (index, object) => menu.removeItem(object)
         }
+        FluxMenuSeparator {}
+        FluxMenuItem {
+            iconName: "multiview"; text: qsTr("Multiview in a window")
+            onTriggered: manager.open("multiview", 0, EngineController.viewCanvasId(), -1)
+        }
     }
 }

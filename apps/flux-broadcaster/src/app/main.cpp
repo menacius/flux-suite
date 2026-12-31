@@ -1,18 +1,24 @@
 #include "ui/transition-preview.h"
 #include "engine/engine.h"
 #include "engine/plugins/plugin-manager.h"
+#include "engine/safe-mode.h"
 #include "ui/content-store.h"
 #include "engine/sources/browser-source.h"
+#include "engine/sources/source.h"
 #include "remote/remote-server.h"
 #include "ui/app-settings.h"
 #include "ui/engine-controller.h"
 #include "ui/language.h"
 #include "ui/plugin-bridge.h"
 #include "ui/theme-manager.h"
+#include "ui/vst3-catalog.h"
 #include "ui/workspace.h"
 
 #include "flux-brand-card.h"
 #include "flux-theme-tokens.h"
+
+#include <cstring>
+#include <string>
 
 #include <QAbstractNativeEventFilter>
 #include <QApplication>
@@ -21,6 +27,8 @@
 #include <QQmlContext>
 #include <QQuickGraphicsConfiguration>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QProcess>
 #include <QEventLoop>
 #include <QTimer>
 #include <QQuickGraphicsDevice>
@@ -163,6 +171,18 @@ private:
     WPARAM m_button = 0;
 };
 
+/* "running" in the data folder holds the program's process id while it runs:
+ * found at a start, with that process gone, it did not close properly. */
+bool process_alive(DWORD id)
+{
+    const HANDLE process = id ? OpenProcess(SYNCHRONIZE, FALSE, id) : nullptr;
+    if (!process)
+        return false;
+    const bool alive = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+    CloseHandle(process);
+    return alive;
+}
+
 } // namespace
 
 /* A line with the time since the program was started, for measuring it. */
@@ -204,6 +224,22 @@ void wait_for_sources(const flux::broadcaster::engine::Engine &engine, flux::bra
 
 int main(int argc, char *argv[])
 {
+    /* Asked what a VST3 file holds (see vst3-catalog). */
+    if (argc == 3 && std::strcmp(argv[1], "--vst3-scan") == 0)
+        return vst3ScanMain(QString::fromLocal8Bit(argv[2]));
+
+    /* Started again by itself: once the one before has closed. */
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--safe-mode") == 0)
+            flux::broadcaster::g_safeMode = true;
+        else if (std::strcmp(argv[i], "--wait-for") == 0 && i + 1 < argc) {
+            if (const HANDLE before = OpenProcess(SYNCHRONIZE, FALSE, DWORD(std::strtoul(argv[++i], nullptr, 10)))) {
+                WaitForSingleObject(before, 60000);
+                CloseHandle(before);
+            }
+        }
+    }
+
     const QSGRendererInterface::GraphicsApi api = requested_graphics_api();
     QQuickWindow::setGraphicsApi(api);
 
@@ -256,6 +292,31 @@ int main(int argc, char *argv[])
         return 1;
     }
     EngineController::setEngine(engine.get());
+    /* Sources load behind the splash, and play once the window is open. */
+    flux::broadcaster::engine::g_sourcesHeld = true;
+
+    const QString runningPath = Workspace::instance()->dataRoot() + QStringLiteral("/running");
+    bool ownsMarker = true;
+    {
+        QFile marker(runningPath);
+        if (marker.open(QIODevice::ReadOnly)) {
+            const DWORD before = marker.readAll().trimmed().toUInt();
+            marker.close();
+            if (process_alive(before)) {
+                ownsMarker = false; /* a second one, beside it */
+            } else if (!flux::broadcaster::safe_mode() &&
+                       qEnvironmentVariableIntValue("FLUX_BROADCASTER_START_MINIMIZED") != 1) {
+                const QString question = QCoreApplication::translate(
+                    "main", "Flux Broadcaster did not close properly the last time.\n\nStart in safe mode, without "
+                            "plugins, VST3 effects and browser docks? Nothing is removed.");
+                if (MessageBoxW(nullptr, reinterpret_cast<const wchar_t *>(question.utf16()), L"Flux Broadcaster",
+                                MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND) == IDYES)
+                    flux::broadcaster::g_safeMode = true;
+            }
+        }
+        if (ownsMarker && marker.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            marker.write(QByteArray::number(qulonglong(GetCurrentProcessId())));
+    }
     flux::broadcaster::engine::set_browser_data_folder(
         (Workspace::instance()->dataRoot() + QStringLiteral("/browser")).toStdString());
     engine->start();
@@ -273,13 +334,16 @@ int main(int argc, char *argv[])
         plugins.setDisabled(off);
         /* Downloaded or removed since the last start (ui/content-store.h). */
         ContentStore::applyPending();
-        plugins.loadFolder((QCoreApplication::applicationDirPath() + QStringLiteral("/plugins")).toStdString());
-        plugins.loadFolder((Workspace::instance()->dataRoot() + QStringLiteral("/plugins")).toStdString());
+        if (!flux::broadcaster::safe_mode()) {
+            plugins.loadFolder((QCoreApplication::applicationDirPath() + QStringLiteral("/plugins")).toStdString());
+            plugins.loadFolder((Workspace::instance()->dataRoot() + QStringLiteral("/plugins")).toStdString());
+        }
     }
 
     int result = 0;
     {
         QQmlApplicationEngine qml;
+        qml.rootContext()->setContextProperty(QStringLiteral("fluxSafeMode"), flux::broadcaster::safe_mode());
         qml.rootContext()->setContextProperty(QStringLiteral("fluxVersion"),
                                               QStringLiteral(FLUX_BROADCASTER_SEMANTIC_VERSION));
         qml.rootContext()->setContextProperty(QStringLiteral("fluxDevelopmentVersion"),
@@ -323,6 +387,13 @@ int main(int argc, char *argv[])
             startup_note("interface loaded");
             wait_for_sources(*engine, splash.get());
             startup_note("sources ready");
+            const auto play = [] {
+                if (flux::broadcaster::engine::g_sourcesHeld.exchange(false))
+                    startup_note("window open, sources play");
+            };
+            QObject::connect(window, &QQuickWindow::frameSwapped, window, play, Qt::SingleShotConnection);
+            /* A window that draws nothing (minimised, covered) must not keep them. */
+            QTimer::singleShot(2000, window, play);
             /* FLUX_BROADCASTER_START_MINIMIZED=1: long unattended test runs. */
             if (qEnvironmentVariableIntValue("FLUX_BROADCASTER_START_MINIMIZED") == 1)
                 window->showMinimized();
@@ -332,6 +403,8 @@ int main(int argc, char *argv[])
                 window->show();
             /* The projectors and dock windows follow. */
             window->setProperty("appReady", true);
+        } else {
+            flux::broadcaster::engine::g_sourcesHeld = false;
         }
 
         /* The remote API, now that the controllers exist. */
@@ -342,5 +415,13 @@ int main(int argc, char *argv[])
         splash.reset();
     }
     engine->stop();
+    if (ownsMarker)
+        QFile::remove(runningPath);
+    if (const int again = app.property("fluxRestart").toInt()) {
+        QStringList arguments{QStringLiteral("--wait-for"), QString::number(qulonglong(GetCurrentProcessId()))};
+        if (again == 2)
+            arguments << QStringLiteral("--safe-mode");
+        QProcess::startDetached(QCoreApplication::applicationFilePath(), arguments);
+    }
     return result;
 }

@@ -20,13 +20,27 @@ Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $Here = $PSScriptRoot
 $Root = [IO.Path]::GetFullPath((Join-Path $Here '..\..'))
 $Out = Join-Path $Root 'out\deploy\software.omniatv.com\flux-suite\content'
-New-Item -ItemType Directory -Force -Path (Join-Path $Out 'themes'), (Join-Path $Out 'plugins') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $Out 'themes'), (Join-Path $Out 'plugins'), (Join-Path $Out 'connectors') | Out-Null
+
+function Add-ConnectorAuth([string]$Path, [string]$Id, [string]$SecretsFile) {
+    if (-not (Test-Path -LiteralPath $SecretsFile)) { return }
+    $auth = (Get-Content -Raw -LiteralPath $SecretsFile | ConvertFrom-Json).PSObject.Properties[$Id]
+    if (-not $auth) { return }
+    $connector = Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json
+    $connector | Add-Member -Force -NotePropertyName auth -NotePropertyValue $auth.Value
+    $connector | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $Path -Encoding utf8NoBOM
+}
 
 $Items = @()
 foreach ($item in (Get-Content -Raw -LiteralPath (Join-Path $Here 'items.json') | ConvertFrom-Json)) {
     if ($item.type -eq 'theme') {
         $relative = "themes/$($item.id)-$($item.version).json"
         Copy-Item -Force -LiteralPath (Join-Path $Here "themes\$($item.id).json") -Destination (Join-Path $Out $relative)
+    } elseif ($item.type -eq 'connector') {
+        $relative = "connectors/$($item.id)-$($item.version).json"
+        Copy-Item -Force -LiteralPath (Join-Path $Here "connectors\$($item.id).json") -Destination (Join-Path $Out $relative)
+        # Secrets of a network's application: not in the repository (README.md).
+        Add-ConnectorAuth (Join-Path $Out $relative) $item.id (Join-Path $Here 'secrets.local.json')
     } else {
         $relative = "plugins/$($item.id)-$($item.version).zip"
         $source = [IO.Path]::GetFullPath((Join-Path $Root $item.source))
@@ -68,7 +82,7 @@ try {
     if ($seen -cne $HostFingerprint) { throw "SSH host fingerprint mismatch: $seen" }
 
     # Packages first; the signature and the list last.
-    $batch = @("-mkdir $RemoteRoot", "-mkdir $RemoteRoot/themes", "-mkdir $RemoteRoot/plugins")
+    $batch = @("-mkdir $RemoteRoot", "-mkdir $RemoteRoot/themes", "-mkdir $RemoteRoot/plugins", "-mkdir $RemoteRoot/connectors")
     $names = @($Items | ForEach-Object { $_.url }) + 'catalog.json.sig', 'catalog.json'
     foreach ($name in $names) {
         $local = (Join-Path $Out $name).Replace('\', '/')

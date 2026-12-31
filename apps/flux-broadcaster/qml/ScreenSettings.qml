@@ -34,13 +34,14 @@ ColumnLayout {
         }
         return Qt.rect(left, top, right - left, bottom - top)
     }
-    /* [{ label, kind, scene }] */
-    readonly property var contents: [{ label: qsTr("Nothing"), kind: "", scene: "" },
-                                     { label: qsTr("Program"), kind: "program", scene: "" },
-                                     { label: qsTr("Preview"), kind: "preview", scene: "" },
-                                     { label: qsTr("Teleprompter"), kind: "teleprompter", scene: "" }]
+    /* [{ label, kind, scene, icon }] */
+    readonly property var contents: [{ label: qsTr("Nothing"), kind: "", scene: "", icon: "none" },
+                                     { label: qsTr("Program"), kind: "program", scene: "", icon: "source-display" },
+                                     { label: qsTr("Preview"), kind: "preview", scene: "", icon: "source-display" },
+                                     { label: qsTr("Multiview"), kind: "multiview", scene: "", icon: "multiview" },
+                                     { label: qsTr("Teleprompter"), kind: "teleprompter", scene: "", icon: "teleprompter" }]
         .concat(EngineController.scenes.map(s => ({ label: qsTr("Scene: %1").arg(s.name), kind: "scene",
-                                                    scene: s.name })))
+                                                    scene: s.name, icon: "scene" })))
     function pixels(screen) {
         return Math.round(screen.width * screen.devicePixelRatio) + " × "
              + Math.round(screen.height * screen.devicePixelRatio)
@@ -48,6 +49,7 @@ ColumnLayout {
     function caption(shows) {
         if (!shows) return qsTr("Nothing")
         if (shows.kind === "teleprompter") return qsTr("Teleprompter")
+        if (shows.kind === "multiview") return qsTr("Multiview")
         return shows.kind === "program" ? qsTr("Program")
              : shows.kind === "preview" ? qsTr("Preview") : shows.scene
     }
@@ -73,7 +75,8 @@ ColumnLayout {
                 }
                 readonly property bool reading: shows !== null && shows.kind === "teleprompter"
                 /* An engine picture; the teleprompter's is drawn here. */
-                readonly property bool showing: page.live && shows !== null && !reading && sceneId >= 0
+                readonly property bool multi: shows !== null && shows.kind === "multiview"
+                readonly property bool showing: page.live && shows !== null && !reading && !multi && sceneId >= 0
                 /* `canvases` used, so that it follows them (as ProjectorWindow). */
                 readonly property real aspect: EngineController.canvases.length > 0
                     ? EngineController.canvasAspectOf(shows ? shows.canvas || 0 : 0) : 16 / 9
@@ -114,6 +117,26 @@ ColumnLayout {
                     anchors.margins: 2
                     active: page.live && tile.reading
                     sourceComponent: PrompterView {}
+                }
+                Loader {
+                    id: multiview
+                    anchors.centerIn: parent
+                    width: Math.min(tile.width - 4, (tile.height - 4) * tile.aspect)
+                    height: width / tile.aspect
+                    active: page.live && tile.multi
+                    sourceComponent: MultiviewView {
+                        baseNumber: 300000 + tile.index * 40
+                        canvas: tile.shows ? tile.shows.canvas || 0 : 0
+                        interactive: false
+                        labels: false
+                        rate: 5
+                    }
+                }
+                Timer {
+                    interval: 200
+                    repeat: true
+                    running: multiview.active
+                    onTriggered: if (multiview.item) multiview.item.refresh()
                 }
                 Timer {
                     interval: 100

@@ -7,6 +7,7 @@ Item {
     property bool on: true
     property int size: 15
     signal clicked()
+    readonly property alias hovered: mouse.containsMouse
     implicitWidth: size + 6
     implicitHeight: size + 6
 

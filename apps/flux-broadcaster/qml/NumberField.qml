@@ -18,6 +18,8 @@ RowLayout {
     property real from: -Infinity
     property real to: Infinity
     Layout.fillWidth: !compact
+    /* In a page that scrolls: the wheel is the page's until the field is picked. */
+    property bool wheelNeedsFocus: false
     signal committed(real value)
     function bounded(v) { return Math.min(root.to, Math.max(root.from, v)) }
     function shown() { return Number(root.value).toLocaleString(Qt.locale("C"), 'f', root.decimals) }
@@ -74,7 +76,7 @@ RowLayout {
         }
         /* Mouse wheel nudges the value. */
         WheelHandler {
-            enabled: root.enabledEdit
+            enabled: root.enabledEdit && (!root.wheelNeedsFocus || field.activeFocus)
             onWheel: (event) => {
                 const v = root.bounded(root.value + (event.angleDelta.y > 0 ? 1 : -1) * root.step * ((event.modifiers & Qt.ShiftModifier) ? 10 : 1))
                 if (v !== root.value)

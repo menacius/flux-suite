@@ -5,8 +5,12 @@
 
 #include "engine-controller.h"
 
+#include <QRandomGenerator>
 #include <QColor>
+#include <QDir>
+#include <QDirIterator>
 #include <QFileInfo>
+#include <QUrl>
 #include <QTimer>
 
 #include <algorithm>
@@ -732,8 +736,12 @@ void EngineController::pasteFilters()
         if (SourceRecord *record = findSourceRecord(layers[std::size_t(index)].source)) {
             record->filters.insert(record->filters.end(), m_copiedFilters->first.begin(),
                                    m_copiedFilters->first.end());
-            record->audioFilters.insert(record->audioFilters.end(), m_copiedFilters->second.begin(),
-                                        m_copiedFilters->second.end());
+            for (auto filter : m_copiedFilters->second) {
+                /* A plugin's copy is an instance of its own. */
+                if (filter.values.count("_uid"))
+                    filter.values["_uid"] = double(QRandomGenerator::global()->bounded(1, 2147483646));
+                record->audioFilters.push_back(std::move(filter));
+            }
             emit filtersChanged(QStringLiteral("video:%1").arg(record->id));
             emit filtersChanged(QStringLiteral("audio:%1").arg(record->id));
         }
@@ -1126,4 +1134,215 @@ void EngineController::moveScene(int index, int delta)
         return;
     std::swap(m_scenes[std::size_t(index)], m_scenes[std::size_t(target)]);
     commit();
+}
+
+/* ---- files that are not where the collection says ---- */
+
+namespace {
+
+/* The file a stored value means; "" for what is not a file of this computer's
+ * (an address, nothing). */
+QString local_file(const QString &value)
+{
+    if (value.startsWith(QLatin1String("file:")))
+        return QUrl(value).toLocalFile();
+    const bool drive = value.size() > 2 && value.at(1) == QLatin1Char(':') && value.at(0).isLetter();
+    return drive || value.startsWith(QLatin1String("\\\\")) || value.startsWith(QLatin1Char('/')) ? value : QString();
+}
+
+/* The settings of a source that hold one file, and those that hold one a
+ * line (a playlist's line has its section after a tab). */
+std::vector<const char *> one_file_settings(SourceKind kind)
+{
+    switch (kind) {
+    case SourceKind::Media:
+    case SourceKind::Image: return {"path"};
+    case SourceKind::Browser: return {"url"};
+    default: return {};
+    }
+}
+
+const char *file_list_setting(SourceKind kind)
+{
+    return kind == SourceKind::Media ? "playlist" : kind == SourceKind::Slideshow ? "files" : nullptr;
+}
+
+} // namespace
+
+std::map<QString, QStringList> EngineController::fileReferences() const
+{
+    std::map<QString, QStringList> files;
+    const auto note = [&files](const QString &value, const QString &owner) {
+        const QString path = local_file(value);
+        if (!path.isEmpty() && !files[path].contains(owner))
+            files[path].append(owner);
+    };
+    const auto filters = [&note](const std::vector<VideoFilter> &list, const QString &owner) {
+        for (const VideoFilter &filter : list)
+            note(QString::fromStdString(filter.file), owner);
+    };
+    for (const SourceRecord &record : m_sources) {
+        const auto value = [&record](const char *key) {
+            const auto found = record.settings.find(key);
+            return found == record.settings.end() ? QString() : QString::fromStdString(found->second);
+        };
+        for (const char *key : one_file_settings(record.kind))
+            note(value(key), record.name);
+        if (const char *key = file_list_setting(record.kind))
+            for (const QString &line : value(key).split(QLatin1Char('\n'), Qt::SkipEmptyParts))
+                note(line.section(QLatin1Char('\t'), 0, 0).trimmed(), record.name);
+        filters(record.filters, record.name);
+    }
+    for (const Scene &scene : m_scenes) {
+        filters(scene.filters, QString::fromStdString(scene.name));
+        for (const LayerGroup &group : scene.groups)
+            filters(group.filters, QString::fromStdString(group.name));
+    }
+    for (const TransitionRecord &record : m_transitions)
+        note(record.settings.value(QStringLiteral("path")).toString(), record.name);
+    return files;
+}
+
+QVariantList EngineController::missingFiles() const
+{
+    QVariantList list;
+    for (const auto &[path, owners] : fileReferences())
+        if (!QFileInfo::exists(path))
+            list.append(QVariantMap{{QStringLiteral("path"), path},
+                                    {QStringLiteral("name"), QFileInfo(path).fileName()},
+                                    {QStringLiteral("usedBy"), owners.join(QStringLiteral(", "))}});
+    return list;
+}
+
+void EngineController::replaceFiles(const std::map<QString, QString> &found)
+{
+    if (found.empty())
+        return;
+    /* The new value for a stored one; as it was when its file is not among them. */
+    const auto moved = [&found](const QString &value) {
+        const auto at = found.find(local_file(value));
+        return at == found.end() ? value : at->second;
+    };
+    std::vector<std::pair<SourceId, QVariantMap>> sources;
+    for (const SourceRecord &record : m_sources) {
+        const auto value = [&record](const char *key) {
+            const auto it = record.settings.find(key);
+            return it == record.settings.end() ? QString() : QString::fromStdString(it->second);
+        };
+        QVariantMap changes;
+        for (const char *key : one_file_settings(record.kind))
+            if (const QString was = value(key); moved(was) != was)
+                changes.insert(QString::fromLatin1(key), moved(was));
+        if (const char *key = file_list_setting(record.kind)) {
+            const QString was = value(key);
+            QStringList lines = was.split(QLatin1Char('\n'));
+            for (int i = int(lines.size()) - 1; i >= 0; --i) {
+                const QString file = lines[i].section(QLatin1Char('\t'), 0, 0).trimmed();
+                const QString to = moved(file);
+                if (to == file)
+                    continue;
+                if (to.isEmpty())
+                    lines.removeAt(i);
+                else
+                    lines[i].replace(0, lines[i].indexOf(file) + file.size(), to);
+            }
+            if (const QString now = lines.join(QLatin1Char('\n')); now != was)
+                changes.insert(QString::fromLatin1(key), now);
+        }
+        if (changes.isEmpty())
+            continue;
+        /* A playlist's own file removed: the first of those left takes over. */
+        const QString left = changes.value(QStringLiteral("playlist")).toString();
+        if (record.kind == SourceKind::Media && !left.isEmpty() && changes.contains(QStringLiteral("path")) &&
+            changes.value(QStringLiteral("path")).toString().isEmpty())
+            changes.insert(QStringLiteral("path"),
+                           left.section(QLatin1Char('\n'), 0, 0).section(QLatin1Char('\t'), 0, 0));
+        /* The same file in a new place: its section stays. */
+        if (!changes.value(QStringLiteral("path")).toString().isEmpty())
+            for (const char *key : {"in", "out"})
+                if (record.kind == SourceKind::Media && record.settings.count(key))
+                    changes.insert(QString::fromLatin1(key), value(key));
+        sources.emplace_back(record.id, changes);
+    }
+    const auto filters = [&moved](std::vector<VideoFilter> &list) {
+        bool changed = false;
+        for (VideoFilter &filter : list) {
+            const QString was = QString::fromStdString(filter.file);
+            if (const QString now = moved(was); now != was) {
+                filter.file = now.toStdString();
+                changed = true;
+            }
+        }
+        return changed;
+    };
+    bool filtered = false;
+    for (SourceRecord &record : m_sources)
+        filtered |= filters(record.filters);
+    for (Scene &scene : m_scenes) {
+        filtered |= filters(scene.filters);
+        for (LayerGroup &group : scene.groups)
+            filtered |= filters(group.filters);
+    }
+    std::vector<std::pair<int, QString>> stingers;
+    for (const TransitionRecord &record : m_transitions) {
+        const QString was = record.settings.value(QStringLiteral("path")).toString();
+        if (const QString now = moved(was); now != was)
+            stingers.emplace_back(record.id, now);
+    }
+    for (const auto &[id, changes] : sources)
+        setSourceSettings(int(id), changes);
+    for (const auto &[id, path] : stingers)
+        setTransitionSetting(id, QStringLiteral("path"), path);
+    if (filtered)
+        commit();
+}
+
+int EngineController::replaceMissingFile(const QString &path, const QUrl &file)
+{
+    const QString chosen = QDir::toNativeSeparators(file.toLocalFile());
+    if (chosen.isEmpty() || !QFileInfo::exists(chosen))
+        return 0;
+    std::map<QString, QString> found{{path, chosen}};
+    const QDir folder = QFileInfo(chosen).dir();
+    for (const auto &[other, owners] : fileReferences())
+        if (other != path && !QFileInfo::exists(other) && folder.exists(QFileInfo(other).fileName()))
+            found[other] = QDir::toNativeSeparators(folder.filePath(QFileInfo(other).fileName()));
+    replaceFiles(found);
+    return int(found.size());
+}
+
+void EngineController::removeMissingFile(const QString &path)
+{
+    replaceFiles({{path, QString()}});
+}
+
+void EngineController::removeAllMissingFiles()
+{
+    std::map<QString, QString> gone;
+    for (const auto &[path, owners] : fileReferences())
+        if (!QFileInfo::exists(path))
+            gone.emplace(path, QString());
+    replaceFiles(gone);
+}
+
+int EngineController::findMissingFiles(const QUrl &folder)
+{
+    const QString root = folder.toLocalFile();
+    if (root.isEmpty())
+        return 0;
+    std::multimap<QString, QString> wanted; /* name, in lower case -> missing path */
+    for (const auto &[path, owners] : fileReferences())
+        if (!QFileInfo::exists(path))
+            wanted.emplace(QFileInfo(path).fileName().toLower(), path);
+    std::map<QString, QString> found;
+    QDirIterator it(root, QDir::Files, QDirIterator::Subdirectories);
+    /* A whole disk would take the interface with it: so far and no further. */
+    for (int seen = 0; it.hasNext() && seen < 200000 && found.size() < wanted.size(); ++seen) {
+        const QString file = it.next();
+        const auto [first, last] = wanted.equal_range(it.fileName().toLower());
+        for (auto match = first; match != last; ++match)
+            found.emplace(match->second, QDir::toNativeSeparators(file));
+    }
+    replaceFiles(found);
+    return int(found.size());
 }

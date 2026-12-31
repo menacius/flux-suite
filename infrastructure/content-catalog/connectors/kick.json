@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "name": "Kick",
+  "color": "#2FA80A",
+  "short": "Ki",
+  "note": {
+    "en": "The server and key are in the Kick dashboard.",
+    "el": "Server και κλειδί βρίσκονται στο dashboard του Kick."
+  },
+  "fields": [
+    {
+      "id": "channel",
+      "label": {
+        "en": "Channel name",
+        "el": "Όνομα καναλιού"
+      },
+      "match": "kick\\.com/(?:popout/)?([A-Za-z0-9_-]+)"
+    }
+  ],
+  "docks": [
+    {
+      "id": "chat",
+      "title": {
+        "en": "Chat",
+        "el": "Chat"
+      },
+      "url": "https://kick.com/popout/{channel}/chat",
+      "icon": "source-browser"
+    },
+    {
+      "id": "dashboard",
+      "title": {
+        "en": "Dashboard",
+        "el": "Dashboard"
+      },
+      "url": "https://dashboard.kick.com/stream",
+      "icon": "source-browser",
+      "enabled": false
+    }
+  ],
+  "stream": {
+    "server": "",
+    "keyUrl": "https://dashboard.kick.com/stream"
+  }
+}

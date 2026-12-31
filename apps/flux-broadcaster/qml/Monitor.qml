@@ -174,6 +174,12 @@ Item {
                 onClicked: guidesMenu.visible ? guidesMenu.close() : guidesMenu.open()
             }
             FluxButton {
+                iconName: "camera"; compact: true; tone: "transparent"; textColor: Theme.muted
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Screenshot")
+                onClicked: EngineController.takeScreenshot(root.output === VideoMonitorItem.Preview ? "preview" : "program",
+                                                           AppSettings.values.screenshotFolder || "")
+            }
+            FluxButton {
                 iconName: "maximize"; compact: true; tone: "transparent"; textColor: Theme.muted
                 ToolTip.visible: hovered; ToolTip.text: qsTr("Screen projector")
                 onClicked: root.projectorRequested()
@@ -367,16 +373,16 @@ Item {
                     readonly property string mode: modeOf(kind)
                     function modeOf(k) {
                         return k === "media" || k === "image" || k === "browser" ? "file"
-                            : ["camera", "display", "window", "ndi", "audio_input", "audio_output", "audio_app", "title", "scene"].indexOf(k) >= 0 ? "list"
+                            : ["camera", "display", "window", "game_capture", "ndi", "audio_input", "audio_output", "audio_app", "title", "scene"].indexOf(k) >= 0 ? "list"
                             : ""
                     }
                     /* Listed at once (windows and NDI take a moment: when asked). */
-                    function listsAtOnce(k) { return modeOf(k) === "list" && k !== "window" && k !== "ndi" }
+                    function listsAtOnce(k) { return modeOf(k) === "list" && k !== "window" && k !== "game_capture" && k !== "ndi" }
                     readonly property string key: kind === "camera" || kind === "ndi" || kind.startsWith("audio_") ? "device"
                                                   : kind === "title" || kind === "scene" ? kind
                                                   : kind === "browser" ? "url" : kind === "media" || kind === "image" ? "path" : "target"
                     readonly property string value: String(settings[key] !== undefined ? settings[key] : "")
-                    readonly property bool lazy: kind === "window" || kind === "ndi"
+                    readonly property bool lazy: kind === "window" || kind === "game_capture" || kind === "ndi"
                     property var options: []
                     property var audioInputs: []
                     function loadOptions() {

@@ -13,12 +13,13 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace flux::broadcaster::media {
 
 class ReplayBuffer {
 public:
-    ReplayBuffer(double seconds, StreamInfo video, StreamInfo audio);
+    ReplayBuffer(double seconds, StreamInfo video, std::vector<StreamInfo> audio);
     /* Waits for a save in progress. */
     ~ReplayBuffer();
 
@@ -39,7 +40,7 @@ public:
 private:
     double m_seconds;
     StreamInfo m_video;
-    StreamInfo m_audio;
+    std::vector<StreamInfo> m_audio;
 
     mutable std::mutex m_mutex;
     std::deque<PacketPtr> m_packets;

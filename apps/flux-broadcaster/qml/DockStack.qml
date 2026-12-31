@@ -8,6 +8,8 @@ SplitView {
     id: stack
     property var manager // DockManager
     property string area
+    property Item fillHandle: null  // PairHandle
+    property Item usualFill: null
     property int headIndex // the first group of the stack in the area
     property bool fill
     property real size: -1
@@ -23,16 +25,5 @@ SplitView {
     SplitView.minimumHeight: horizontal ? 0 : 110
     onResizingChanged: if (!resizing && manager) manager.sizesChanged()
 
-    handle: Item {
-        implicitWidth: 8
-        implicitHeight: 8
-        Rectangle {
-            anchors.centerIn: parent
-            width: parent.width > parent.height ? 48 : 3
-            height: parent.width > parent.height ? 3 : 48
-            radius: Theme.r(1.5)
-            color: SplitHandle.pressed ? Theme.accent : Theme.borderStrong
-            visible: SplitHandle.hovered || SplitHandle.pressed
-        }
-    }
+    handle: PairHandle { split: stack }
 }

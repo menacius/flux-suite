@@ -4,9 +4,11 @@ import QtQuick.Layouts
 import QtQml.Models
 
 /* One mixer channel, the sound of a source: stereo peak meter, fader in dB,
- * mute, monitoring, its settings, name. A source only in the preview scene
- * is dimmed: it is not in the outputs. The master strip has no fader and
- * shows the loudness. */
+ * mute, monitoring, its settings, name. The meter has a dB scale, the held
+ * peak in dB above it and a clip lamp. The scale, the meter and the fader
+ * share one range, +12 to -60 dB, at the same heights. A source only in the
+ * preview scene is dimmed: it is not in the outputs. The master strip has
+ * filters of its own and shows the loudness. */
 Item {
     id: strip
     property string channelId
@@ -49,11 +51,55 @@ Item {
     signal previewMonitorClicked()
     signal muteClicked()
     signal removeRequested()
+    /* Kept out of the filtered mixer; marked when everything is shown. */
+    property bool mixerHidden: false
+    signal hiddenToggled()
+    /* Peaked since the last click on the readout; the mixer keeps it. */
+    property bool clipped: false
+    /* The highest it went since then, dBFS. */
+    property real clippedDb: 0
+    signal clipDetected(real db)
+    signal clipReset()
 
-    implicitWidth: 62
+    implicitWidth: 66
 
     readonly property real floorDb: -60
-    function fraction(db) { return Math.max(0, Math.min(1, (db - floorDb) / -floorDb)) }
+    readonly property real topDb: 12
+    function fraction(db) { return Math.max(0, Math.min(1, (db - floorDb) / (topDb - floorDb))) }
+    /* Where a level's colour starts in the meter's gradient, from the top. */
+    function stop(db) { return 1 - fraction(db) }
+    /* The scale and the meter end where the middle of the fader's handle
+     * does, so a level and the fader at the same dB are side by side. */
+    readonly property real travelInset: fader.handleHeight / 2
+    /* At or above this the signal counts as peaking. */
+    readonly property real clipDb: -0.5
+    readonly property int holdMs: 1500
+    /* The highest level of each side in the last holdMs. */
+    property var held: [-90, -90]
+    property var heldAt: [0, 0]
+    readonly property real heldDb: Math.max(held[0], held[1])
+    function dbText(db) {
+        const tenths = Math.round(db * 10) / 10
+        return db <= floorDb ? "-∞" : tenths === 0 ? "0.0" : (tenths > 0 ? "+" : "") + tenths.toFixed(1)
+    }
+    function zoneColor(db) { return db >= -3 ? "#e5484d" : db >= -12 ? Theme.warning : Theme.success }
+    onLevelChanged: {
+        const now = Date.now()
+        const next = held.slice(), at = heldAt.slice()
+        for (let i = 0; i < 2; ++i) {
+            const db = oneBar ? Math.max(level[0], level[1]) : level[i] !== undefined ? level[i] : -90
+            if (db >= next[i] || now - at[i] > holdMs) {
+                next[i] = db
+                at[i] = now
+            }
+        }
+        heldAt = at
+        if (next[0] !== held[0] || next[1] !== held[1])
+            held = next
+        const top = Math.max(level[0], level[1])
+        if (top >= clipDb)
+            clipDetected(top)
+    }
     function lufs(value) { return value === undefined || value < -69 ? "–" : Number(value).toFixed(1) }
     function iconFor(kind) {
         if (strip.icon !== "" && kind !== "master")
@@ -64,16 +110,67 @@ Item {
     ColumnLayout {
         anchors.fill: parent
         spacing: 4
-        opacity: strip.active || strip.master ? 1 : 0.55
+        opacity: (strip.active || strip.master) && !strip.mixerHidden ? 1 : 0.55
+
+        /* The held peak, dBFS; once it has peaked, red and the highest it
+         * went, until cleared. */
+        Rectangle {
+            Layout.alignment: Qt.AlignHCenter
+            implicitWidth: 44
+            implicitHeight: peakText.implicitHeight + 2
+            radius: Theme.r(2)
+            color: strip.clipped ? "#e5484d" : Theme.input
+            border.color: strip.clipped ? "#e5484d" : Theme.border
+            Text {
+                id: peakText
+                anchors.centerIn: parent
+                text: strip.dbText(strip.clipped ? strip.clippedDb : strip.heldDb)
+                color: strip.clipped ? "white" : strip.heldDb <= strip.floorDb ? Theme.muted : strip.zoneColor(strip.heldDb)
+                font.family: Theme.monoFamily
+                font.pixelSize: Theme.tinyFontSize
+                font.bold: strip.clipped
+            }
+            TapHandler { onTapped: strip.clipReset() }
+            HoverHandler { id: peakHover }
+            ToolTip.visible: peakHover.hovered
+            ToolTip.delay: 500
+            ToolTip.text: strip.clipped ? qsTr("Peaked (at or above %1 dBFS): click to clear").arg(strip.clipDb) : qsTr("Peak level, dBFS")
+        }
 
         RowLayout {
             Layout.fillHeight: true
             Layout.alignment: Qt.AlignHCenter
             spacing: 4
 
+            /* dB scale; a label too close to the one above is left out. */
+            Item {
+                id: dbScale
+                Layout.fillHeight: true
+                implicitWidth: 15
+                Layout.rightMargin: -2
+                readonly property real travel: height - 2 * strip.travelInset
+                Repeater {
+                    model: [12, 6, 0, -6, -12, -18, -24, -36, -48, -60]
+                    delegate: Text {
+                        required property int modelData
+                        required property int index
+                        anchors.right: parent.right
+                        y: Math.max(0, Math.min(dbScale.height - height, strip.travelInset + strip.stop(modelData) * dbScale.travel - height / 2))
+                        /* Every label from 6 dB apart, else every other. */
+                        visible: dbScale.travel * 6 / (strip.topDb - strip.floorDb) >= height - 1 || index % 2 === 0
+                        text: modelData > 0 ? "+" + modelData : modelData
+                        color: modelData === 0 ? Theme.text : Theme.muted
+                        font.family: Theme.monoFamily
+                        font.pixelSize: Math.max(7, Theme.tinyFontSize - 2)
+                    }
+                }
+            }
+
             /* Meter */
             Row {
                 Layout.fillHeight: true
+                Layout.topMargin: strip.travelInset
+                Layout.bottomMargin: strip.travelInset
                 spacing: 2
                 /* A mono channel has one bar, as wide as the two. */
                 Repeater {
@@ -84,7 +181,17 @@ Item {
                         height: parent.height
                         radius: Theme.r(2)
                         color: Theme.input
-                        border.color: Theme.border
+                        border.color: strip.clipped ? "#e5484d" : Theme.border
+                        readonly property real heldHere: strip.oneBar ? strip.heldDb : strip.held[index]
+                        /* The held peak, a line that stays a moment. */
+                        Rectangle {
+                            visible: parent.heldHere > strip.floorDb
+                            width: parent.width
+                            height: 2
+                            z: 1
+                            y: Math.min(parent.height - height, (1 - strip.fraction(parent.heldHere)) * parent.height)
+                            color: strip.zoneColor(parent.heldHere)
+                        }
                         /* The bar is a window onto a full-height gradient, so
                          * colours sit at fixed levels: green to -12 dB, yellow
                          * to -3 dB, red above. */
@@ -108,10 +215,10 @@ Item {
                                 radius: Theme.r(2)
                                 gradient: Gradient {
                                     GradientStop { position: 0.0; color: "#e5484d" }
-                                    GradientStop { position: 0.049; color: "#e5484d" }
-                                    GradientStop { position: 0.05; color: Theme.warning }
-                                    GradientStop { position: 0.199; color: Theme.warning }
-                                    GradientStop { position: 0.2; color: Theme.success }
+                                    GradientStop { position: strip.stop(-3) - 0.001; color: "#e5484d" }
+                                    GradientStop { position: strip.stop(-3); color: Theme.warning }
+                                    GradientStop { position: strip.stop(-12) - 0.001; color: Theme.warning }
+                                    GradientStop { position: strip.stop(-12); color: Theme.success }
                                     GradientStop { position: 1.0; color: Theme.success }
                                 }
                             }
@@ -124,9 +231,12 @@ Item {
                 id: fader
                 Layout.fillHeight: true
                 implicitWidth: 18
+                topPadding: 0
+                bottomPadding: 0
+                readonly property real handleHeight: 9
                 orientation: Qt.Vertical
-                from: -60
-                to: 12
+                from: strip.floorDb
+                to: strip.topDb
                 stepSize: 0.5
                 value: strip.volumeDb
                 onMoved: strip.volumeMoved(value)
@@ -149,14 +259,14 @@ Item {
                     Rectangle {
                         width: 9; height: 1
                         x: -3
-                        y: (1 - (0 - fader.from) / (fader.to - fader.from)) * parent.height
+                        y: strip.travelInset + strip.stop(0) * (parent.height - 2 * strip.travelInset)
                         color: Theme.muted
                     }
                 }
                 handle: Rectangle {
                     x: (fader.width - width) / 2
                     y: fader.topPadding + fader.visualPosition * (fader.availableHeight - height)
-                    width: 16; height: 9; radius: Theme.r(2)
+                    width: 16; height: fader.handleHeight; radius: Theme.r(2)
                     color: fader.pressed ? Theme.handlePressed : Theme.handle; Relief {}
                     border.color: Theme.handleBorder
                 }
@@ -280,6 +390,16 @@ Item {
             visible: strip.master
             spacing: 0
             IconToggle {
+                name: "settings"
+                on: strip.filterCount > 0
+                size: 14
+                onClicked: strip.settingsRequested()
+                ToolTip.visible: masterFiltersHover.hovered
+                ToolTip.text: strip.filterCount > 0 ? qsTr("Master filters (%1)").arg(strip.filterCount) : qsTr("Master filters")
+                ToolTip.delay: 500
+                HoverHandler { id: masterFiltersHover }
+            }
+            IconToggle {
                 name: "headphones"
                 on: strip.masterMonitor
                 size: 14
@@ -323,17 +443,21 @@ Item {
         anchors.fill: parent
         acceptedButtons: Qt.RightButton
         hoverEnabled: true
-        enabled: !strip.master
-        onClicked: menu.popup()
-        ToolTip.visible: containsMouse && (!strip.active || (strip.status !== "" && strip.status !== "Capturing" && strip.status !== "Test tone"))
-        ToolTip.text: !strip.active ? qsTr("In the preview only: not in the outputs") + (strip.status !== "" ? "\n" + strip.status : "") : strip.status
+        onClicked: strip.master ? masterMenu.popup() : menu.popup()
+        ToolTip.visible: !strip.master && containsMouse && (strip.mixerHidden || !strip.active || (strip.status !== "" && strip.status !== "Capturing" && strip.status !== "Test tone"))
+        ToolTip.text: strip.mixerHidden ? qsTr("Hidden in the mixer (still heard)") : !strip.active ? qsTr("In the preview only: not in the outputs") + (strip.status !== "" ? "\n" + strip.status : "") : strip.status
     }
     FluxMenu {
         id: menu
         FluxMenuItem { iconName: "settings"; text: qsTr("Audio settings and filters…"); onTriggered: strip.settingsRequested() }
         FluxMenuItem { iconName: "audio-input"; text: qsTr("Mono"); checkable: true; checked: strip.mono; onTriggered: strip.monoClicked() }
         FluxMenuItem { iconName: "center-h"; text: qsTr("Pan to the centre"); enabled: panSlider.shown !== 0; onTriggered: panSlider.centre() }
+        FluxMenuItem { iconName: "visible"; text: qsTr("Hide in the mixer"); checkable: true; checked: strip.mixerHidden; onTriggered: strip.hiddenToggled() }
         FluxMenuItem { visible: strip.global; height: visible ? implicitHeight : 0; iconName: "remove"; text: qsTr("Remove %1").arg(strip.name); onTriggered: strip.removeRequested() }
+    }
+    FluxMenu {
+        id: masterMenu
+        FluxMenuItem { iconName: "settings"; text: qsTr("Master filters…"); onTriggered: strip.settingsRequested() }
     }
     FluxMenu {
         id: monitorMenu

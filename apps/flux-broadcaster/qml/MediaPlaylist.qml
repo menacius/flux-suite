@@ -155,11 +155,12 @@ ColumnLayout {
         SettingChoice {
             visible: root.items.length > 1
             Layout.preferredWidth: 270
-            icons: ["repeat", "next", "arrows-shuffle", "replay"]
+            icons: ["repeat", "next", "arrows-shuffle", "replay", "keyboard"]
             options: [{id: "loop", label: qsTr("Play on, and start again after the last")},
                       {id: "once", label: qsTr("Play on, stop after the last")},
                       {id: "shuffle", label: qsTr("Shuffle")},
-                      {id: "repeat", label: qsTr("Repeat the item")}]
+                      {id: "repeat", label: qsTr("Repeat the item")},
+                      {id: "manual", label: qsTr("Change by hand (hotkeys)")}]
             value: root.settings.playlistMode || "loop"
             onChosen: (id) => { EngineController.setSourceSettings(root.sourceId, { playlistMode: id }); root.changed() }
         }
@@ -186,7 +187,9 @@ ColumnLayout {
 
         ListView {
             id: list
-            readonly property int rowHeight: root.narrow ? 28 : 34
+            /* Without the room beside it, a section goes under its file's name. */
+            readonly property bool sectionBelow: width < 330
+            readonly property int rowHeight: !root.narrow ? 34 : sectionBelow && root.items.some(i => i.from > 0 || i.to > 0) ? 42 : 28
             /* The row being dragged, and the gap it would go into. */
             property int dragged: -1
             property int gap: -1
@@ -313,22 +316,35 @@ ColumnLayout {
                             ToolTip.text: qsTr("Play it now")
                         }
                     }
-                    Text {
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        text: root.fileName(row.modelData.path)
-                        color: row.missing ? Theme.warning : row.current ? Theme.bright : Theme.text
-                        font.family: Theme.fontFamily
-                        font.pixelSize: root.narrow ? Theme.smallFontSize + 1 : Theme.fontSize
-                        font.weight: row.current ? Font.DemiBold : Font.Normal
-                        elide: Text.ElideMiddle
-                        ToolTip.visible: nameHover.hovered && list.dragged < 0
-                        ToolTip.delay: 600
-                        ToolTip.text: (row.missing ? qsTr("Could not be read: ") : "") + row.modelData.path
-                        HoverHandler { id: nameHover }
+                        spacing: 0
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.fileName(row.modelData.path)
+                            color: row.missing ? Theme.warning : row.current ? Theme.bright : Theme.text
+                            font.family: Theme.fontFamily
+                            font.pixelSize: root.narrow ? Theme.smallFontSize + 1 : Theme.fontSize
+                            font.weight: row.current ? Font.DemiBold : Font.Normal
+                            elide: Text.ElideMiddle
+                            ToolTip.visible: nameHover.hovered && list.dragged < 0
+                            ToolTip.delay: 600
+                            ToolTip.text: (row.missing ? qsTr("Could not be read: ") : "") + row.modelData.path
+                            HoverHandler { id: nameHover }
+                        }
+                        Text {
+                            visible: row.cut && root.narrow && list.sectionBelow
+                            Layout.fillWidth: true
+                            text: MediaTime.section(row.modelData.from, row.modelData.to)
+                            color: Theme.accentText
+                            font.family: Theme.monoFamily
+                            font.pixelSize: Theme.smallFontSize
+                            elide: Text.ElideRight
+                        }
                     }
                     /* The section, when it is not the whole file. */
                     Rectangle {
-                        visible: row.cut && !root.narrow
+                        visible: row.cut && !(root.narrow && list.sectionBelow)
                         implicitWidth: cutText.implicitWidth + 12
                         implicitHeight: 18
                         radius: Theme.r(9)
@@ -336,8 +352,7 @@ ColumnLayout {
                         Text {
                             id: cutText
                             anchors.centerIn: parent
-                            text: MediaTime.brief(row.modelData.from) + " – "
-                                  + (row.modelData.to > 0 ? MediaTime.brief(row.modelData.to) : qsTr("end"))
+                            text: MediaTime.section(row.modelData.from, row.modelData.to)
                             color: Theme.accentText
                             font.family: Theme.monoFamily
                             font.pixelSize: Theme.smallFontSize

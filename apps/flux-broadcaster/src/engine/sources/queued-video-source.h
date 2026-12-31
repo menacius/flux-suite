@@ -53,7 +53,13 @@ struct QueuedFrame {
     /* Instead of data: the picture on the GPU (Nv12, width x height). */
     std::shared_ptr<GpuFrame> gpu;
     double time = 0; /* media clock seconds */
+    double place = 0; /* files: seconds from the file's start */
 };
+
+/* Off: each canvas frame shows one picture of the source. Blend: between two
+ * of them, a mix by how near each is. Smooth: the mix stays on one of the two
+ * longer, with less ghosting. */
+enum class FrameBlend { Off, Blend, Smooth };
 
 class QueuedVideoSource : public Source {
 public:
@@ -62,12 +68,18 @@ public:
      * arrive; files are always ok. */
     SourceHealth health() const override;
 
+    /* interval: seconds between the source's pictures as they play (0: not
+     * known, no blending). A blending producer submits each picture at least
+     * that long before its time. Any thread. */
+    void setBlend(FrameBlend blend, double interval);
     /* Frames waiting, for producers that pace themselves; of them, those on
      * the GPU. */
     std::size_t queued() const;
     std::size_t queuedOnGpu() const;
 
 protected:
+    /* The place in its file of the picture that shows. */
+    double shownPlace() const { return m_shownPlace.load(); }
     /* Any thread. Frames are expected in time order; one earlier than the
      * last queued replaces the queue (a seek or a restart). */
     void submitFrame(QueuedFrame frame);
@@ -97,8 +109,14 @@ private:
     void recycleLocked(std::vector<std::uint8_t> &&data);
     /* Stops showing the GPU frame; its texture lives until the GPU is done. */
     void dropGpuPicture(std::uint64_t frameFence);
+    /* The picture shown is kept to blend from, as the next one comes. */
+    void keepBefore(std::uint64_t frameFence);
+    void forgetBefore(std::uint64_t frameFence);
+    /* The mix of the two, into the graph; false: the current one shows. */
+    bool blend(SourceFrameContext &frame, SourcePicture &picture);
 
     std::string m_gpuName = "a video source";
+    std::atomic<double> m_shownPlace{0};
     mutable std::mutex m_mutex;
     std::deque<QueuedFrame> m_queue;
     std::vector<std::vector<std::uint8_t>> m_spare;
@@ -122,6 +140,22 @@ private:
     /* The GPU frame shown, instead of m_texture. */
     std::shared_ptr<GpuFrame> m_gpu;
     std::vector<std::pair<ComPtr<ID3D12Resource>, std::uint64_t>> m_retired;
+    /* Guarded by m_mutex. */
+    FrameBlend m_blend = FrameBlend::Off;
+    double m_interval = 0;
+    bool m_cut = false; /* what comes next does not follow what shows */
+    /* Engine thread: the picture before the one shown, and both times. */
+    struct Before {
+        ComPtr<ID3D12Resource> texture;
+        std::shared_ptr<GpuFrame> gpu;
+        QueuedFrame::Format format = QueuedFrame::Format::Nv12;
+        std::uint32_t width = 0, height = 0;
+        double time = 0;
+        bool have = false;
+    } m_before;
+    double m_time = 0;
+    RGHandle m_blended;
+    std::uint64_t m_blendedFrame = 0;
 };
 
 } // namespace flux::broadcaster::engine

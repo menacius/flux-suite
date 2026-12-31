@@ -39,6 +39,11 @@ QtObject {
     }
 
     function renameScene(from, to) {
+        /* The multiview's left out scenes are kept by name too. */
+        let out = []
+        try { out = JSON.parse(AppSettings.values.multiviewExcluded || "[]") } catch (e) {}
+        if (out.indexOf(from) >= 0)
+            AppSettings.setValue("multiviewExcluded", JSON.stringify(out.map(n => n === from ? to : n)))
         if (!assignments.some(a => a.kind === "scene" && a.scene === from)) return
         AppSettings.setValue("projectorScreens", JSON.stringify(assignments.map(
             a => a.kind === "scene" && a.scene === from ? Object.assign({}, a, { scene: to }) : a)))

@@ -35,7 +35,7 @@ public:
      * tick; see title-source.h). Any thread. */
     void setDelay(double seconds) { m_delay.store(seconds); }
     TitleAudioBuffer() { setHasSound(false); }
-    std::string status() const override { return m_attached.load() ? "Title audio" : "No title audio"; }
+    std::string status() const override { return m_attached.load() ? "Graphic audio" : "No graphic audio"; }
     void setAttached(bool on) { m_attached.store(on); }
 
 private:

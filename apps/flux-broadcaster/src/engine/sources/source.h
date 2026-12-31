@@ -32,6 +32,7 @@ enum class SourceKind {
     Scene,            /* another scene, drawn as one picture (the compositor draws it) */
     Slideshow,        /* images shown one after the other */
     VirtualSet,       /* a 3D studio, ray traced by Flux Render */
+    GameCapture,      /* a game's frames, by a hook inside it (game-capture-source.h) */
 };
 
 /* Sources that only make sound (no picture). */
@@ -68,6 +69,12 @@ struct SourcePicture {
     float scale = 1.0f;
     float peak = 1.0f;
     std::uint32_t yuv = 0; /* Nv12: kYuv flags */
+    bool flipped = false;  /* RGB pictures whose first row is the bottom one (OpenGL) */
+    /* A filtered picture with what its effects draw outside it (a shadow):
+     * larger than the picture by these parts of its size on each side. Only
+     * a layer draws it; everything else takes `texture`. */
+    RGHandle spread{};
+    float spreadX = 0.0f, spreadY = 0.0f;
 };
 
 /* Render thread: a source that took long says where the time went, for the
@@ -109,6 +116,12 @@ struct SourceHealth {
     HealthLevel level = HealthLevel::Ok;
     std::string message;
 };
+
+/* While the program starts, its window not yet open: sources load and stand
+ * ready, but none plays, is heard or counts as on air. Set by the program
+ * before the first source is made; clearing it starts them. */
+inline std::atomic<bool> g_sourcesHeld{false};
+inline bool sources_held() { return g_sourcesHeld.load(std::memory_order_relaxed); }
 
 class Source {
 public:

@@ -11,6 +11,7 @@ Rectangle {
     signal toggled()
     signal settingsRequested()
     signal saveRequested()
+    signal pauseRequested()
     signal enableRequested(bool on)
     readonly property bool usable: output.enabled !== false
 
@@ -35,7 +36,8 @@ Rectangle {
 
     function stateText() {
         switch (outputState) {
-        case "connecting": return qsTr("Connecting")
+        case "connecting": return (info.delayLeft || 0) > 0 ? qsTr("Delayed %1 s").arg(info.delayLeft) : qsTr("Connecting")
+        case "paused": return qsTr("Paused")
         case "live": return kind === "stream" ? qsTr("Live") : kind === "record" ? qsTr("Recording") : qsTr("Buffering")
         case "reconnecting": return qsTr("Reconnecting")
         case "failed": return qsTr("Failed")
@@ -47,9 +49,14 @@ Rectangle {
         const v = info.lufsShort
         return v === undefined || v < -69 ? "– LUFS" : Number(v).toFixed(1) + " LUFS"
     }
+    function tracksText() {
+        const mask = output.audioTracks || 1
+        const chosen = [1, 2, 3, 4, 5, 6].filter(t => (mask & (1 << (t - 1))) !== 0)
+        return mask === 1 ? "" : " · " + qsTr("Tracks %1").arg(chosen.join(", "))
+    }
     function statsText() {
         if (!running)
-            return (output.feedLabel || "") + ((output.audioTrack || 1) > 1 ? " · " + qsTr("Track %1").arg(output.audioTrack) : "")
+            return (output.feedLabel || "") + tracksText()
         if (kind === "replay")
             return qsTr("%1 s buffered · %2 MB").arg(Number(info.seconds || 0).toFixed(0)).arg(Number(info.megabytes || 0).toFixed(1)) + " · " + lufsText()
         const kbps = (info.kbps || 0) + " kbps"
@@ -170,6 +177,14 @@ Rectangle {
                 implicitHeight: 22
                 tone: Theme.accent; toneHover: Theme.accentHover; textColor: Theme.onAccent
                 onClicked: card.saveRequested()
+            }
+            IconToggle {
+                visible: card.kind === "record" && card.running
+                name: card.outputState === "paused" ? "play" : "pause"
+                size: 14
+                ToolTip.visible: hovered
+                ToolTip.text: card.outputState === "paused" ? qsTr("Resume recording") : qsTr("Pause recording")
+                onClicked: card.pauseRequested()
             }
             IconToggle {
                 name: "settings"

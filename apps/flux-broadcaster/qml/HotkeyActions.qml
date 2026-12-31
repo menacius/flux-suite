@@ -168,6 +168,16 @@ Item {
         app("record", general, qsTr("Start / stop recording"), () => OutputController.toggleKind("record"))
         app("recordStart", general, qsTr("Start recording"), () => { if (!OutputController.recording) OutputController.toggleKind("record") })
         app("recordStop", general, qsTr("Stop recording"), () => { if (OutputController.recording) OutputController.toggleKind("record") })
+        app("recordPause", general, qsTr("Pause / resume recording"), () => OutputController.toggleRecordingPause())
+        app("recordPauseOn", general, qsTr("Pause recording"), () => OutputController.setRecordingPaused(true))
+        app("recordPauseOff", general, qsTr("Resume recording"), () => OutputController.setRecordingPaused(false))
+        app("virtualCamera", general, qsTr("Virtual camera on / off"), () => OutputController.toggleVirtualCamera())
+        app("virtualCameraOn", general, qsTr("Start the virtual camera"), () => OutputController.setVirtualCamera(true))
+        app("virtualCameraOff", general, qsTr("Stop the virtual camera"), () => OutputController.setVirtualCamera(false))
+        app("screenshotProgram", general, qsTr("Screenshot of the program"),
+            () => EngineController.takeScreenshot("program", AppSettings.values.screenshotFolder || ""))
+        app("screenshotPreview", general, qsTr("Screenshot of the preview"),
+            () => EngineController.takeScreenshot("preview", AppSettings.values.screenshotFolder || ""))
         app("replayToggle", general, qsTr("Start / stop replay buffers"), () => OutputController.toggleKind("replay"))
         app("replay", general, qsTr("Save replay buffers"), () => root.saveReplaysRequested())
         app("stopAll", general, qsTr("Stop every output"), () => OutputController.stopAll())
@@ -251,6 +261,19 @@ Item {
                    () => control(EngineController.mediaState(source.source).paused ? "play" : "pause"))
             scoped(id + "restart", media, qsTr("%1: restart").arg(source.name), () => control("restart"))
             scoped(id + "stop", media, qsTr("%1: stop").arg(source.name), () => { control("pause"); control("seek", 0) })
+            if (source.slideshow || source.files.length) {
+                scoped(id + "next", media, qsTr("%1: next item").arg(source.name), () => control("next"))
+                scoped(id + "previous", media, qsTr("%1: previous item").arg(source.name), () => control("previous"))
+            }
+            if (!source.slideshow)
+                scoped(id + "subtitles", media, qsTr("%1: subtitles on / off").arg(source.name), () => {
+                    const now = EngineController.sourceInfo(source.source).settings || ({})
+                    EngineController.setSourceSettings(source.source, { subtitles: now.subtitles === "0" ? "1" : "0" })
+                })
+            for (let i = 0; i < source.files.length; ++i)
+                scoped(id + "item." + (i + 1), media,
+                       qsTr("%1: play item %2 (%3)").arg(source.name).arg(i + 1).arg(source.files[i]),
+                       () => control("item", i))
         }
 
         const keyer = qsTr("Downstream Keyer")
@@ -376,6 +399,7 @@ Item {
     Connections {
         target: EngineController
         function onScenesChanged() { root.later() }
+        function onMediaListsChanged() { root.later() }
         function onStudioModeChanged() { root.later() }
         function onTransitionsChanged() { root.later() }
         function onKeysChanged() { root.later() }

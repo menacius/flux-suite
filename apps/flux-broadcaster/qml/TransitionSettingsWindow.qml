@@ -507,14 +507,19 @@ FluxWindow {
             }
             Number {
                 visible: win.stinger
-                label: qsTr("Audio Transition Duration"); suffix: "ms"
-                key: "audioMs"; fallback: 0; from: 0; to: 120000
+                label: qsTr("Audio Transition In"); suffix: "ms"
+                key: "audioInMs"; fallback: 0; from: 0; to: 120000
+            }
+            Number {
+                visible: win.stinger
+                label: qsTr("Audio Transition Out"); suffix: "ms"
+                key: "audioOutMs"; fallback: 0; from: 0; to: 120000
             }
             Text {
                 visible: win.stinger
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: qsTr("How long the sound takes from out to in, around the transition point. 0: the whole transition, and sounds that both scenes have do not change. With a duration, they go out and in too.")
+                text: qsTr("In: how long after the stinger's start the sound of the scene that leaves is silent. Out: how long before the stinger's end the sound of the new scene starts to come in. With a cut in the Audio Fade Style, the sound cuts at that moment; a crossfade runs between the two. 0: that side follows the transition point. With either set, sounds that both scenes have go out and in too.")
                 color: Theme.muted
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.smallFontSize

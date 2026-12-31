@@ -3,13 +3,14 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import Flux.Broadcaster
 
-/* The themes or plugins of the online list (ContentStore), to download,
+/* The themes, plugins or connectors of the online list (ContentStore), to download,
  * update and remove. */
 ColumnLayout {
     id: list
-    property string type: "theme"   // or "plugin"
+    property string type: "theme"   // or "plugin", "connector"
     readonly property var items: ContentStore.items.filter(i => i.type === type)
     readonly property bool plugins: type === "plugin"
+    readonly property bool connectors: type === "connector"
     function sizeText(bytes) {
         return bytes <= 0 ? "" : bytes < 1048576 ? qsTr("%1 KB").arg(Math.ceil(bytes / 1024))
                                                  : qsTr("%1 MB").arg((bytes / 1048576).toFixed(1))
@@ -32,6 +33,7 @@ ColumnLayout {
         Note {
             text: list.plugins
                   ? qsTr("Plugins published for Flux Suite. A plugin is a program that runs inside Flux Broadcaster; only the signed list is offered.")
+                  : list.connectors ? qsTr("Connectors published for Flux Suite. A downloaded connector is under Installed, ready for an account.")
                   : qsTr("Themes published for Flux Suite. A downloaded theme is with the others, ready to be chosen.")
         }
         FluxButton {
@@ -56,7 +58,8 @@ ColumnLayout {
         visible: list.items.length === 0
         text: ContentStore.state === "loading" ? qsTr("Getting the list…")
             : ContentStore.state === "error" ? ""
-            : list.plugins ? qsTr("No plugins are offered yet.") : qsTr("No themes are offered yet.")
+            : list.plugins ? qsTr("No plugins are offered yet.")
+            : list.connectors ? qsTr("No connectors are offered yet.") : qsTr("No themes are offered yet.")
     }
 
     Repeater {
@@ -76,7 +79,7 @@ ColumnLayout {
                 spacing: 12
                 FluxIcon {
                     Layout.alignment: Qt.AlignTop
-                    name: list.plugins ? "plugin" : "palette"
+                    name: list.plugins ? "plugin" : list.connectors ? Accounts.icon(row.modelData.key.split(":")[1]) || "link" : "palette"
                     size: 24
                     color: Theme.bright
                 }
@@ -132,7 +135,7 @@ ColumnLayout {
                     compact: true
                     enabled: !ContentStore.items.some(i => i.busy)
                     onClicked: {
-                        if (!list.plugins) {
+                        if (!list.plugins) { // themes and connectors are not programs
                             ContentStore.install(row.modelData.key)
                             return
                         }

@@ -92,6 +92,9 @@ private:
                                const std::string &owner);
     /* A plugin's video filter: its regions drawn over the picture, which it
      * is also given when it wants one. Returns the result (or `from`). */
+    /* desc: of the picture; super resolution enlarges it. */
+    RGHandle applyNvidiaFilter(SourceFrameContext &frame, const VideoFilter &filter, RGHandle from,
+                               RGTextureDesc &desc, const std::string &name, const std::string &key);
     RGHandle applyPluginFilter(SourceFrameContext &frame, const VideoFilter &filter, RGHandle from,
                                const RGTextureDesc &desc, const std::string &name, const std::string &owner);
     Lut *lut(SourceFrameContext &frame, const std::string &path);

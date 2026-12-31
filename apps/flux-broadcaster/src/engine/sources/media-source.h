@@ -1,7 +1,7 @@
 #pragma once
 
 /* Media files and network streams through FFmpeg: a file (MP4, MKV, MOV,
- * WebM, ...) or a URL (srt://, rtmp://, rtsp://, udp://, http(s) and HLS).
+ * WebM, ...) or a URL (srt://, rist://, rtmp://, rtsp://, udp://, http(s) and HLS).
  *
  * A thread demuxes and decodes, on the GPU when it can (D3D11VA, on a D3D11
  * device of the engine's adapter: an NV12 BT.709 picture is copied on the
@@ -24,6 +24,7 @@
  * disk. */
 
 #include "queued-video-source.h"
+#include "subtitle-overlay.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -44,9 +45,10 @@ namespace flux::broadcaster::engine {
 enum class MediaStart { Always, WithProgram, AtTransitionPoint, AfterTransition };
 
 /* What a playlist does at the end of an item: go on and start again after
- * the last (Loop), stop after the last (Once), pick any other (Shuffle), or
- * play the same item again (RepeatOne). */
-enum class PlaylistMode { Loop, Once, Shuffle, RepeatOne };
+ * the last (Loop), stop after the last (Once), pick any other (Shuffle),
+ * play the same item again (RepeatOne), or stand on its end until the user
+ * changes it (Manual). */
+enum class PlaylistMode { Loop, Once, Shuffle, RepeatOne, Manual };
 
 /* A file (or URL) and the section of it that plays, in seconds from the
  * file's start; out 0: to its end. Network streams have no section. */
@@ -92,6 +94,11 @@ struct MediaSettings {
      * the preview shows it. */
     bool closeWhenInactive = false;
     double bufferSeconds = 0.2; /* network streams: how long after arrival a picture shows */
+    SubtitleSettings subtitles; /* files with a picture */
+    double speed = 1.0;    /* files: 0.1 to 4 times */
+    bool keepPitch = true; /* at another speed, the sound keeps its pitch */
+    /* Files: a canvas frame between two of the file's shows a mix of them. */
+    FrameBlend frameBlend = FrameBlend::Off;
 };
 
 /* The sound of a media source: samples pushed by the decoder thread. */
@@ -112,6 +119,9 @@ public:
 
     SourceKind kind() const override { return SourceKind::Media; }
     std::string status() const override;
+    bool addToGraph(SourceFrameContext &frame, SourcePicture &picture) override;
+    /* The subtitle file in use, or why there is none. */
+    SubtitleOverlay::Info subtitles() const { return m_subtitles.info(); }
     std::shared_ptr<media::AudioInput> audio() const override { return m_audio; }
     void setOnAir(OnAir state, double timeSeconds) override;
     void setInUse(bool inUse) override;
@@ -192,6 +202,8 @@ private:
     bool playlistLocked() const { return m_items.size() > 1; }
     /* With m_mutex held: the item to play now. */
     void openItemLocked(int index);
+    /* With m_mutex held: the subtitles are those of what plays. */
+    void subtitleMediaLocked();
     /* With m_mutex held, as a pass starts: the item's section as it is set now. */
     void takeSectionLocked();
     /* With m_mutex held: the files and sections as set now. */
@@ -207,6 +219,13 @@ private:
      * a playlist that stops there. */
     int nextItemLocked();
     int previousItemLocked();
+
+    /* With m_mutex held: times here (the section, the length, the place) are
+     * in played seconds, the file's divided by this. */
+    double m_speed = 1.0;
+    bool m_speedChanged = false; /* opened again for it */
+    void changeSpeedLocked(const MediaSettings &settings);
+    void blendLocked();
 
     MediaSettings m_settings;
     std::atomic<bool> m_network;
@@ -240,6 +259,12 @@ private:
     bool m_waiting = false;
     double m_waitClock = 0;
     bool m_started = false; /* the program has started it (m_settings.start) */
+    bool m_opensHeld = sources_held(); /* waits for the program's window (g_sourcesHeld) */
+    /* With m_mutex held: a file that opens now stands at its start until it is started. */
+    bool waitsLocked() const
+    {
+        return !m_network && !m_started && (m_settings.start != MediaStart::Always || m_opensHeld);
+    }
     bool m_inUse = false;
     bool m_hasVideo = true, m_hasAudio = true;
     bool m_fileVideo = false, m_fileAudio = false;
@@ -258,6 +283,15 @@ private:
     D3D12Context *m_d3d12 = nullptr;
     std::unique_ptr<GpuShare> m_share;
     bool m_shareFailed = false;
+
+    SubtitleOverlay m_subtitles;
+    bool m_still = false; /* no moving picture: subtitles go by the clock */
+    /* Engine thread: the line's texture, and this frame's picture with it. */
+    ComPtr<ID3D12Resource> m_line;
+    std::shared_ptr<const SubtitleBitmap> m_lineShown;
+    std::vector<std::pair<ComPtr<ID3D12Resource>, std::uint64_t>> m_lineRetired;
+    RGHandle m_composed;
+    std::uint64_t m_composedFrame = 0;
 };
 
 } // namespace flux::broadcaster::engine

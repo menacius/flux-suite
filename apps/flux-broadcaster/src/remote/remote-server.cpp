@@ -667,7 +667,10 @@ QStringList RemoteServer::requestTypes() const
         /* Stream */ QStringLiteral("GetStreamStatus"), QStringLiteral("StartStream"), QStringLiteral("StopStream"),
         QStringLiteral("ToggleStream"),
         /* Record */ QStringLiteral("GetRecordStatus"), QStringLiteral("StartRecord"), QStringLiteral("StopRecord"),
-        QStringLiteral("ToggleRecord"),
+        QStringLiteral("ToggleRecord"), QStringLiteral("PauseRecord"), QStringLiteral("ResumeRecord"),
+        QStringLiteral("ToggleRecordPause"),
+        /* Virtual camera */ QStringLiteral("GetVirtualCamStatus"), QStringLiteral("StartVirtualCam"),
+        QStringLiteral("StopVirtualCam"), QStringLiteral("ToggleVirtualCam"),
         /* Replay buffer */ QStringLiteral("GetReplayBufferStatus"), QStringLiteral("StartReplayBuffer"),
         QStringLiteral("StopReplayBuffer"), QStringLiteral("ToggleReplayBuffer"), QStringLiteral("SaveReplayBuffer"),
         QStringLiteral("GetLastReplayBufferReplay"),
@@ -677,6 +680,7 @@ QStringList RemoteServer::requestTypes() const
         /* UI */ QStringLiteral("GetStudioModeEnabled"), QStringLiteral("SetStudioModeEnabled"),
         /* Flux Broadcaster */ QStringLiteral("FluxGetTitleList"), QStringLiteral("FluxCueTitle"),
         QStringLiteral("FluxUncueTitle"), QStringLiteral("FluxGetCameraList"), QStringLiteral("FluxSelectCamera"),
+        QStringLiteral("FluxShowSceneCamera"),
         QStringLiteral("FluxControlCamera"), QStringLiteral("FluxAdjustCamera"),
     };
 }
@@ -932,7 +936,7 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
     }
     if (type == QLatin1String("GetInputKindList")) {
         QJsonArray kinds;
-        for (const char *kind : {"display", "window", "camera", "image", "color", "title", "audio_input",
+        for (const char *kind : {"display", "window", "game_capture", "camera", "image", "color", "title", "audio_input",
                                  "audio_output", "audio_app", "media", "ndi", "browser", "whip", "plugin"})
             kinds.append(QLatin1String(kind));
         r.data = QJsonObject{{QStringLiteral("inputKinds"), kinds}};
@@ -1332,7 +1336,7 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
             } else {
                 r.data = output_status(t);
                 if (kind == QLatin1String("record"))
-                    r.data[QStringLiteral("outputPaused")] = false;
+                    r.data[QStringLiteral("outputPaused")] = outputs->recordingPaused();
             }
             return r;
         }
@@ -1352,6 +1356,41 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
             r.data = QJsonObject{{QStringLiteral("outputActive"), on}};
         if (stop && kind == QLatin1String("record"))
             r.data = QJsonObject{{QStringLiteral("outputPath"), totals(outputs, kind).lastSaved}};
+        return r;
+    }
+    if (type == QLatin1String("PauseRecord") || type == QLatin1String("ResumeRecord") ||
+        type == QLatin1String("ToggleRecordPause")) {
+        if (!outputs->recording())
+            return fail_result(OutputNotRunning, QStringLiteral("It is not running."));
+        const bool paused = outputs->recordingPaused();
+        const bool pause = type == QLatin1String("PauseRecord") || (type == QLatin1String("ToggleRecordPause") && !paused);
+        if (type == QLatin1String("PauseRecord") && paused)
+            return fail_result(OutputRunning, QStringLiteral("It is paused already."));
+        if (type == QLatin1String("ResumeRecord") && !paused)
+            return fail_result(OutputRunning, QStringLiteral("It is not paused."));
+        outputs->setRecordingPaused(pause);
+        if (type == QLatin1String("ToggleRecordPause"))
+            r.data = QJsonObject{{QStringLiteral("outputPaused"), pause}};
+        return r;
+    }
+    if (type == QLatin1String("GetVirtualCamStatus")) {
+        r.data = QJsonObject{{QStringLiteral("outputActive"), outputs->virtualCamera()}};
+        return r;
+    }
+    if (type == QLatin1String("StartVirtualCam") || type == QLatin1String("StopVirtualCam") ||
+        type == QLatin1String("ToggleVirtualCam")) {
+        const bool running = outputs->virtualCamera();
+        const bool on = type == QLatin1String("StartVirtualCam") ||
+                        (type == QLatin1String("ToggleVirtualCam") && !running);
+        if (type == QLatin1String("StartVirtualCam") && running)
+            return fail_result(OutputRunning, QStringLiteral("It runs."));
+        if (type == QLatin1String("StopVirtualCam") && !running)
+            return fail_result(OutputNotRunning, QStringLiteral("It is not running."));
+        outputs->setVirtualCamera(on);
+        if (outputs->virtualCamera() != on)
+            return fail_result(RequestProcessingFailed, outputs->lastError());
+        if (type == QLatin1String("ToggleVirtualCam"))
+            r.data = QJsonObject{{QStringLiteral("outputActive"), on}};
         return r;
     }
     if (type == QLatin1String("SaveReplayBuffer")) {
@@ -1509,8 +1548,8 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
         r.data = QJsonObject{{QStringLiteral("cameras"), list}, {QStringLiteral("cameraAdjustFields"), fields}};
         return r;
     }
-    if (type == QLatin1String("FluxSelectCamera") || type == QLatin1String("FluxControlCamera") ||
-        type == QLatin1String("FluxAdjustCamera")) {
+    if (type == QLatin1String("FluxSelectCamera") || type == QLatin1String("FluxShowSceneCamera") ||
+        type == QLatin1String("FluxControlCamera") || type == QLatin1String("FluxAdjustCamera")) {
         const QVariantMap source = find_input(sources, d, r);
         if (source.isEmpty())
             return r;
@@ -1554,6 +1593,21 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
             if (!engine->selectCamera(sourceId, camera, target))
                 return fail_result(InvalidResourceState,
                                    QStringLiteral("Neither the preview nor the program shows the input."));
+            return r;
+        }
+        if (type == QLatin1String("FluxShowSceneCamera")) {
+            const int index = find_scene(scenes, d, r);
+            if (index < 0)
+                return r;
+            if (camera.isEmpty())
+                return fail_result(MissingRequestField, QStringLiteral("Your request needs `cameraName` or `cameraId`."));
+            const QString target = d.value(QStringLiteral("cameraTarget")).toString();
+            if (!target.isEmpty() && target != QLatin1String("preview") && target != QLatin1String("program"))
+                return fail_result(InvalidRequestField, QStringLiteral("`cameraTarget` is preview or program."));
+            if (target == QLatin1String("preview") && !engine->studioMode())
+                return fail_result(StudioModeNotActive, QStringLiteral("Studio mode is off."));
+            if (!engine->showSceneCamera(index, sourceId, camera, target))
+                return fail_result(ResourceNotFound, QStringLiteral("The scene does not show the input."));
             return r;
         }
         if (type == QLatin1String("FluxControlCamera")) {
@@ -1680,6 +1734,8 @@ RemoteServer::Snapshot RemoteServer::snapshot() const
     s.streaming = totals(outputs, QStringLiteral("stream")).active;
     const OutputTotals record = totals(outputs, QStringLiteral("record"));
     s.recording = record.active;
+    s.recordPaused = outputs->recordingPaused();
+    s.virtualCamera = outputs->virtualCamera();
     s.recordPath = record.lastSaved;
     s.replay = totals(outputs, QStringLiteral("replay")).active;
     const QVariantMap status = outputs->status();
@@ -1839,7 +1895,15 @@ void RemoteServer::diff()
         QJsonObject e = outputEvent(now.recording);
         e[QStringLiteral("outputPath")] = now.recording ? QJsonValue(QJsonValue::Null) : QJsonValue(now.recordPath);
         emitEvent(QStringLiteral("RecordStateChanged"), Outputs, e);
+    } else if (now.recordPaused != was.recordPaused) {
+        QJsonObject e = outputEvent(true);
+        e[QStringLiteral("outputState")] = now.recordPaused ? QStringLiteral("OBS_WEBSOCKET_OUTPUT_PAUSED")
+                                                            : QStringLiteral("OBS_WEBSOCKET_OUTPUT_RESUMED");
+        e[QStringLiteral("outputPath")] = QJsonValue(QJsonValue::Null);
+        emitEvent(QStringLiteral("RecordStateChanged"), Outputs, e);
     }
+    if (now.virtualCamera != was.virtualCamera)
+        emitEvent(QStringLiteral("VirtualcamStateChanged"), Outputs, outputEvent(now.virtualCamera));
     if (now.replay != was.replay)
         emitEvent(QStringLiteral("ReplayBufferStateChanged"), Outputs, outputEvent(now.replay));
     for (auto it = now.saved.begin(); it != now.saved.end(); ++it)
