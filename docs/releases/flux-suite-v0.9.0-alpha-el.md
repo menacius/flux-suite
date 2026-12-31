@@ -6,7 +6,9 @@
 | Εφαρμογή | Πριν | Τώρα |
 |---|---|---|
 | Flux Broadcaster | 2027 - v0.8.93-alpha | 2027 - v0.9.0-alpha |
-| Flux Motion, OBS plugin, Stream Deck, Encoder, Installer | | Χωρίς αλλαγή |
+| Flux Motion | 2027 - v0.8.90-alpha | 2027 - v0.9.0-alpha |
+| Flux Broadcaster για Stream Deck | 2027 - v0.8.90-alpha | 2027 - v0.9.0-alpha |
+| OBS plugin, Encoder, Installer | | Χωρίς αλλαγή |
 
 Το Flux Suite είναι λογισμικό alpha: δοκιμάστε το πριν το χρησιμοποιήσετε σε
 κρίσιμη παραγωγή.
@@ -55,3 +57,24 @@
 
 - Το `FluxShowSceneCamera` δείχνει μια σκηνή μαζί με μια κάμερα του εικονικού
   σκηνικού της.
+
+## Flux Motion
+
+- Οκτώ νέες συλλογές προτύπων από είδη τηλεοπτικών εκπομπών: Evening News,
+  Morning Show, Debate Night, Investigation, Sports Studio, Quiz Show, Talent
+  Show και Cooking Show, με έξι γραφικά και ένα stinger η καθεμία.
+- Δύο ακόμα συλλογές, Gaming και Retro, με επτά γραφικά και ένα stinger η
+  καθεμία.
+- Οι συλλογές προτύπων σχεδιάστηκαν ξανά, με μεγαλύτερα γράμματα και πιο απλά
+  σχήματα.
+- Δύο εικονικά σκηνικά για ειδήσεις και επικαιρότητα: Virtual News Centre και
+  Virtual Current Affairs.
+- Δύο εικονικά σκηνικά για podcast: Virtual Solo Podcast και Virtual Podcast with
+  Guests.
+- Οι διαβαθμίσεις σε πλατιά ή ψηλά σχήματα εξάγονται σε Motion Graphics Templates
+  όπως σχεδιάζονται στο Flux Motion.
+
+## Stream Deck
+
+- Το πλήκτρο Scene φέρνει μια σκηνή μαζί με μια κάμερα του εικονικού σκηνικού
+  της, στην ίδια μετάβαση. Χρειάζεται Flux Broadcaster 0.9.0.

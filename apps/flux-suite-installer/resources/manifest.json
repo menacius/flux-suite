@@ -38,14 +38,14 @@
       "name": "Flux Motion",
       "tagline": "Motion graphics editor",
       "description": "Editor for broadcast graphics, titles and animated scenes.",
-      "version": "2027 - v0.8.90-alpha",
+      "version": "2027 - v0.9.0-alpha",
       "accent": "#ff416c",
       "glyph": "FM",
       "icon": ":/flux/icons/flux-motion.svg",
-      "package": "../Flux Motion/Flux_Motion_2027_-_v0.8.90-alpha_windows-x64.zip",
+      "package": "../Flux Motion/Flux_Motion_2027_-_v0.9.0-alpha_windows-x64.zip",
       "url": "",
-      "sha256": "560b189b837fbee1d99ba25ec4858ef7c20b06c800576aaa1ab3de9253a46636",
-      "size": 109793673,
+      "sha256": "b85a4c67c47e87b850a5df221ed3e7b5ff9b4ad708554f26be4f50b6d1739ec2",
+      "size": 136606714,
       "installFolder": "Flux Motion",
       "executable": "Flux Motion.exe",
       "linuxExecutable": "flux-motion",
@@ -53,15 +53,13 @@
       "kind": "application",
       "archiveLimit": 3,
       "changelog": {
-        "fromVersion": "2027 - v0.8.80-alpha",
-        "version": "2027 - v0.8.90-alpha",
+        "fromVersion": "2027 - v0.8.90-alpha",
+        "version": "2027 - v0.9.0-alpha",
         "entries": [
-          "IES profiles for Point and Spot lights, with a preview.",
-          "Responsive graphics: a 16:9 and a 9:16 design with shared cues.",
-          "Shaders that compile for the first time show their progress.",
-          "Rasterized virtual sets use far less of the GPU in live output.",
-          "The mouse wheel over the layer list no longer changes a matte.",
-          "Update together with Flux Broadcaster."
+          "Ten new template collections, each with a stinger: eight after television programmes, Gaming and Retro.",
+          "The template collections were drawn again with larger type and plainer shapes.",
+          "Four new virtual sets: two for news and current affairs, two for podcasts.",
+          "Gradients on wide or tall shapes export to Motion Graphics Templates as they are drawn."
         ]
       }
     },
@@ -133,14 +131,14 @@
       "name": "Flux Broadcaster for Stream Deck",
       "tagline": "Keys and dials for live production",
       "description": "Switch scenes, mix audio, cue graphics, stream and record from an Elgato Stream Deck.",
-      "version": "2027 - v0.8.90-alpha",
+      "version": "2027 - v0.9.0-alpha",
       "accent": "#2f7df6",
       "glyph": "SD",
       "icon": ":/flux/icons/flux-broadcaster-streamdeck.svg",
-      "package": "../Flux Broadcaster Stream Deck/Flux_Broadcaster_Stream_Deck_2027_-_v0.8.90-alpha_windows-x64.zip",
+      "package": "../Flux Broadcaster Stream Deck/Flux_Broadcaster_Stream_Deck_2027_-_v0.9.0-alpha_windows-x64.zip",
       "url": "",
-      "sha256": "d7f4cf10b012e266a27c876beb04486f8638ac4b8dfd5b0ce4a72c070e4d119b",
-      "size": 97705,
+      "sha256": "7af627f04e642c7b988090292954fcdb0d290307e9f01ddf94e03de6bfa4d71a",
+      "size": 98060,
       "installFolder": "com.fluxsuite.broadcaster.sdPlugin",
       "executable": "manifest.json",
       "platforms": [
@@ -150,10 +148,11 @@
       "kind": "streamdeck-plugin",
       "archiveLimit": 3,
       "changelog": {
-        "fromVersion": "2027 - v0.8.80-alpha",
-        "version": "2027 - v0.8.90-alpha",
+        "fromVersion": "2027 - v0.8.90-alpha",
+        "version": "2027 - v0.9.0-alpha",
         "entries": [
-          "No changes in how it works; the version follows the suite."
+          "The Scene key can bring a scene together with a camera of its virtual set.",
+          "Update together with Flux Broadcaster 0.9.0."
         ]
       }
     }

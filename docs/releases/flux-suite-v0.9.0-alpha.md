@@ -6,7 +6,9 @@ Changes since [v0.8.93-alpha](flux-suite-v0.8.93-alpha.md). In Greek:
 | Application | Before | Now |
 |---|---|---|
 | Flux Broadcaster | 2027 - v0.8.93-alpha | 2027 - v0.9.0-alpha |
-| Flux Motion, OBS plugin, Stream Deck, Encoder, Installer | | Unchanged |
+| Flux Motion | 2027 - v0.8.90-alpha | 2027 - v0.9.0-alpha |
+| Flux Broadcaster for Stream Deck | 2027 - v0.8.90-alpha | 2027 - v0.9.0-alpha |
+| OBS plugin, Encoder, Installer | | Unchanged |
 
 Flux Suite is alpha software: test it before you use it in a critical
 production.
@@ -54,3 +56,22 @@ production.
 
 - `FluxShowSceneCamera` shows a scene together with a camera of the virtual set
   in it.
+
+## Flux Motion
+
+- Eight new template collections after kinds of television programmes: Evening
+  News, Morning Show, Debate Night, Investigation, Sports Studio, Quiz Show,
+  Talent Show and Cooking Show, each with six graphics and a stinger.
+- Two more collections, Gaming and Retro, each with seven graphics and a stinger.
+- The template collections were drawn again, with larger type and plainer shapes.
+- Two virtual sets for news and current affairs: Virtual News Centre and Virtual
+  Current Affairs.
+- Two virtual sets for podcasts: Virtual Solo Podcast and Virtual Podcast with
+  Guests.
+- Gradients on wide or tall shapes export to Motion Graphics Templates as they
+  are drawn in Flux Motion.
+
+## Stream Deck
+
+- The Scene key can bring a scene together with a camera of its virtual set, in
+  the same transition. It needs Flux Broadcaster 0.9.0.

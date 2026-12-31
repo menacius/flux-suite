@@ -21,7 +21,7 @@ password under *Connection to Flux Broadcaster* in any action's settings.
 | Stream, Record, Replay Buffer | Start and stop; Stream and Record can show the time. |
 | Replay Buffer Save | Saves the running replay buffer. |
 | Output | Starts and stops one output of the Outputs dock. |
-| Scene | Switches to a scene: the preview in Studio Mode, else the program (or always one of them). With a **Virtual set** and **Camera** chosen, the scene comes with that camera, in the same transition, and the key is framed only while the scene is on that camera (needs a Flux Broadcaster later than 0.8.93). Framed red on program, green on preview. |
+| Scene | Switches to a scene: the preview in Studio Mode, else the program (or always one of them). With a **Virtual set** and **Camera** chosen, the scene comes with that camera, in the same transition, and the key is framed only while the scene is on that camera (needs Flux Broadcaster 0.9.0 or later). Framed red on program, green on preview. |
 | Source Visibility | Shows or hides a source of a scene, or of the scene on air. |
 | Filter | Enables or disables a filter of a source or scene. |
 | Audio Mixer | Mute, push to talk or push to mute. |
