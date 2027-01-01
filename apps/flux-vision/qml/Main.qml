@@ -27,11 +27,13 @@ ApplicationWindow {
 
     /* ---- what the menus and the keys ask for ---- */
 
-    function newSequence() { sequenceDialog.show(true) }
+    function showStart() { startScreen.show() }
+    function newGraphic() { startScreen.visible = false; dockManager.bring("project"); projectPanel.newGraphic() }
+    function newSequence() { startScreen.visible = false; sequenceDialog.show(true) }
     function sequenceSettings() { sequenceDialog.show(false) }
     function openProject() { leave(() => openDialog.open()) }
     function saveAs(then) { saveDialog.then = then || null; saveDialog.open() }
-    function importFiles() { dockManager.bring("project"); projectPanel.importFiles() }
+    function importFiles() { startScreen.visible = false; dockManager.bring("project"); projectPanel.importFiles() }
     function saveFrame() { frameDialog.open() }
     function openSettings(page) { settingsWindow.openAt(page) }
     function autoCameras() { autoCamerasDialog.show() }
@@ -100,6 +102,9 @@ ApplicationWindow {
         for (const id in dockManager.docks)
             connectDock(id)
         dockManager.load()
+        /* Not when a project was double-clicked in a folder. */
+        if (AppSettings.values.startScreen !== false && !Qt.application.arguments.slice(1).some(a => /\.fxvp$/i.test(a)))
+            startScreen.show()
         if (Editor.recovered() !== "") recoverDialog.open()
     }
     function connectDock(id) {
@@ -113,6 +118,7 @@ ApplicationWindow {
     Connections {
         target: Editor
         function onMessage(text, problem) { toast.show(text, problem) }
+        function onProjectOpened() { startScreen.visible = false }
         function onAskedToSave() { window.saveAs() }
         function onShowMedia() { dockManager.bring("project") }
         function onShowSource() { dockManager.bring("source"); sourcePanel.forceActiveFocus() }
@@ -122,6 +128,7 @@ ApplicationWindow {
     /* ---- the header ---- */
 
     header: Rectangle {
+        visible: !startScreen.visible
         height: 52
         color: Theme.window
         Relief {}
@@ -187,6 +194,7 @@ ApplicationWindow {
      * once, in dockHolder; DockManager puts them in the areas. */
     SplitView {
         id: workspace
+        enabled: !startScreen.visible
         anchors.fill: parent
         anchors.margins: 8
         orientation: Qt.Vertical
@@ -260,6 +268,7 @@ ApplicationWindow {
             ]
             GraphicsPanel { id: graphicsPanel; anchors.fill: parent; viewMode: graphicsView.mode; viewSize: graphicsView.size }
         }
+        Panel { id: textsDock; dockId: "texts"; title: qsTr("Texts"); TextsPanel { anchors.fill: parent } }
         Panel { id: effectsDock; dockId: "effects"; title: qsTr("Effects"); EffectsPanel { anchors.fill: parent } }
         Panel {
             id: captionsDock; dockId: "captions"; title: qsTr("Captions")
@@ -287,9 +296,10 @@ ApplicationWindow {
         Panel {
             id: timelineDock; dockId: "timeline"; title: qsTr("Timeline")
             toolbar: [
+                IconButton { id: clipsButton; iconName: "view-thumbs"; tip: qsTr("What the clips show"); onClicked: clipsMenu.popup(clipsButton, 0, clipsButton.height) },
                 IconButton { iconName: "magnet"; tip: qsTr("Snap"); keys: Commands.shown.snap; checked: Editor.snapping; onClicked: Editor.snapping = !Editor.snapping },
                 IconButton { iconName: "link"; tip: qsTr("Choose linked picture and sound together"); keys: Commands.shown.linking; checked: Editor.linking; onClicked: Editor.linking = !Editor.linking },
-                IconButton { iconName: "text"; tip: qsTr("Add text"); keys: Commands.shown.addText; onClicked: Editor.addText() },
+                IconButton { iconName: "source-title"; tip: qsTr("Add text"); keys: Commands.shown.addText; onClicked: Editor.addText() },
                 IconButton { iconName: "record"; tip: Editor.recording ? qsTr("Stop recording") : qsTr("Record a voice over"); keys: Commands.shown.record; checked: Editor.recording; onClicked: Editor.record() },
                 IconButton { iconName: "star"; tip: qsTr("Add a marker"); keys: Commands.shown.addMarker; onClicked: Editor.addMarker() },
                 IconButton { iconName: "settings"; tip: qsTr("Sequence settings…"); onClicked: window.sequenceSettings() }
@@ -311,21 +321,21 @@ ApplicationWindow {
         programName: "Flux Vision"
         ownDocks: ({
             names: { source: qsTr("Source"), clip: qsTr("Clip"), mixer: qsTr("Audio mixer"), project: qsTr("Project"),
-                     graphics: qsTr("Graphics"), effects: qsTr("Effects"), timeline: qsTr("Timeline"),
+                     graphics: qsTr("Graphics"), texts: qsTr("Texts"), effects: qsTr("Effects"), timeline: qsTr("Timeline"),
                      captions: qsTr("Captions"), markers: qsTr("Markers"), history: qsTr("History"), scopes: qsTr("Scopes") },
             icons: { source: "source-media", clip: "settings", mixer: "volume", project: "folder",
-                     graphics: "source-title", effects: "filter", timeline: "playlist",
+                     graphics: "source-title", texts: "rename", effects: "filter", timeline: "playlist",
                      captions: "teleprompter", markers: "star", history: "clock", scopes: "scopes" },
-            fill: ["timeline", "source", "clip", "project", "graphics", "effects", "mixer", "captions", "markers", "history", "scopes"],
-            beside: { captions: "project", markers: "effects", history: "effects", scopes: "clip" },
+            fill: ["timeline", "source", "clip", "project", "graphics", "texts", "effects", "mixer", "captions", "markers", "history", "scopes"],
+            beside: { captions: "project", texts: "graphics", markers: "effects", history: "effects", scopes: "clip" },
             layout: {
                 areas: { left: [window.tabs(["source", "clip", "mixer", "scopes"])], right: [],
-                         bottom: [window.tabs(["project", "graphics", "effects", "captions", "markers", "history"]), window.tabs(["timeline"])] },
+                         bottom: [window.tabs(["project", "graphics", "texts", "effects", "captions", "markers", "history"]), window.tabs(["timeline"])] },
                 hidden: ["captions", "markers", "history", "scopes"], windows: [],
                 sizes: { left: 640, right: 380, bottom: 420, cross: {}, docks: { project: 430, timeline: 1100 } }
             }
         })
-        docks: ({ source: sourceDock, clip: clipDock, mixer: mixerDock, project: projectDock, graphics: graphicsDock,
+        docks: ({ source: sourceDock, clip: clipDock, mixer: mixerDock, project: projectDock, graphics: graphicsDock, texts: textsDock,
                   effects: effectsDock, timeline: timelineDock,
                   captions: captionsDock, markers: markersDock, history: historyDock, scopes: scopesDock })
         areas: ({ left: leftArea, right: rightArea, bottom: bottomArea })
@@ -336,7 +346,7 @@ ApplicationWindow {
         ready: window.shown
         shortcutCommands: Commands.list
         shortcutKeys: Commands.byId
-        shortcutsPaused: Commands.capturing
+        shortcutsPaused: Commands.capturing || startScreen.visible
         onShortcutUndoRedo: (again) => again ? Editor.redo() : Editor.undo()
         onWindowMade: (win) => Editor.shareDevice(win)
     }
@@ -344,6 +354,8 @@ ApplicationWindow {
     Binding { target: Commands; property: "chosen"; value: dockManager.hotkeyOverrides }
     Connections { target: Commands; function onKeysChosen(id, keys) { dockManager.setHotkey(id, keys) } }
     LayoutMenu { id: layoutMenu; manager: dockManager; studio: false; webDocks: false; onHotkeysRequested: window.openSettings("keys") }
+
+    StartScreen { id: startScreen; anchors.fill: parent; visible: false; app: window; onDone: visible = false }
 
     /* A choice in the timeline shows its values, in place of the source. */
     Connections {
@@ -356,6 +368,7 @@ ApplicationWindow {
     }
 
     ClipMenu { id: clipMenu; app: window }
+    ClipsMenu { id: clipsMenu }
     FluxColorPopup { id: colorPopup }
 
     /* ---- messages ---- */
@@ -483,7 +496,7 @@ ApplicationWindow {
             required property var modelData
             sequences: (Commands.byId[modelData.id] || {}).keys || []
             autoRepeat: modelData.repeats
-            enabled: !Commands.capturing
+            enabled: !Commands.capturing && (!startScreen.visible || modelData.group === "file")
             onActivated: modelData.run()
         }
     }

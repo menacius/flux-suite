@@ -380,7 +380,7 @@ void Editor::joinThrough()
                     std::abs(a.mediaTime(double(a.end()), s.rate) - b.in) < s.rate.seconds(1) * 0.5 * std::max(a.speed, 1e-5)) {
                     const qint64 gone = b.id, kept = a.id;
                     track.clips[i].length += b.length;
-                    track.transitions.removeIf([&](const Transition &x) { return x.left == kept && x.right == gone; });
+                    track.transitions.removeIf([&](const Transition &x) { return x.left == kept || x.right == gone; });
                     for (Transition &x : track.transitions)
                         if (x.left == gone)
                             x.left = kept;
@@ -397,6 +397,17 @@ void Editor::joinThrough()
         inform(tr("%n cut(s) joined.", nullptr, joined));
     else
         complain(tr("There are no cuts that change nothing."));
+}
+
+QVariantMap Editor::transitionState() const
+{
+    const Track *track = nullptr;
+    const Transition *x = chosenTransition(&track);
+    if (!x)
+        return {};
+    const bool shared = x->left && x->right;
+    return {{QStringLiteral("id"), x->id}, {QStringLiteral("shared"), shared}, {QStringLiteral("fade"), !shared},
+            {QStringLiteral("beside"), !shared && edit::beside_fade(*track, *x) != 0}};
 }
 
 /* The usual transition on every cut between the chosen clips. */

@@ -12,6 +12,8 @@
 
 #include <QSet>
 
+#include <optional>
+
 namespace flux::vision::edit {
 
 using Ids = QSet<qint64>;
@@ -77,6 +79,23 @@ qint64 add_transition(Project &project, Sequence &sequence, qint64 track, qint64
                       qint64 length, int align, qint64 reach);
 /* Its length changes by moving one end; the other stays, or both do. */
 void resize_transition(Sequence &sequence, qint64 transition, qint64 before, qint64 after);
+
+/* What a clip fades in or out with, all by itself: none when nothing is there,
+ * or when the cut there has a transition between two clips (`shared`). */
+const Transition *fade_of(const Track &track, qint64 clip, Edge edge, bool *shared = nullptr);
+/* Sets it, 0 takes it away; `kind` is for a new one; its curve stays when none
+ * is given. Returns how long it came
+ * to be: the two fades of a clip never meet. */
+qint64 set_fade(Project &project, Sequence &sequence, qint64 clip, Edge edge, qint64 length, const QString &kind,
+                std::optional<double> curve = {});
+
+/* The clip right beside a fade's own, on its other side; 0: none. */
+qint64 beside_fade(const Track &track, const Transition &fade);
+/* A fade becomes a transition with the clip beside it, together with that
+ * one's own fade there; and a transition the two fades it stands for. Each
+ * keeps what it is and its length. Returns whether it could. */
+bool join_fade(Sequence &sequence, qint64 transition);
+bool part_transition(Project &project, Sequence &sequence, qint64 transition);
 
 /* Sorts the tracks and puts the transitions back on their cuts. */
 void settle(Sequence &sequence);

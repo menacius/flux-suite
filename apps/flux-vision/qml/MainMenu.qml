@@ -23,6 +23,7 @@ MenuBar {
         title: qsTr("File")
         Cmd { command: "newProject" }
         Cmd { command: "newSequence" }
+        Cmd { command: "newGraphic" }
         Cmd { command: "openProject" }
         FluxMenu {
             title: qsTr("Open recent")
@@ -33,6 +34,7 @@ MenuBar {
                 delegate: FluxMenuItem { required property string modelData; text: modelData.replace(/^.*[\\\/]/, ""); iconName: "folder"; onTriggered: { const path = modelData; bar.app.leave(() => Editor.openPath(path)) } }
             }
         }
+        Cmd { command: "startScreen" }
         FluxMenuSeparator {}
         Cmd { command: "save" }
         Cmd { command: "saveAs" }
@@ -143,6 +145,8 @@ MenuBar {
         Cmd { command: "zoomIn" }
         Cmd { command: "zoomOut" }
         Cmd { command: "zoomFit" }
+        FluxMenuSeparator {}
+        ClipsMenu {}
         FluxMenuSeparator {}
         Cmd { command: "snap"; iconName: Editor.snapping ? "check" : "none" }
         Cmd { command: "linking"; iconName: Editor.linking ? "check" : "none" }

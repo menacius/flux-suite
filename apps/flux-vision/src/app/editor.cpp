@@ -59,7 +59,16 @@ Editor::Editor(std::shared_ptr<broadcaster::engine::D3D12Context> context)
         return sounds->path(item, until, exact);
     };
     m_player = std::make_unique<Player>(context, m_sounds, m_motion, m_titleSound);
-    m_player->speakers().setDevice(AppSettings::instance()->value(QStringLiteral("audioDevice")).toString());
+    applyAudio();
+    m_player->speakers().setTold([this] {
+        QMetaObject::invokeMethod(this, [this] {
+            emit audioStateChanged();
+            /* Once for each thing that goes wrong: not while it is tried again. */
+            const QString problem = m_player->speakers().state().problem;
+            if (!problem.isEmpty() && AppSettings::instance()->value(QStringLiteral("audioEngine")).toString().size())
+                complain(tr("Sound: %1.").arg(problem));
+        }, Qt::QueuedConnection);
+    });
     m_motion->setArrived([this] {
         QMetaObject::invokeMethod(this, [this] {
             if (!m_player->playing())
@@ -85,6 +94,14 @@ Editor::Editor(std::shared_ptr<broadcaster::engine::D3D12Context> context)
             if (!QFileInfo::exists(file))
                 return;
             m_watcher.addPath(file);
+            /* Saved from a Flux Motion that opened it before the project was. */
+            if (const QString to = m_movedGraphics.value(file); !to.isEmpty()) {
+                QFile from(file), copy(to);
+                if (from.open(QIODevice::ReadOnly) && copy.open(QIODevice::WriteOnly))
+                    copy.write(from.readAll());
+                return;
+            }
+            readParts({file});
             work({}, [motion = m_motion, file, this](Task &) -> Finish {
                 MediaItem fresh;
                 fresh.path = file;
@@ -117,6 +134,16 @@ Editor::Editor(std::shared_ptr<broadcaster::engine::D3D12Context> context)
     m_autosave.setSingleShot(true);
     m_autosave.setInterval(20000);
     connect(&m_autosave, &QTimer::timeout, this, &Editor::autosave);
+    m_saving.setSingleShot(true);
+    connect(&m_saving, &QTimer::timeout, this, [this] {
+        if (!m_modified || m_path.isEmpty())
+            return;
+        if (m_dragging) /* in the middle of one: a little later */
+            m_saving.start(2000);
+        else
+            save();
+    });
+    connect(AppSettings::instance(), &AppSettings::changed, this, &Editor::followAutosave);
     loadCatalog();
     newProject();
 }
@@ -173,12 +200,15 @@ void Editor::addRecent(const QString &path)
 void Editor::setProject(Project project, const QString &path, bool modified)
 {
     m_player->pause();
+    stopRecent();
     m_player->clearStills();
     m_sounds->release();
     m_project = std::move(project);
     plugins::resolve(m_project);
     m_path = path;
     m_modified = modified;
+    m_saving.stop();
+    m_movedGraphics.clear();
     m_undo.clear();
     m_redo.clear();
     m_merge.clear();
@@ -217,6 +247,7 @@ void Editor::setProject(Project project, const QString &path, bool modified)
     emit selectionChanged();
     updateForm();
     updateMulticam();
+    emit projectOpened();
 }
 
 void Editor::newProject()
@@ -263,6 +294,7 @@ bool Editor::save()
     }
     m_modified = false;
     m_autosave.stop();
+    m_saving.stop();
     QFile::remove(recoveryPath());
     addRecent(m_path);
     emit fileChanged();
@@ -286,8 +318,10 @@ bool Editor::saveAs(const QUrl &file)
             continue;
         const QString copy = to + QLatin1Char('/') + QFileInfo(item.path).fileName();
         QDir().mkpath(to);
-        if (QFileInfo::exists(copy) || QFile::copy(item.path, copy))
+        if (QFileInfo::exists(copy) || QFile::copy(item.path, copy)) {
+            m_movedGraphics.insert(item.path, copy);
             item.path = copy;
+        }
     }
     changed(before);
     return save();
@@ -321,8 +355,18 @@ void Editor::autosave()
     QDir().mkpath(Workspace::dataRootPath());
     QString error;
     save_project(recoveryPath(), m_project, &error);
-    if (!m_path.isEmpty() && AppSettings::instance()->value(QStringLiteral("autosave")).toBool())
-        save();
+}
+
+/* The project's own file, so long after the first change that is not in it. */
+void Editor::followAutosave()
+{
+    const AppSettings *settings = AppSettings::instance();
+    const QVariant minutes = settings->value(QStringLiteral("autosaveMinutes"));
+    const int every = std::clamp(minutes.isValid() ? minutes.toInt() : 5, 1, 120) * 60000;
+    if (!m_modified || m_path.isEmpty() || !settings->value(QStringLiteral("autosave")).toBool())
+        m_saving.stop();
+    else if (!m_saving.isActive() || m_savingEvery != every)
+        m_saving.start(m_savingEvery = every);
 }
 
 /* ---- changes ---- */
@@ -353,6 +397,8 @@ void Editor::touch()
     }
     if (!m_autosave.isActive())
         m_autosave.start();
+    if (!m_saving.isActive())
+        followAutosave();
 }
 
 /* Tells everybody what is another than it was. */

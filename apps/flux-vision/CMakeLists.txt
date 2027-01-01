@@ -44,6 +44,10 @@ add_library(flux-vision-core STATIC
     src/core/montage/montage.cpp
     src/core/montage/montage.h
     src/core/motion/motion-server.cpp
+    src/core/motion/title-parts.cpp
+    src/core/motion/title-parts.h
+    src/core/motion/new-title.cpp
+    src/core/motion/new-title.h
     src/core/motion/motion-server.h
     src/core/model/edit.h
     src/core/model/multicam.cpp
@@ -90,6 +94,7 @@ add_test(NAME flux-vision-audio COMMAND flux-vision-audio-tests)
 # Needs Flux Motion's renderer (FLUX_VISION_MOTION_RENDERER); passes without.
 add_executable(flux-vision-motion-tests tests/motion-tests.cpp)
 target_link_libraries(flux-vision-motion-tests PRIVATE flux-vision-core)
+target_compile_definitions(flux-vision-motion-tests PRIVATE FLUX_TEST_BLANK_TITLE="${CMAKE_CURRENT_SOURCE_DIR}/resources/new-graphic.json")
 add_test(NAME flux-vision-motion COMMAND flux-vision-motion-tests)
 
 # With the GPU: pictures drawn and looked at. The files they read are made by
@@ -227,6 +232,7 @@ qt_add_qml_module(flux-vision
         src/app/editor-more.cpp
         src/app/editor-attributes.cpp
         src/app/editor-caption.cpp
+        src/app/editor-start.cpp
         src/app/editor-vst.cpp
         src/app/looking.cpp
         src/app/looking.h
@@ -244,7 +250,7 @@ qt_add_qml_module(flux-vision
         "${FLUX_SUITE_COMMON_DIR}/Shared/flux-encoder-client.h"
 )
 
-qt_add_resources(flux-vision "flux_vision_app_icon" PREFIX "/" BASE resources FILES resources/flux-vision-icon.svg)
+qt_add_resources(flux-vision "flux_vision_app_icon" PREFIX "/" BASE resources FILES resources/flux-vision-icon.svg resources/new-graphic.json)
 file(GLOB FLUX_VISION_ICONS CONFIGURE_DEPENDS "${FLUX_VISION_SHARED_FROM}/resources/icons/*.svg" resources/icons/*.svg)
 foreach(file IN LISTS FLUX_VISION_ICONS)
     get_filename_component(name "${file}" NAME)

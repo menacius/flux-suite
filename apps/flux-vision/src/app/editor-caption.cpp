@@ -9,6 +9,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QStringDecoder>
 
 #include <algorithm>
@@ -65,6 +67,112 @@ void Editor::addText(const QString &words)
     });
     if (!made.isEmpty())
         select(made);
+}
+
+/* ---- what the graphics say ---- */
+
+/* The texts of a clip: [{ id: of its settings, name, text }]. */
+static QVariantList fields_of(const MediaItem &item, const Clip &clip)
+{
+    QVariantList list;
+    const auto add = [&](const QString &key, const QString &name, const QString &usual) {
+        list.append(QVariantMap{{QStringLiteral("id"), key}, {QStringLiteral("name"), name},
+                                {QStringLiteral("text"), clip.settings.value(key, usual)}});
+    };
+    if (item.kind == MediaKind::Text)
+        add(QStringLiteral("text"), item.name, {});
+    else if (item.kind == MediaKind::Title)
+        for (const QJsonValue &v : QJsonDocument::fromJson(item.settings.value(QStringLiteral("fields")).toUtf8()).array())
+            if (v[QLatin1String("kind")].toString() != QLatin1String("image"))
+                add(QStringLiteral("text.") + v[QLatin1String("id")].toString(), v[QLatin1String("name")].toString(),
+                    v[QLatin1String("value")].toString());
+    return list;
+}
+
+QVariantList Editor::texts() const
+{
+    const Sequence *s = active();
+    if (!s)
+        return {};
+    struct Found {
+        const Track *track;
+        const Clip *clip;
+    };
+    QList<Found> found;
+    const QList<int> rows = s->rows(true);
+    /* Those that come together: the one on top first, as they are seen. */
+    for (qsizetype i = rows.size(); i-- > 0;)
+        for (const Clip &clip : s->tracks[rows[i]].clips)
+            found.append({&s->tracks[rows[i]], &clip});
+    std::stable_sort(found.begin(), found.end(), [](const Found &a, const Found &b) { return a.clip->start < b.clip->start; });
+    QVariantList list;
+    for (const auto &[track, clip] : std::as_const(found)) {
+        const MediaItem *item = m_project.item(clip->media);
+        const QVariantList fields = item ? fields_of(*item, *clip) : QVariantList();
+        if (fields.isEmpty())
+            continue;
+        list.append(QVariantMap{{QStringLiteral("id"), clip->id},
+                                {QStringLiteral("media"), clip->media},
+                                {QStringLiteral("kind"), QLatin1String(media_kind_id(item->kind))},
+                                {QStringLiteral("name"), clip->name.isEmpty() && item->kind != MediaKind::Text ? item->name : clip->name},
+                                {QStringLiteral("track"), track->name},
+                                {QStringLiteral("locked"), track->locked},
+                                {QStringLiteral("start"), clip->start},
+                                {QStringLiteral("end"), clip->end()},
+                                {QStringLiteral("from"), timecode(clip->start, s->rate)},
+                                {QStringLiteral("to"), timecode(clip->end(), s->rate)},
+                                {QStringLiteral("fields"), fields}});
+    }
+    return list;
+}
+
+void Editor::setText(qint64 clip, const QString &field, const QString &text)
+{
+    change(tr("Text of a graphic"), [&](Project &, Sequence &s) {
+        Track *track = nullptr;
+        if (Clip *c = s.clip(clip, &track); c && !track->locked)
+            c->settings[field] = text;
+    }, QStringLiteral("graphic text %1 %2").arg(clip).arg(field));
+}
+
+void Editor::replaceTexts(const QString &what, const QString &with)
+{
+    if (what.isEmpty())
+        return;
+    int count = 0;
+    change(tr("Replace in the texts"), [&](Project &project, Sequence &s) {
+        for (Track &track : s.tracks) {
+            if (track.locked || !track.video)
+                continue;
+            for (Clip &clip : track.clips) {
+                const MediaItem *item = std::as_const(project).item(clip.media);
+                if (!item)
+                    continue;
+                for (const QVariant &v : fields_of(*item, clip)) {
+                    const QVariantMap field = v.toMap();
+                    QString text = field.value(QStringLiteral("text")).toString();
+                    const qsizetype here = text.count(what, Qt::CaseInsensitive);
+                    if (!here)
+                        continue;
+                    count += int(here);
+                    clip.settings[field.value(QStringLiteral("id")).toString()] = text.replace(what, with, Qt::CaseInsensitive);
+                }
+            }
+        }
+    });
+    inform(tr("%n text(s) replaced.", nullptr, count));
+}
+
+void Editor::showText(qint64 clip)
+{
+    const Clip *c = active() ? active()->clip(clip) : nullptr;
+    if (!c)
+        return;
+    const qint64 start = c->start, end = c->end();
+    if (!m_selection.contains(clip) || m_selection.size() > 1)
+        select({clip});
+    if (m_position < start || m_position >= end)
+        seek(start + std::min((end - start) / 2, active()->rate.frames(2)));
 }
 
 /* ---- captions ---- */

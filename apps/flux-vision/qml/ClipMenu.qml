@@ -24,6 +24,7 @@ FluxMenu {
     Cmd { command: "fit"; enabled: menu.clipOnly }
     Cmd { command: "fill"; enabled: menu.clipOnly }
     Cmd { command: "replace"; enabled: menu.clipOnly && !!Editor.source.id }
+    Cmd { command: "textToMotion"; enabled: Editor.clip.kind === "text" }
     Cmd { text: qsTr("Edit in Flux Motion"); iconName: "edit"; enabled: Editor.clip.kind === "title"; onTriggered: Editor.editTitle(Editor.clip.media) }
     FluxMenu {
         title: qsTr("Remove attributes"); iconName: "restart"; enabled: menu.clipOnly

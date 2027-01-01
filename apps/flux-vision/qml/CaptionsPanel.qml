@@ -65,7 +65,7 @@ Item {
             }
             RowLayout {
                 spacing: 6
-                FormChoice { id: fonts; Layout.fillWidth: true; iconName: "text"; model: Editor.fonts(); currentIndex: model.indexOf(look.of.font); onActivated: (i) => { const name = model[i]; currentIndex = Qt.binding(() => model.indexOf(look.of.font)); Editor.setCaptionLook("font", name) } }
+                FormChoice { id: fonts; Layout.fillWidth: true; iconName: "source-title"; model: Editor.fonts(); currentIndex: model.indexOf(look.of.font); onActivated: (i) => { const name = model[i]; currentIndex = Qt.binding(() => model.indexOf(look.of.font)); Editor.setCaptionLook("font", name) } }
                 LetterToggle { letter: "B"; on: look.of.bold === "1"; tip: qsTr("Bold"); onClicked: Editor.setCaptionLook("bold", look.of.bold === "1" ? "0" : "1") }
                 LetterToggle { letter: "I"; on: look.of.italic === "1"; tip: qsTr("Italic"); onClicked: Editor.setCaptionLook("italic", look.of.italic === "1" ? "0" : "1") }
                 Swatch { key: "color"; title: qsTr("Colour") }

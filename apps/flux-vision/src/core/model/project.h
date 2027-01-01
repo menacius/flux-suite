@@ -179,6 +179,13 @@ struct Transition {
     qint64 left = 0, right = 0; /* the clips; 0: none on that side */
     qint64 at = 0;              /* the cut */
     qint64 before = 0, after = 0; /* frames on each side of it */
+    /* A fade of one clip, to or from nothing, whatever is beside it. */
+    bool alone = false;
+    /* -100..100: 0 goes evenly; more is sooner there, and for a fade out, that
+     * it stays longer: the picture or the sound is fuller all along. */
+    double curve = 0;
+    /* How far it is, 0 to 1, when `t` of its time has passed. */
+    double through(double t) const;
     QMap<QString, double> values;
     qint64 start() const { return at - before; }
     qint64 end() const { return at + after; }

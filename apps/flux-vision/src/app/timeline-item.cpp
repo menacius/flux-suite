@@ -1,5 +1,6 @@
 #include "timeline-item.h"
 
+#include "app-settings.h"
 #include "theme-manager.h"
 
 #include <QCursor>
@@ -18,6 +19,7 @@ namespace flux::vision {
 
 namespace {
 
+constexpr int kCurve = 32; /* pieces of a drawn curve */
 constexpr double kEdge = 7, kVideoRow = 56, kAudioRow = 60, kSplit = 8, kTitle = 16;
 constexpr int kRuler = 28, kCaptions = 24;
 constexpr double kLoud = 15, kQuiet = -40; /* the volume line's range, dB */
@@ -77,6 +79,18 @@ TimelineItem::TimelineItem(QQuickItem *parent) : QQuickPaintedItem(parent)
     setAntialiasing(true);
     Editor *editor = Editor::instance();
     const auto repaint = [this] { QQuickPaintedItem::update(); };
+    const auto look = [this] {
+        const QString film = AppSettings::instance()->value(QStringLiteral("timelineFilm")).toString();
+        const QVariant waves = AppSettings::instance()->value(QStringLiteral("timelineWaves"));
+        const bool shown = !waves.isValid() || waves.toBool();
+        if (film == m_film && shown == m_waves)
+            return;
+        m_film = film;
+        m_waves = shown;
+        QQuickPaintedItem::update();
+    };
+    look();
+    connect(AppSettings::instance(), &AppSettings::changed, this, look);
     connect(editor, &Editor::sequenceChanged, this, [this] {
         layout();
         emit viewChanged();
@@ -249,6 +263,21 @@ double TimelineItem::volumeY(const Clip &clip, double time, const Row &row) cons
     return kTitle + (row.height - kTitle - 2) * (kLoud - db) / (kLoud - kQuiet);
 }
 
+std::optional<QPointF> TimelineItem::fadeAt(const Track &track, const Row &row, const Clip &clip, edit::Edge edge) const
+{
+    const double a = xOf(double(clip.start)), b = xOf(double(clip.end()));
+    if (track.locked || b - a < 48 || row.height < kTitle + 16 || Editor::instance()->tool() != QLatin1String("select"))
+        return {};
+    bool shared = false;
+    const Transition *fade = edit::fade_of(track, clip.id, edge, &shared);
+    if (shared)
+        return {};
+    /* Beside the edge, which is for trimming. */
+    const double length = fade ? double(fade->before + fade->after) * m_zoom : 0, in = kEdge + 6;
+    const double x = edge == edit::Edge::Start ? std::clamp(a + length, a + in, b - in) : std::clamp(b - length, a + in, b - in);
+    return QPointF(x, row.y + kTitle + 6);
+}
+
 TimelineItem::Hit TimelineItem::hitAt(QPointF at) const
 {
     Hit hit;
@@ -282,8 +311,30 @@ TimelineItem::Hit TimelineItem::hitAt(QPointF at) const
             continue;
         hit.row = i;
         const Track &track = s->tracks[row.track];
+        for (const Clip &clip : track.clips) {
+            if (xOf(double(clip.end())) < at.x() || xOf(double(clip.start)) > at.x())
+                continue;
+            double nearest = 7;
+            for (const edit::Edge edge : {edit::Edge::Start, edit::Edge::End})
+                if (const auto button = fadeAt(track, row, clip, edge); button && std::abs(button->y() - y) < 7 && std::abs(button->x() - at.x()) < nearest) {
+                    nearest = std::abs(button->x() - at.x());
+                    hit.id = clip.id;
+                    hit.part = edge == edit::Edge::Start ? Part::FadeIn : Part::FadeOut;
+                }
+            if (hit.part != Part::None)
+                return hit;
+        }
         for (const Transition &x : track.transitions) {
             const double a = xOf(double(x.start())), b = xOf(double(x.end()));
+            if (!x.left || !x.right) {
+                /* A fade: the dark part over its line. */
+                const double along = (at.x() - a) / std::max(1.0, b - a), down = (y - row.y - kTitle) / std::max(1.0, row.height - kTitle);
+                if (along < 0 || along > 1 || down < 0 || down > (x.left ? x.through(along) : 1 - x.through(along)))
+                    continue;
+                hit.id = x.id;
+                hit.part = Part::Transition;
+                return hit;
+            }
             if (at.x() < a - 3 || at.x() > b + 3 || y - row.y < kTitle)
                 continue;
             hit.id = x.id;
@@ -361,16 +412,48 @@ void TimelineItem::paint(QPainter *painter)
                 continue;
             const QRectF box(a, row.y + kTitle, std::max(3.0, b - a), row.height - kTitle - 1);
             const bool chosen = x.id == Editor::instance()->selectedTransition();
-            p.setPen(QPen(chosen ? token("bright") : QColor(255, 255, 255, 90), chosen ? 1.5 : 1));
-            p.setBrush(QColor(20, 20, 26, 170));
-            p.drawRect(box.adjusted(0.5, 0.5, -0.5, -0.5));
-            p.drawLine(box.bottomLeft(), box.topRight());
+            QColor tint = token("accent");
+            const QColor line = tint.lighter(135);
+            tint.setAlpha(chosen ? 150 : 110);
+            if (!x.left || !x.right) {
+                /* How much there is of the clip, along its time. */
+                QPolygonF level;
+                for (int i = 0; i <= kCurve; ++i) {
+                    const double along = double(i) / kCurve, there = x.through(along);
+                    level << QPointF(box.left() + along * box.width(), box.top() + (x.left ? there : 1 - there) * box.height());
+                }
+                p.setPen(Qt::NoPen);
+                /* Dark, so that any picture is quiet under it, then its colour. */
+                QPolygonF part = level;
+                part << (x.left ? box.topRight() : box.topLeft());
+                p.setBrush(QColor(12, 12, 16, 170));
+                p.drawPolygon(part);
+                p.setBrush(tint);
+                p.drawPolygon(part);
+                p.setPen(QPen(QColor(0, 0, 0, 150), chosen ? 4.5 : 3.5));
+                p.setBrush(Qt::NoBrush);
+                p.drawPolyline(level);
+                p.setPen(QPen(chosen ? token("bright") : line, chosen ? 2.5 : 1.8));
+                p.drawPolyline(level);
+                continue;
+            }
+            p.fillRect(box, QColor(12, 12, 16, 190));
+            p.setPen(QPen(chosen ? token("bright") : line, chosen ? 2.5 : 1.5));
+            p.setBrush(tint);
+            p.drawRect(box.adjusted(1, 1, -1, -1));
+            QPolygonF way;
+            for (int i = 0; i <= kCurve; ++i)
+                way << QPointF(box.left() + 1 + (box.width() - 2) * i / kCurve, box.bottom() - 1 - x.through(double(i) / kCurve) * (box.height() - 2));
+            p.drawPolyline(way);
             if (const TransitionKind *kind = transition_kind(x.kind); kind && box.width() > 46) {
                 p.setPen(token("bright"));
-                p.drawText(box.adjusted(5, 0, -4, 0), Qt::AlignLeft | Qt::AlignVCenter,
-                           p.fontMetrics().elidedText(kind->name, Qt::ElideRight, int(box.width()) - 9));
+                p.drawText(box.adjusted(6, 3, -4, 0), Qt::AlignLeft | Qt::AlignTop,
+                           p.fontMetrics().elidedText(kind->name, Qt::ElideRight, int(box.width()) - 10));
             }
         }
+        for (const Clip &clip : track.clips)
+            if (xOf(double(clip.end())) > -2 && xOf(double(clip.start)) < width() + 2)
+                paintFades(p, track, row, clip);
         if (track.locked)
             p.fillRect(QRectF(0, row.y, width(), row.height), QBrush(QColor(0, 0, 0, 90), Qt::BDiagPattern));
         if (track.hidden || track.mute)
@@ -543,12 +626,14 @@ void TimelineItem::paintClip(QPainter &p, const Track &track, const Row &row, co
     const QRectF body(box.x(), row.y + kTitle, box.width(), row.height - kTitle);
     const bool missing = !item || (!item->path.isEmpty() && item->video + item->audio == 0);
     if (item && body.height() > 14 && box.width() > 4) {
-        if (track.video)
+        if (track.video && m_film != QLatin1String("none"))
             paintFilm(p, clip, *item, body);
-        else
+        else if (!track.video && m_waves)
             paintWave(p, clip, *item, body);
     }
     p.fillRect(QRectF(box.x(), box.y(), box.width(), kTitle), color);
+    if (track.video && item && item->kind == MediaKind::Title)
+        paintParts(p, clip, *item, body);
 
     if (!track.video && row.height > 40 && box.width() > 8) {
         /* The volume, with its keyframes. */
@@ -609,6 +694,58 @@ void TimelineItem::paintClip(QPainter &p, const Track &track, const Row &row, co
     p.drawRoundedRect(chosen ? box.adjusted(1, 0.5, -1, -1) : box, 3, 3);
 }
 
+/* The buttons that are dragged for a fade: of the clip under the pointer, of
+ * the chosen ones, and wherever there is a fade. */
+void TimelineItem::paintFades(QPainter &p, const Track &track, const Row &row, const Clip &clip)
+{
+    for (const edit::Edge edge : {edit::Edge::Start, edit::Edge::End}) {
+        const auto at = fadeAt(track, row, clip, edge);
+        if (!at || !(edit::fade_of(track, clip.id, edge) || clip.id == m_hovered || Editor::instance()->selection().contains(clip.id)))
+            continue;
+        const bool held = m_doing == Doing::Fade && m_grabbed.id == clip.id && (edge == edit::Edge::Start) == (m_grabbed.part == Part::FadeIn);
+        p.setPen(QPen(QColor(0, 0, 0, 170), 1));
+        p.setBrush(held ? token("accent") : QColor(255, 255, 255, 235));
+        p.drawEllipse(*at, 4.5, 4.5);
+    }
+}
+
+/* Where a graphic comes in and where it goes: lighter, up to a line. */
+void TimelineItem::paintParts(QPainter &p, const Clip &clip, const MediaItem &item, const QRectF &box)
+{
+    Editor *editor = Editor::instance();
+    const TitleSpan span = title_span(editor->titleParts(item.path), clip, editor->active()->rate);
+    const double a = xOf(double(clip.start)), b = xOf(double(clip.end())), in = xOf(span.in), out = xOf(span.out);
+    const QFont was = p.font();
+    QFont tiny = was;
+    tiny.setPixelSize(ThemeManager::instance()->tokens().value(QStringLiteral("tinyFontSize")).toInt());
+    const auto zone = [&](double from, double to, bool comes) {
+        if (to - from < 1.5 || to < box.left() || from > box.right())
+            return;
+        const double edge = comes ? to : from;
+        /* It comes up, and goes down. */
+        QPolygonF slope;
+        slope << QPointF(comes ? from : to, box.bottom()) << QPointF(edge, box.top()) << QPointF(edge, box.bottom());
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(255, 255, 255, clip.enabled ? 70 : 30));
+        p.drawPolygon(slope);
+        p.setPen(QPen(QColor(255, 255, 255, clip.enabled ? 200 : 90), 1));
+        p.drawLine(QPointF(comes ? from : to, box.bottom()), QPointF(edge, box.top()));
+        p.drawLine(QPointF(edge, box.top()), QPointF(edge, box.bottom()));
+        const QString name = comes ? tr("In", "where a graphic comes in") : tr("Out", "where a graphic goes");
+        p.setFont(tiny);
+        const double wide = p.fontMetrics().horizontalAdvance(name);
+        if (to - from > wide + 10 && box.height() > 24) {
+            const QRectF place(comes ? edge - wide - 7 : edge + 3, box.bottom() - p.fontMetrics().height() - 2, wide + 4, p.fontMetrics().height());
+            p.fillRect(place, QColor(0, 0, 0, 130));
+            p.setPen(QColor(255, 255, 255, 230));
+            p.drawText(place, Qt::AlignCenter, name);
+        }
+        p.setFont(was);
+    };
+    zone(a, in, true);
+    zone(out, b, false);
+}
+
 void TimelineItem::paintFilm(QPainter &p, const Clip &clip, const MediaItem &item, const QRectF &box)
 {
     Editor *editor = Editor::instance();
@@ -628,17 +765,16 @@ void TimelineItem::paintFilm(QPainter &p, const Clip &clip, const MediaItem &ite
     const double each = wide / m_zoom * s.rate.seconds(1) * clip.speed;
     const double grid = std::pow(2.0, std::ceil(std::log2(std::max(0.05, each / 1.5))));
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-    for (double x = a + std::floor((box.left() - a) / wide) * wide; x < box.right(); x += wide) {
-        if (x < a - 1)
-            continue;
-        double seconds = still ? 0 : clip.mediaTime(frameAt(x + 1), s.rate);
+    /* frame: of the sequence, whose picture goes there. */
+    const auto draw = [&](double x, double frame, double grid) {
+        double seconds = still ? 0 : clip.mediaTime(frame, s.rate);
         QString media = clip.media;
         const MediaItem *shown = &item;
         if (item.kind == MediaKind::Multicam) {
             /* The camera that is shown, at its own time. */
             const AngleAt there = angle_at(editor->project(), item, clip.angle, seconds, true);
             if (!there.media)
-                continue;
+                return;
             shown = there.media;
             media = shown->id;
             seconds = shown->still() && shown->kind != MediaKind::Sequence && shown->kind != MediaKind::Multicam ? 0 : there.time;
@@ -649,12 +785,24 @@ void TimelineItem::paintFilm(QPainter &p, const Clip &clip, const MediaItem &ite
             seconds = std::min(seconds, std::max(0.0, shown->duration - 0.1));
         const QImage image = editor->thumbnail(media, seconds, asked);
         if (image.isNull())
-            continue;
+            return;
         QRectF place(x, box.y(), wide - 1, box.height());
         if (shown != &item)
             place.setWidth(std::min(place.width(), box.height() * image.width() / image.height()));
         p.drawImage(place, image);
+    };
+    if (m_film == QLatin1String("ends")) {
+        /* The first picture and the last, where there is room for both. */
+        const double b = xOf(double(clip.end()));
+        if (a + wide > box.left())
+            draw(a, double(clip.start), 0.1);
+        if (b - a >= wide * 2 && b - wide < box.right())
+            draw(b - wide, double(clip.end() - 1), 0.1);
+        return;
     }
+    for (double x = a + std::floor((box.left() - a) / wide) * wide; x < box.right(); x += wide)
+        if (x >= a - 1)
+            draw(x, frameAt(x + 1), grid);
 }
 
 void TimelineItem::paintWave(QPainter &p, const Clip &clip, const MediaItem &item, const QRectF &box)
@@ -849,6 +997,8 @@ void TimelineItem::setCursorFor(const Hit &hit, Qt::KeyboardModifiers modifiers)
         shape = Qt::SizeHorCursor;
     else if (edge)
         shape = tool == QLatin1String("ripple") || (modifiers & Qt::ControlModifier) ? Qt::SplitHCursor : Qt::SizeHorCursor;
+    else if (hit.part == Part::FadeIn || hit.part == Part::FadeOut)
+        shape = Qt::PointingHandCursor;
     else if (hit.part == Part::Volume)
         shape = Qt::SizeVerCursor;
     setCursor(shape);
@@ -856,11 +1006,24 @@ void TimelineItem::setCursorFor(const Hit &hit, Qt::KeyboardModifiers modifiers)
 
 void TimelineItem::hoverMoveEvent(QHoverEvent *event)
 {
-    if (m_doing == Doing::Nothing)
-        setCursorFor(hitAt(event->position()), event->modifiers());
+    if (m_doing != Doing::Nothing)
+        return;
+    const Hit hit = hitAt(event->position());
+    setCursorFor(hit, event->modifiers());
+    qint64 over = 0;
+    if (const Sequence *s = Editor::instance()->active(); s && hit.row >= 0)
+        if (const Clip *clip = s->tracks[m_rows[hit.row].track].clipAt(hit.frame))
+            over = clip->id;
+    if (std::exchange(m_hovered, over) != over)
+        QQuickPaintedItem::update();
 }
 
-void TimelineItem::hoverLeaveEvent(QHoverEvent *) { unsetCursor(); }
+void TimelineItem::hoverLeaveEvent(QHoverEvent *)
+{
+    unsetCursor();
+    if (std::exchange(m_hovered, 0))
+        QQuickPaintedItem::update();
+}
 
 void TimelineItem::mousePressEvent(QMouseEvent *event)
 {
@@ -883,12 +1046,13 @@ void TimelineItem::mousePressEvent(QMouseEvent *event)
         m_topFrom = m_top;
         return;
     }
-    if (const Sequence *all = editor->active(); all && (hit.part == Part::Body || hit.part == Part::Start || hit.part == Part::End || hit.part == Part::Volume))
+    const bool fade = hit.part == Part::FadeIn || hit.part == Part::FadeOut;
+    if (const Sequence *all = editor->active(); all && (fade || hit.part == Part::Body || hit.part == Part::Start || hit.part == Part::End || hit.part == Part::Volume))
         for (const Track &track : all->tracks)
             if (track.find(hit.id))
                 editor->showSide(!track.video);
     if (event->button() == Qt::RightButton) {
-        const bool clip = hit.part == Part::Body || hit.part == Part::Start || hit.part == Part::End || hit.part == Part::Volume;
+        const bool clip = fade || hit.part == Part::Body || hit.part == Part::Start || hit.part == Part::End || hit.part == Part::Volume;
         const bool transition = hit.part == Part::Transition || hit.part == Part::TransitionStart || hit.part == Part::TransitionEnd;
         const bool captionHit = hit.part == Part::Caption || hit.part == Part::CaptionStart || hit.part == Part::CaptionEnd;
         if (captionHit)
@@ -944,6 +1108,16 @@ void TimelineItem::mousePressEvent(QMouseEvent *event)
         editor->select(all);
         m_moving = all;
         m_doing = all.isEmpty() ? Doing::Nothing : Doing::Move;
+        return;
+    }
+    if (fade) {
+        /* Before choosing the clip, which says nothing about the fade. */
+        const Transition *now = edit::fade_of(s->tracks[m_rows[hit.row].track], hit.id, hit.part == Part::FadeIn ? edit::Edge::Start : edit::Edge::End);
+        m_from = now ? now->before + now->after : 0;
+        m_curveFrom = now ? now->curve : 0;
+        if (!editor->selection().contains(hit.id))
+            editor->select(editor->together({hit.id}));
+        m_doing = Doing::Fade;
         return;
     }
     if (hit.part == Part::Transition || hit.part == Part::TransitionStart || hit.part == Part::TransitionEnd) {
@@ -1187,6 +1361,52 @@ void TimelineItem::update(QPointF at, Qt::KeyboardModifiers modifiers)
                 if (x.id == m_grabbed.id)
                     length = x.before + x.after;
         say(editor->timecodeOf(length), at);
+        break;
+    }
+    case Doing::Fade: {
+        if (!editor->dragging())
+            editor->beginDrag(Editor::tr("Fade"));
+        const Clip *clip = editor->active()->clip(m_grabbed.id);
+        if (!clip)
+            break;
+        const bool in = m_grabbed.part == Part::FadeIn, video = m_rows[m_grabbed.row].video;
+        const qint64 edge = in ? clip->start : clip->end(), by = qint64(std::lround((at.x() - m_pressed.x()) / m_zoom));
+        const qint64 to = snap(edge + (in ? m_from : -m_from) + by, {});
+        const qint64 inside = in ? to - edge : edge - to, wanted = std::max<qint64>(0, inside);
+        /* Out over the clip beside it: one transition for the two. */
+        if (const qint64 beyond = -inside; beyond * m_zoom > 8) {
+            bool made = false;
+            editor->drag([&](Project &project, Sequence &s) {
+                const auto of = [&]() { return edit::fade_of(s.tracks[m_rows[m_grabbed.row].track], m_grabbed.id, in ? edit::Edge::Start : edit::Edge::End); };
+                if (!of())
+                    edit::set_fade(project, s, m_grabbed.id, in ? edit::Edge::Start : edit::Edge::End, 1,
+                                   video ? QStringLiteral("dissolve") : QStringLiteral("constant_power"));
+                const Transition *fade = of();
+                const qint64 id = fade ? fade->id : 0;
+                made = id && edit::join_fade(s, id);
+                if (made)
+                    edit::resize_transition(s, id, beyond, beyond);
+                else if (id)
+                    edit::set_fade(project, s, m_grabbed.id, in ? edit::Edge::Start : edit::Edge::End, 0, {});
+            });
+            say(made ? Editor::tr("Transition") + QLatin1Char(' ') + editor->timecodeOf(beyond * 2)
+                     : (in ? Editor::tr("Fade in") : Editor::tr("Fade out")) + QLatin1Char(' ') + editor->timecodeOf(0), at);
+            break;
+        }
+        /* Up and down is its curve, once it is meant. */
+        const double down = at.y() - m_pressed.y(), meant = std::abs(down) < 8 ? 0 : down < 0 ? down + 8 : down - 8;
+        double curve = std::clamp(std::round(m_curveFrom - meant), -100.0, 100.0);
+        if (meant && std::abs(curve) < 4)
+            curve = 0;
+        qint64 length = 0;
+        editor->drag([&](Project &project, Sequence &s) {
+            length = edit::set_fade(project, s, m_grabbed.id, in ? edit::Edge::Start : edit::Edge::End, wanted,
+                                    video ? QStringLiteral("dissolve") : QStringLiteral("constant_power"), curve);
+        });
+        if (length != wanted)
+            m_snapped = -1;
+        say((in ? Editor::tr("Fade in") : Editor::tr("Fade out")) + QLatin1Char(' ') + editor->timecodeOf(length) +
+                QStringLiteral("   ") + Editor::tr("Curve: %1").arg(curve > 0 ? QStringLiteral("+%1").arg(curve) : QString::number(curve)), at);
         break;
     }
     case Doing::Volume: {

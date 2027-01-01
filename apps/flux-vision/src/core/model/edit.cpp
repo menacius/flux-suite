@@ -148,7 +148,7 @@ void settle(Sequence &sequence)
                 x.after = 0;
             }
             x.at = left ? left->end() : right->start;
-            if (!x.left) {
+            if (!x.left && !x.alone) {
                 /* Something else begins where it was alone? Then it is a cut. */
                 for (const Clip &clip : std::as_const(track.clips))
                     if (clip.end() == x.at)
@@ -162,11 +162,13 @@ void settle(Sequence &sequence)
                 continue;
             kept.append(x);
         }
-        std::stable_sort(kept.begin(), kept.end(), [](const Transition &a, const Transition &b) { return a.at < b.at; });
-        /* One to a cut, and none over the next. */
+        std::stable_sort(kept.begin(), kept.end(), [](const Transition &a, const Transition &b) {
+            return a.at != b.at ? a.at < b.at : !a.right && b.right;
+        });
+        /* One to a cut, or a fade out and a fade in, and none over the next. */
         QList<Transition> clean;
         for (const Transition &x : std::as_const(kept)) {
-            if (!clean.isEmpty() && clean.last().at == x.at)
+            if (!clean.isEmpty() && clean.last().at == x.at && !(!clean.last().right && !x.left))
                 clean.last() = x;
             else
                 clean.append(x);
@@ -703,6 +705,127 @@ void resize_transition(Sequence &sequence, qint64 id, qint64 before, qint64 afte
                 settle(sequence);
                 return;
             }
+}
+
+const Transition *fade_of(const Track &track, qint64 clip, Edge edge, bool *shared)
+{
+    for (const Transition &x : track.transitions) {
+        if ((edge == Edge::Start ? x.right : x.left) != clip)
+            continue;
+        const bool both = x.left && x.right;
+        if (shared)
+            *shared = both;
+        return both ? nullptr : &x;
+    }
+    if (shared)
+        *shared = false;
+    return nullptr;
+}
+
+qint64 set_fade(Project &project, Sequence &sequence, qint64 id, Edge edge, qint64 length, const QString &kind,
+                std::optional<double> curve)
+{
+    for (Track &track : sequence.tracks) {
+        const Clip *clip = std::as_const(track).find(id);
+        if (!clip)
+            continue;
+        bool shared = false;
+        const Transition *now = fade_of(track, id, edge, &shared);
+        if (stays(track) || shared)
+            return 0;
+        /* As far as what the clip has at its other end. */
+        qint64 room = clip->length;
+        for (const Transition &x : std::as_const(track.transitions))
+            if ((edge == Edge::Start ? x.left : x.right) == id)
+                room -= edge == Edge::Start ? x.before : x.after;
+        length = std::clamp<qint64>(length, 0, std::max<qint64>(0, room));
+        Transition x = now ? *now : Transition{};
+        if (!now) {
+            x.id = project.newId();
+            x.kind = kind;
+        }
+        x.alone = true;
+        if (curve)
+            x.curve = std::clamp(*curve, -100.0, 100.0);
+        x.at = edge == Edge::Start ? clip->start : clip->end();
+        (edge == Edge::Start ? x.right : x.left) = id;
+        (edge == Edge::Start ? x.after : x.before) = length;
+        track.transitions.removeIf([&](const Transition &other) { return other.id == x.id; });
+        if (length)
+            track.transitions.append(x);
+        settle(sequence);
+        return length;
+    }
+    return 0;
+}
+
+qint64 beside_fade(const Track &track, const Transition &fade)
+{
+    if (fade.left && fade.right)
+        return 0;
+    for (const Clip &clip : track.clips)
+        if (fade.left ? clip.start == fade.at : clip.end() == fade.at)
+            return clip.id;
+    return 0;
+}
+
+bool join_fade(Sequence &sequence, qint64 id)
+{
+    for (Track &track : sequence.tracks)
+        for (const Transition &x : std::as_const(track.transitions)) {
+            if (x.id != id)
+                continue;
+            const qint64 other = beside_fade(track, x);
+            if (stays(track) || !other)
+                return false;
+            Transition both = x;
+            both.alone = false;
+            if (x.left)
+                both.curve = -x.curve; /* one that stays longer comes later to the next */
+            (x.left ? both.right : both.left) = other;
+            const Transition *there = fade_of(track, other, x.left ? Edge::Start : Edge::End);
+            if (there)
+                (x.left ? both.after : both.before) = x.left ? there->after : there->before;
+            else {
+                const qint64 length = std::max<qint64>(2, x.before + x.after);
+                both.before = length / 2;
+                both.after = length - both.before;
+            }
+            both.before = std::min(both.before, track.find(both.left)->length);
+            both.after = std::min(both.after, track.find(both.right)->length);
+            const qint64 gone = there ? there->id : 0;
+            track.transitions.removeIf([&](const Transition &y) { return y.id == id || (gone && y.id == gone); });
+            track.transitions.append(both);
+            settle(sequence);
+            return true;
+        }
+    return false;
+}
+
+bool part_transition(Project &project, Sequence &sequence, qint64 id)
+{
+    for (Track &track : sequence.tracks)
+        for (Transition &x : track.transitions) {
+            if (x.id != id)
+                continue;
+            if (stays(track) || !x.left || !x.right)
+                return false;
+            Transition in = x;
+            x.alone = in.alone = true;
+            if (x.before) {
+                x.right = x.after = 0;
+                x.curve = -x.curve;
+                in.left = in.before = 0;
+                in.id = project.newId();
+                if (in.after)
+                    track.transitions.append(in); /* x is another place in memory from here on */
+            } else {
+                x.left = 0;
+            }
+            settle(sequence);
+            return true;
+        }
+    return false;
 }
 
 QList<qint64> snap_points(const Sequence &sequence, const Ids &leaveOut)

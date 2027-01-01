@@ -24,6 +24,7 @@ Item {
     signal channelsRequested(var media)
     signal nameRequested(string title, string value, var done)
     signal newSequenceRequested()
+    function newGraphic() { nameRequested(qsTr("New graphic"), qsTr("Graphic"), name => Editor.newGraphic(name, bin)) }
     signal colorRequested(Item anchor, string value, var done)
 
     readonly property var entries: {
@@ -141,7 +142,10 @@ Item {
 
     FluxMenu {
         id: newMenu
+        FluxMenuItem { text: qsTr("Import…"); iconName: "file-import"; onTriggered: root.importFiles() }
+        FluxMenuSeparator {}
         FluxMenuItem { text: qsTr("Sequence…"); iconName: "playlist"; onTriggered: root.newSequenceRequested() }
+        FluxMenuItem { text: qsTr("Graphic in Flux Motion…"); iconName: "source-title"; onTriggered: root.newGraphic() }
         FluxMenuItem { text: qsTr("Folder"); iconName: "folder"; onTriggered: Editor.addBin((root.bin ? root.bin + "/" : "") + qsTr("Folder")) }
         FluxMenuSeparator {}
         FluxMenuItem { text: qsTr("Adjustment layer"); iconName: "stack-2"; onTriggered: Editor.addMade("adjustment") }
@@ -214,6 +218,8 @@ Item {
         FluxMenuItem { text: qsTr("Find the file…"); iconName: "search"; enabled: !!itemMenu.entry.path && !itemMenu.isBin; onTriggered: { relinkDialog.media = itemMenu.entry.id; relinkDialog.open() } }
         FluxMenuSeparator {}
         FluxMenuItem { text: qsTr("Remove"); iconName: "remove"; onTriggered: root.removeChosen() }
+        FluxMenuSeparator {}
+        FluxMenuItem { text: qsTr("Import…"); iconName: "file-import"; onTriggered: root.importFiles() }
     }
 
     ColumnLayout {
@@ -230,7 +236,10 @@ Item {
             id: area
             Layout.fillWidth: true
             Layout.fillHeight: true
-            TapHandler { onTapped: { root.chosen = []; area.forceActiveFocus() } }
+            TapHandler {
+                onTapped: { root.chosen = []; area.forceActiveFocus() }
+                onDoubleTapped: root.importFiles()
+            }
             TapHandler { acceptedButtons: Qt.RightButton; onTapped: newMenu.popup() }
             DropArea {
                 anchors.fill: parent

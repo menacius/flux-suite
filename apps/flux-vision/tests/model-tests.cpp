@@ -294,6 +294,90 @@ TEST(transitions_follow_their_cut)
     CHECK(whole(f.q()));
 }
 
+TEST(fades_of_a_clip)
+{
+    Fixture f;
+    const qint64 a = f.put(f.v(0), 0, 50), b = f.put(f.v(0), 50, 50);
+    const auto fades = [&] { return f.q().track(f.v(0))->transitions; };
+    /* Out of one and into the next, on the same cut. */
+    CHECK_EQ(set_fade(f.project, f.q(), b, Edge::Start, 12, "dissolve"), 12);
+    CHECK_EQ(set_fade(f.project, f.q(), a, Edge::End, 10, "dissolve"), 10);
+    CHECK_EQ(fades().size(), 2);
+    CHECK_EQ(fades().value(0).start(), 40);
+    CHECK_EQ(fades().value(0).end(), 50);
+    CHECK_EQ(fades().value(1).start(), 50);
+    CHECK_EQ(fades().value(1).end(), 62);
+    /* The two of a clip do not meet. */
+    CHECK_EQ(set_fade(f.project, f.q(), a, Edge::Start, 80, "dissolve"), 40);
+    CHECK_EQ(set_fade(f.project, f.q(), a, Edge::Start, 5, "dissolve"), 5);
+    /* It stays with the edge as that moves, and with the clip. */
+    trim(f.project, f.q(), a, Edge::End, -10, Trim::Normal, true);
+    CHECK_EQ(fade_of(*f.q().track(f.v(0)), a, Edge::End)->at, 40);
+    move(f.project, f.q(), {b}, 100, 0, 0, false);
+    CHECK_EQ(fade_of(*f.q().track(f.v(0)), b, Edge::Start)->at, 150);
+    /* Cut in two: in at the first piece, out at the second. */
+    const Ids right = razor(f.project, f.q(), 20, {a});
+    CHECK(fade_of(*f.q().track(f.v(0)), a, Edge::Start) && !fade_of(*f.q().track(f.v(0)), a, Edge::End));
+    CHECK(!right.isEmpty() && fade_of(*f.q().track(f.v(0)), *right.begin(), Edge::End));
+    CHECK(whole(f.q()));
+    QTemporaryDir folder;
+    QString error;
+    Project back;
+    CHECK(save_project(folder.filePath("p.fxvp"), f.project, &error) && load_project(folder.filePath("p.fxvp"), back, &error));
+    CHECK(back.sequences.value(0).tracks == f.project.sequences.value(0).tracks);
+    CHECK_EQ(set_fade(f.project, f.q(), b, Edge::Start, 0, "dissolve"), 0);
+    CHECK(!fade_of(*f.q().track(f.v(0)), b, Edge::Start));
+    /* A fade, and a transition with the clip beside it. */
+    const qint64 piece = *right.begin();
+    set_fade(f.project, f.q(), a, Edge::End, 6, "film_dissolve");
+    set_fade(f.project, f.q(), piece, Edge::Start, 8, "dissolve");
+    const qint64 out = fade_of(*f.q().track(f.v(0)), a, Edge::End)->id;
+    CHECK(join_fade(f.q(), out));
+    const auto joined = [&] {
+        for (const Transition &x : fades())
+            if (x.id == out)
+                return x;
+        return Transition{};
+    };
+    CHECK(joined().left == a && joined().right == piece && !joined().alone && joined().kind == "film_dissolve");
+    CHECK_EQ(joined().before, 6);
+    CHECK_EQ(joined().after, 8);
+    CHECK(whole(f.q()));
+    CHECK(part_transition(f.project, f.q(), out));
+    CHECK_EQ(fade_of(*f.q().track(f.v(0)), a, Edge::End)->before, 6);
+    CHECK_EQ(fade_of(*f.q().track(f.v(0)), piece, Edge::Start)->after, 8);
+    /* One fade only: half of it on each side. Nothing beside it: no. */
+    set_fade(f.project, f.q(), piece, Edge::Start, 0, {});
+    CHECK(join_fade(f.q(), out));
+    CHECK_EQ(joined().before, 3);
+    CHECK_EQ(joined().after, 3);
+    set_fade(f.project, f.q(), b, Edge::End, 5, "dissolve");
+    CHECK(!join_fade(f.q(), fade_of(*f.q().track(f.v(0)), b, Edge::End)->id));
+    /* Its curve: fuller all along, whichever way it goes, and the same once
+     * it has been a transition and back. */
+    CHECK(part_transition(f.project, f.q(), out));
+    set_fade(f.project, f.q(), a, Edge::End, 6, {}, 50.0);
+    const auto own = [&] { return *fade_of(*f.q().track(f.v(0)), a, Edge::End); };
+    CHECK(1 - own().through(0.5) > 0.6);
+    CHECK_NEAR(own().through(0), 0, 1e-9);
+    CHECK_NEAR(own().through(1), 1, 1e-9);
+    const double was = own().through(0.3);
+    join_fade(f.q(), own().id);
+    part_transition(f.project, f.q(), out);
+    CHECK_NEAR(own().through(0.3), was, 1e-9);
+    set_fade(f.project, f.q(), a, Edge::End, 7, {});
+    CHECK_EQ(own().curve, 50);
+    Transition rise;
+    rise.right = 1;
+    rise.curve = 50;
+    CHECK(rise.through(0.5) > 0.6);
+    /* A cut that two clips share is not a fade. */
+    add_transition(f.project, f.q(), f.v(0), 20, "dissolve", 10, 0, 1);
+    bool shared = false;
+    CHECK(!fade_of(*f.q().track(f.v(0)), a, Edge::End, &shared) && shared);
+    CHECK_EQ(set_fade(f.project, f.q(), a, Edge::End, 9, "dissolve"), 0);
+}
+
 TEST(razor_through_a_transition_clip)
 {
     Fixture f;
@@ -595,7 +679,7 @@ TEST(random_edits_leave_it_whole)
                 ids.insert(all[r(int(all.size()))]);
             const qint64 one = all.isEmpty() ? 0 : all[r(int(all.size()))];
             const qint64 track = f.q().tracks[r(4)].id;
-            const int kind = r(13), by = r(121) - 60;
+            const int kind = r(15), by = r(121) - 60;
             const Edge edge = r(2) ? Edge::Start : Edge::End;
             switch (kind) {
             case 0:
@@ -610,6 +694,14 @@ TEST(random_edits_leave_it_whole)
             case 9: set_speed(f.project, f.q(), ids, 0.25 + r(12) / 4.0, r(2), r(2)); break;
             case 10: add_transition(f.project, f.q(), track, r(400), "dissolve", 1 + r(60), r(3) - 1, 40); break;
             case 11: extract(f.project, f.q(), r(200), 200 + r(100)); break;
+            case 14:
+                for (const Track &t : QList<Track>(f.q().tracks))
+                    if (!t.transitions.isEmpty()) {
+                        const qint64 x = t.transitions[r(int(t.transitions.size()))].id;
+                        r(2) ? join_fade(f.q(), x) : part_transition(f.project, f.q(), x);
+                    }
+                break;
+            case 13: if (one) set_fade(f.project, f.q(), one, edge, r(80), "dissolve"); break;
             case 12: close_gap(f.project, f.q(), track, r(400)); break;
             }
             if (!whole(f.q())) {

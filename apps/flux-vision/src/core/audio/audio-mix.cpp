@@ -364,7 +364,7 @@ void AudioMix::sequence(const Run &run, const Sequence &q, std::int64_t from, in
             const auto shape = [&](const Transition &x, bool rising) {
                 const std::int64_t s0 = sample(x.start()), s1 = sample(x.end());
                 for (std::int64_t i = std::max(a, s0); i < std::min(b, s1); ++i) {
-                    const double t = (double(i - s0) + 0.5) / double(s1 - s0);
+                    const double t = x.through((double(i - s0) + 0.5) / double(s1 - s0));
                     const float g = fade(x.kind, rising ? t : 1.0 - t);
                     to[(i - a) * 2] *= g;
                     to[(i - a) * 2 + 1] *= g;

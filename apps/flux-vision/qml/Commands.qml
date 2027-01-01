@@ -27,8 +27,10 @@ QtObject {
     readonly property var held: ({ repeats: true })
     readonly property var list: [
         make("file", "newProject", qsTr("New project"), "add", ["Ctrl+Alt+N"], () => app.leave(() => Editor.newProject()), asks),
+        make("file", "newGraphic", qsTr("New graphic in Flux Motion…"), "source-title", [], () => app.newGraphic(), asks),
         make("file", "newSequence", qsTr("New sequence…"), "playlist", ["Ctrl+N"], () => app.newSequence(), asks),
         make("file", "openProject", qsTr("Open project…"), "folder", ["Ctrl+O"], () => app.openProject(), asks),
+        make("file", "startScreen", qsTr("Start screen"), "view-grid", [], () => app.showStart(), asks),
         make("file", "save", qsTr("Save"), "database", ["Ctrl+S"], () => Editor.save()),
         make("file", "saveAs", qsTr("Save as…"), "", ["Ctrl+Shift+S"], () => app.saveAs(), asks),
         make("file", "import", qsTr("Import…"), "file-import", ["Ctrl+I"], () => app.importFiles(), asks),
@@ -84,7 +86,8 @@ QtObject {
         make("clip", "matchFrame", qsTr("The same picture in the source"), "", ["F"], () => Editor.matchFrame()),
         make("clip", "reverseMatch", qsTr("The source's picture in the sequence"), "", ["Shift+R"], () => Editor.reverseMatch()),
         make("clip", "subclip", qsTr("Subclip from the source's in and out…"), "fxm-duplicate", ["Ctrl+U"], () => app.ask(qsTr("Subclip"), Editor.source.name || "", name => Editor.makeSubclip(name)), asks),
-        make("clip", "addText", qsTr("Add text"), "text", ["Ctrl+T"], () => Editor.addText()),
+        make("clip", "addText", qsTr("Add text"), "source-title", ["Ctrl+T"], () => Editor.addText()),
+        make("clip", "textToMotion", qsTr("Text to Flux Motion"), "fxm-export", [], () => Editor.textToMotion()),
         make("clip", "reveal", qsTr("Show in the project"), "search", ["Shift+F"], () => Editor.showInProject()),
         make("clip", "nudgeBack", qsTr("Move the clip a frame back"), "", ["Alt+Left"], () => Editor.nudge(-1), held),
         make("clip", "nudgeOn", qsTr("Move the clip a frame on"), "", ["Alt+Right"], () => Editor.nudge(1), held),

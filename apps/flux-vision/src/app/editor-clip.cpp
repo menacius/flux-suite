@@ -145,10 +145,11 @@ void Editor::updateForm()
                 kinds.append(option(kind.value(QStringLiteral("id")).toString(), kind.value(QStringLiteral("label")).toString()));
         rows.append(pick(QStringLiteral("x:kind"), tr("Transition"), kinds));
         rows.append(number(QStringLiteral("x:length"), tr("Length"), 0.04, 5, 0.04, 1, tr("s")));
-        if (x->left && x->right)
+        rows.append(number(QStringLiteral("x:curve"), tr("Curve"), -100, 100, 1, 0));
+        if ((x->left && x->right) || edit::beside_fade(*track, *x))
             rows.append(pick(QStringLiteral("x:align"), tr("Place"),
                              {option(QStringLiteral("0"), tr("Across the cut")), option(QStringLiteral("1"), tr("After the cut")),
-                              option(QStringLiteral("-1"), tr("Before the cut"))}));
+                              option(QStringLiteral("-1"), tr("Before the cut")), option(QStringLiteral("fade"), tr("Fades of each clip"))}));
         form.append(group(tr("Transition"), rows, QStringLiteral("transition")));
         QVariantList params;
         for (const QVariant &entry : catalog::transition_params(x->kind)) {
@@ -177,7 +178,7 @@ void Editor::updateForm()
                     rows.append(r);
                 }
                 if (!rows.isEmpty())
-                    form.append(group(tr("Content"), rows, QStringLiteral("text")));
+                    form.append(group(tr("Content"), rows, QStringLiteral("source-title")));
                 rows.clear();
                 QVariantList cameras;
                 for (const QJsonValue &v : array_of(*item, "cameras"))
@@ -242,7 +243,7 @@ void Editor::updateForm()
                 }
             } else if (kind == MediaKind::Text) {
                 QVariantMap words = row(QStringLiteral("s:text"), tr("Text"), QStringLiteral("text"));
-                form.append(group(tr("Content"), {words}, QStringLiteral("text")));
+                form.append(group(tr("Content"), {words}, QStringLiteral("source-title")));
                 const auto say = [&](const char *name) { return text_default(QLatin1String(name), false); };
                 const auto setting = [&](const char *name, const QString &label, double min, double max, double step, const QString &unit = {}) {
                     QVariantMap r = number(QStringLiteral("s:") + QLatin1String(name), label, min, max, step, say(name).toDouble(), unit);
@@ -264,12 +265,12 @@ void Editor::updateForm()
                                          option(QStringLiteral("right"), tr("Right"))}, say("align")),
                                    setting("leading", tr("Line spacing"), 50, 250, 1, QStringLiteral("%")),
                                    setting("tracking", tr("Letter spacing"), -20, 100, 1)},
-                                  QStringLiteral("text")));
+                                  QStringLiteral("source-title")));
                 form.append(group(tr("Around the letters"),
                                   {setting("stroke", tr("Outline"), 0, 40, 0.5), color("stroke_color", tr("Outline colour")),
                                    setting("shadow", tr("Shadow"), 0, 100, 1, QStringLiteral("%")), flag(QStringLiteral("s:box"), tr("Background")),
                                    color("box_color", tr("Background colour")), setting("box_opacity", tr("Background opacity"), 0, 100, 1, QStringLiteral("%"))},
-                                  QStringLiteral("source-title")));
+                                  QStringLiteral("source-color")));
             } else if (kind == MediaKind::Color && item) {
                 QVariantMap r = row(QStringLiteral("s:color"), tr("Colour"), QStringLiteral("hex"));
                 r[QStringLiteral("text")] = item->settings.value(QStringLiteral("color"), QStringLiteral("#000000"));
@@ -399,7 +400,8 @@ void Editor::updateValues()
     if (const Transition *x = chosenTransition(&track)) {
         values[QStringLiteral("x:kind")] = x->kind;
         values[QStringLiteral("x:length")] = s->rate.seconds(x->before + x->after);
-        values[QStringLiteral("x:align")] = !x->before ? QStringLiteral("1") : !x->after ? QStringLiteral("-1") : QStringLiteral("0");
+        values[QStringLiteral("x:curve")] = x->curve;
+        values[QStringLiteral("x:align")] = !x->left || !x->right ? QStringLiteral("fade") : !x->before ? QStringLiteral("1") : !x->after ? QStringLiteral("-1") : QStringLiteral("0");
         for (auto it = x->values.begin(); it != x->values.end(); ++it)
             values[QStringLiteral("x:") + it.key()] = it.value();
     } else if (const Clip *clip = shownClip(&track)) {
@@ -438,7 +440,7 @@ void Editor::setValue(const QString &key, const QVariant &value, bool live)
     const QString merge = QStringLiteral("value ") + key;
     if (key.startsWith(QLatin1String("x:"))) {
         const qint64 id = m_transition;
-        change(tr("Transition"), [&](Project &, Sequence &s) {
+        change(tr("Transition"), [&](Project &project, Sequence &s) {
             for (Track &track : s.tracks)
                 for (Transition &x : track.transitions) {
                     if (x.id != id)
@@ -447,14 +449,29 @@ void Editor::setValue(const QString &key, const QVariant &value, bool live)
                     if (name == QLatin1String("kind")) {
                         x.kind = value.toString();
                         x.values.clear();
+                    } else if (name == QLatin1String("curve")) {
+                        x.curve = std::clamp(value.toDouble(), -100.0, 100.0);
                     } else if (name == QLatin1String("length") || name == QLatin1String("align")) {
                         qint64 length = x.before + x.after;
+                        if (name == QLatin1String("align")) {
+                            const bool shared = x.left && x.right, fades = value.toString() == QLatin1String("fade");
+                            if (fades) {
+                                if (shared)
+                                    edit::part_transition(project, s, id);
+                                return;
+                            }
+                            if (!shared && !edit::join_fade(s, id))
+                                return;
+                            if (!shared && value.toInt() == 0)
+                                return; /* as long on each side as the fades were */
+                        }
                         int align = !x.before ? 1 : !x.after ? -1 : 0;
                         if (name == QLatin1String("length"))
                             length = std::max<qint64>(1, s.rate.frames(value.toDouble()));
                         else
                             align = value.toInt();
-                        const qint64 before = !x.right || align < 0 ? length : !x.left || align > 0 ? 0 : length / 2;
+                        const bool joined = name == QLatin1String("align");
+                        const qint64 before = (!joined && !x.right) || align < 0 ? length : (!joined && !x.left) || align > 0 ? 0 : length / 2;
                         edit::resize_transition(s, id, before, length - before);
                         return;
                     } else {

@@ -289,6 +289,15 @@ qint64 Sequence::length() const
     return end;
 }
 
+double Transition::through(double t) const
+{
+    t = std::clamp(t, 0.0, 1.0);
+    if (curve == 0)
+        return t;
+    const double power = std::exp2(-std::clamp(curve, -100.0, 100.0) / 50);
+    return right ? std::pow(t, power) : 1 - std::pow(1 - t, power);
+}
+
 const Track *Sequence::track(qint64 id) const
 {
     for (const Track &t : tracks)
@@ -585,7 +594,7 @@ QJsonObject Project::toJson(const QString &folder) const
                     values.insert(it.key(), it.value());
                 joins.append(QJsonObject{{s("id"), x.id}, {s("kind"), x.kind}, {s("left"), x.left}, {s("right"), x.right},
                                          {s("at"), x.at}, {s("before"), x.before}, {s("after"), x.after},
-                                         {s("values"), values}});
+                                         {s("alone"), x.alone}, {s("curve"), x.curve}, {s("values"), values}});
             }
             rows.append(QJsonObject{{s("id"), t.id},         {s("name"), t.name},     {s("video"), t.video},
                                     {s("locked"), t.locked}, {s("hidden"), t.hidden}, {s("mute"), t.mute},
@@ -723,6 +732,8 @@ bool Project::fromJson(const QJsonObject &json, Project &project, QString *error
                 k.at = y.value(s("at")).toInteger();
                 k.before = std::max<qint64>(0, y.value(s("before")).toInteger());
                 k.after = std::max<qint64>(0, y.value(s("after")).toInteger());
+                k.alone = y.value(s("alone")).toBool();
+                k.curve = std::clamp(y.value(s("curve")).toDouble(), -100.0, 100.0);
                 const QJsonObject values = y.value(s("values")).toObject();
                 for (auto it = values.begin(); it != values.end(); ++it)
                     k.values.insert(it.key(), it.value().toDouble());

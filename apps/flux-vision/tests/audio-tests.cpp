@@ -319,6 +319,19 @@ TEST(crossfades_volume_and_pan)
     m.put(0, steady(), 0, 50);
     m.put(0, steady(), 50, 50, 3);
     CHECK(add_transition(m.project, m.q(), m.a(0).id, 50, "constant_gain", 20, 0, 1) != 0);
+    m.a(0).transitions.clear();
+    /* Out of one, into the other. */
+    set_fade(m.project, m.q(), m.a(0).clips[0].id, Edge::End, 10, "constant_gain");
+    set_fade(m.project, m.q(), m.a(0).clips[1].id, Edge::Start, 10, "constant_gain");
+    CHECK_EQ(int(m.a(0).transitions.size()), 2);
+    CHECK_NEAR(m.get(48000 * 2 - 9600, 2)[0], 0.25, 1e-3);
+    CHECK_NEAR(m.get(48000 * 2 - 1, 2)[0], 0, 1e-3);
+    CHECK_NEAR(m.get(48000 * 2, 2)[0], 0, 1e-3);
+    CHECK_NEAR(m.get(48000 * 2 + 9600, 2)[0], 0.25, 1e-3);
+    set_fade(m.project, m.q(), m.a(0).clips[1].id, Edge::Start, 10, {}, 50.0);
+    CHECK_NEAR(m.get(48000 * 2 + 9600, 2)[0], 0.5 * std::sqrt(0.5), 1e-3);
+    m.a(0).transitions.clear();
+    add_transition(m.project, m.q(), m.a(0).id, 50, "constant_gain", 20, 0, 1);
     /* The two halves of the same sound add up to it. */
     for (const std::int64_t at : {48000 * 2 - 19000, 48000 * 2 - 100, 48000 * 2, 48000 * 2 + 15000})
         CHECK_NEAR(m.get(at, 2)[0], 0.5, 1e-4);

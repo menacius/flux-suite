@@ -135,7 +135,8 @@ Rectangle {
                         id: timeline
                         anchors.fill: parent
                         onMenuRequested: (what, id, x, y) => {
-                            if (what === "clip" || what === "transition") root.clipMenuRequested()
+                            if (what === "clip") root.clipMenuRequested()
+                            else if (what === "transition") transitionMenu.popup()
                             else if (what === "marker") { markerMenu.marker = id; markerMenu.popup() }
                             else if (what === "ruler") rulerMenu.popup()
                             else if (what === "caption") { captionMenu.caption = id; captionMenu.popup() }
@@ -236,6 +237,7 @@ Rectangle {
         FluxMenuItem { text: qsTr("Join with the next caption"); iconName: "link"; onTriggered: Editor.joinCaption(captionMenu.caption) }
         FluxMenuItem { text: qsTr("Remove the caption"); iconName: "remove"; onTriggered: Editor.removeCaption(captionMenu.caption) }
     }
+    TransitionMenu { id: transitionMenu }
     FluxMenu {
         id: markerMenu
         property var marker

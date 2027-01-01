@@ -164,7 +164,7 @@ ColumnLayout {
             visible: active
             Layout.fillWidth: true
             sourceComponent: FormChoice {
-                iconName: "text"
+                iconName: "source-title"
                 model: Editor.fonts()
                 currentIndex: model.indexOf(row.words)
                 onActivated: (i) => { const name = model[i]; currentIndex = Qt.binding(() => model.indexOf(row.words)); row.set(name) }

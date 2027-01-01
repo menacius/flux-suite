@@ -3,11 +3,14 @@
 #include "core/audio/audio-mix.h"
 #include "core/model/edit.h"
 #include "core/motion/motion-server.h"
+#include "core/motion/new-title.h"
+#include "core/motion/title-parts.h"
 #include "core/render/renderer.h"
 
 #include <QColor>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -131,6 +134,102 @@ TEST(a_graphic_over_the_picture)
     CHECK(different(before, s.at(70)) < 0.0005);
 }
 
+/* What is marked on a clip is what is seen: still between the two, moving
+ * before the first and after the second. */
+TEST(where_a_graphic_comes_and_goes)
+{
+    Stage s;
+    const MediaItem *item = s.title("broadcast-breaking");
+    const TitleParts parts = title_parts(item->path);
+    CHECK(parts.any() && parts.begin > 0 && parts.end < parts.length);
+    Clip *clip = s.put(0, "broadcast-breaking", 10, 300);
+    const TitleSpan span = title_span(parts, *clip, s.q().rate);
+    CHECK_NEAR(span.in, 10 + parts.begin * 25, 0.01);
+    CHECK_NEAR(span.out, 310 - (parts.length - parts.end) * 25, 0.01);
+    const QImage held = s.at(qint64(span.in) + 2);
+    CHECK(different(held, s.at(qint64(span.out) - 2)) == 0);
+    CHECK(different(held, s.at(14)) > 0.001);
+    CHECK(different(held, s.at(307)) > 0.001);
+    /* Cut in two: each piece has its own. */
+    const qint64 first = clip->id;
+    razor(s.project, s.q(), 100, {first});
+    const Clip one = s.q().tracks[0].clips[0], two = s.q().tracks[0].clips[1];
+    CHECK_NEAR(title_span(parts, one, s.q().rate).in, span.in, 0.01);
+    CHECK_NEAR(title_span(parts, one, s.q().rate).out, 100, 0.01);
+    CHECK_NEAR(title_span(parts, two, s.q().rate).in, 100, 0.01);
+    CHECK_NEAR(title_span(parts, two, s.q().rate).out, span.out, 0.01);
+    /* Too short for both: the exit is whole. */
+    Clip brief = one;
+    brief.settings.clear();
+    brief.length = 20;
+    const TitleSpan tight = title_span(parts, brief, s.q().rate);
+    CHECK(tight.in <= tight.out && tight.in >= double(brief.start) && tight.out <= double(brief.end()));
+    /* All of them can be read. */
+    int marked = 0;
+    for (const QJsonValue &entry : g_templates)
+        marked += title_parts(entry["path"].toString()).any();
+    std::printf("  %d of %d templates come and go\n", marked, int(g_templates.size()));
+    CHECK(marked > 20);
+    if (const QString packed = qEnvironmentVariable("FLUX_VISION_TEST_PACKED"); !packed.isEmpty()) {
+        const TitleParts inside = title_parts(packed);
+        std::printf("  packed: %g to %g of %g\n", inside.begin, inside.end, inside.length);
+    }
+}
+
+/* A text clip, and the graphic made of it: the same picture. */
+TEST(a_text_as_a_graphic)
+{
+    QFile file(QStringLiteral(FLUX_TEST_BLANK_TITLE));
+    CHECK(file.open(QIODevice::ReadOnly));
+    const QByteArray blank = file.readAll();
+    const QList<std::pair<QString, TextLook>> looks{
+        {"Ένας τίτλος", {{"shadow", "0"}}},
+        {"Δύο γραμμές\nαριστερά", {{"shadow", "0"}, {"align", "left"}, {"leading", "130"}, {"tracking", "8"}, {"size", "70"}, {"bold", "0"}, {"color", "#ffcc33"}}},
+        {"Περίγραμμα", {{"shadow", "0"}, {"stroke", "8"}, {"stroke_color", "#c02020"}, {"size", "140"}}},
+        {"Με φόντο", {{"shadow", "0"}, {"box", "1"}, {"box_color", "#203080"}, {"box_opacity", "70"}}},
+        {"Με σκιά", {{"shadow", "90"}, {"size", "160"}}},
+        {"Μια πρόταση τόσο μεγάλη που δεν χωρά σε μία γραμμή της εικόνας και συνεχίζει στην επόμενη", {{"shadow", "0"}, {"align", "right"}}},
+    };
+    QTemporaryDir folder;
+    int number = 0;
+    for (const auto &[text, look] : looks) {
+        Stage s;
+        MediaItem words, title;
+        words.id = "words";
+        words.kind = MediaKind::Text;
+        words.video = true;
+        title.id = title.name = "title";
+        title.path = folder.filePath(QStringLiteral("%1.fxmproj").arg(number));
+        QFile out(title.path);
+        CHECK(out.open(QIODevice::WriteOnly));
+        out.write(text_title(blank, "Name", text, look, 1920, 1080, 25));
+        out.close();
+        QString error;
+        CHECK(g_server->describe(title, &error));
+        CHECK_EQ(title.settings["mode"], QString("2"));
+        const QJsonArray fields = QJsonDocument::fromJson(title.settings["fields"].toUtf8()).array();
+        CHECK_EQ(fields.size(), 1);
+        CHECK_EQ(fields[0]["value"].toString(), text);
+        s.project.media << words << title;
+        s.put(0, s.color("#507060"), 0, 400);
+        Clip *clip = s.put(1, "words", 0, 200);
+        clip->settings = look;
+        clip->settings["text"] = text;
+        s.put(1, "title", 200, 200);
+        const QImage a = s.at(100, qPrintable(QStringLiteral("text-%1a.png").arg(number)));
+        const QImage b = s.at(300, qPrintable(QStringLiteral("text-%1b.png").arg(number)));
+        const double off = different(a, b);
+        std::printf("  text %d: %.4f differ\n", number, off);
+        /* Flux Motion counts the space a line was broken at: a little to the left. */
+        CHECK(off < (number == 5 ? 0.04 : 0.012));
+        CHECK(!title_parts(title.path).any()); /* nothing in it moves */
+        /* There from its first frame to its last. */
+        CHECK(different(b, s.at(200)) < 0.001);
+        CHECK(different(b, s.at(399)) < 0.001);
+        ++number;
+    }
+}
+
 TEST(tracks_in_its_windows)
 {
     Stage s;
@@ -202,7 +301,7 @@ TEST(playing_does_not_wait)
 
 int main(int argc, char **argv)
 {
-    qputenv("QT_QPA_PLATFORM", "minimal");
+    qputenv("QT_QPA_PLATFORM", "minimal:enable_fonts");
     QGuiApplication app(argc, argv);
     if (MotionServer::rendererPath().isEmpty() || qEnvironmentVariableIsEmpty("FLUX_VISION_MOTION_RENDERER")) {
         std::printf("Flux Motion's renderer is not named: nothing tested\n");

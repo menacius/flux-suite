@@ -44,9 +44,13 @@ FluxWindow {
         readCache()
     }
     property var microphones: []
+    readonly property string engine: values.audioEngine || "wasapi"
+    readonly property var sound: Editor.audioState
+    onEngineChanged: readDevices()
+    function readDevices() { devices = Editor.audioDevices(engine) }
     function openAt(key) {
         page = Math.max(0, pages.findIndex(p => p.key === key))
-        devices = Editor.audioDevices()
+        readDevices()
         microphones = Editor.microphones()
         readCache()
         open()
@@ -143,14 +147,28 @@ FluxWindow {
                         SettingsHeading { text: qsTr("General"); where: qsTr("Kept for the program, whatever the project.") }
                         FluxSwitch {
                             text: qsTr("Save the project by itself")
-                            hint: qsTr("A little after each change, when it has a file. A copy for after a crash is always kept.")
+                            hint: qsTr("In its own file, once it has one. A copy for after a crash is always kept.")
                             checked: win.values.autosave === true
                             onToggled: (on) => AppSettings.setValue("autosave", on)
+                        }
+                        RowLayout {
+                            spacing: 8
+                            enabled: win.values.autosave === true
+                            opacity: enabled ? 1 : 0.5
+                            VisionLabel { text: qsTr("Every") }
+                            FormNumberBox { implicitWidth: 60; value: win.values.autosaveMinutes || 5; from: 1; to: 120; onCommitted: (v) => AppSettings.setValue("autosaveMinutes", Math.round(v)) }
+                            VisionLabel { text: qsTr("minutes, when something has changed") }
                         }
                         FluxSwitch {
                             text: qsTr("Open the window maximised")
                             checked: win.values.startMaximized !== false
                             onToggled: (on) => AppSettings.setValue("startMaximized", on)
+                        }
+                        FluxSwitch {
+                            text: qsTr("Begin with the recent projects")
+                            hint: qsTr("The start screen, when Flux Vision opens without a project.")
+                            checked: win.values.startScreen !== false
+                            onToggled: (on) => AppSettings.setValue("startScreen", on)
                         }
                         Divider {}
                         ColumnLayout {
@@ -294,7 +312,22 @@ FluxWindow {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 6
-                            VisionLabel { text: qsTr("Sound from") }
+                            VisionLabel { text: qsTr("Audio engine") }
+                            Choices {
+                                options: [{ value: "wasapi", label: qsTr("Windows (WASAPI)") }, { value: "exclusive", label: qsTr("WASAPI exclusive") }, { value: "asio", label: "ASIO" }]
+                                current: win.engine
+                                onChosen: (value) => Editor.setAudioEngine(value)
+                            }
+                            Hint {
+                                text: win.engine === "asio" ? qsTr("Straight to the driver of your sound card, with the least delay. It has to play at 48 kHz.")
+                                    : win.engine === "exclusive" ? qsTr("The device plays Flux Vision only, without Windows' mixer. Other programs are not heard from it.")
+                                    : qsTr("Through Windows' mixer, together with the other programs.")
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            VisionLabel { text: win.engine === "asio" ? qsTr("ASIO driver") : qsTr("Sound from") }
                             Rectangle {
                                 Layout.fillWidth: true
                                 implicitHeight: deviceList.implicitHeight + 8
@@ -316,12 +349,36 @@ FluxWindow {
                                             Layout.preferredHeight: 30
                                             iconName: "volume"
                                             label: modelData.label
-                                            selected: (win.values.audioDevice || "") === modelData.id
+                                            selected: ((win.engine === "asio" ? win.values.asioDevice : win.values.audioDevice) || "") === modelData.id
                                             onClicked: Editor.setAudioDevice(modelData.id)
                                         }
                                     }
                                 }
                             }
+                        }
+                        Hint { visible: win.engine === "asio" && win.devices.length === 0; text: qsTr("There is no ASIO driver on this computer. It comes with the sound card, from its maker.") }
+                        SettingRow {
+                            visible: win.engine === "asio" && (win.sound.outputs || []).length > 0
+                            label: qsTr("Outputs")
+                            SettingChoice {
+                                Layout.fillWidth: true
+                                iconName: "volume"
+                                options: {
+                                    const names = win.sound.outputs || [], list = []
+                                    for (let i = 0; i < names.length; i += 2)
+                                        list.push({ id: i, label: i + 1 < names.length ? (i + 1) + "-" + (i + 2) + "  " + names[i] + ", " + names[i + 1] : (i + 1) + "  " + names[i] })
+                                    return list
+                                }
+                                value: String(win.values.asioOutput || 0)
+                                onChosen: (id) => Editor.setAudioOutput(Number(id))
+                            }
+                            FluxButton { compact: true; text: qsTr("Driver settings…"); iconName: "settings"; onClicked: Editor.openAudioPanel() }
+                        }
+                        Hint {
+                            color: win.sound.problem ? Theme.warning : Theme.muted
+                            text: win.sound.problem ? (win.sound.open ? qsTr("%1. It plays through Windows instead.").arg(win.sound.problem) : win.sound.problem)
+                                : win.sound.open ? qsTr("Playing with %1 samples of buffer, %2 ms of delay.").arg(win.sound.buffer).arg(Number(win.sound.latency).toFixed(1)) : ""
+                            visible: text !== ""
                         }
                         SettingRow {
                             label: qsTr("Voice over microphone")
@@ -335,7 +392,7 @@ FluxWindow {
                         }
                         RowLayout {
                             spacing: 6
-                            FluxButton { text: qsTr("Look for devices again"); iconName: "refresh"; compact: true; onClicked: { win.devices = Editor.audioDevices(); win.microphones = Editor.microphones() } }
+                            FluxButton { text: qsTr("Look for devices again"); iconName: "refresh"; compact: true; onClicked: { win.readDevices(); win.microphones = Editor.microphones() } }
                         }
                         Item { Layout.fillHeight: true }
                     }

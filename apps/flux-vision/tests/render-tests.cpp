@@ -345,6 +345,27 @@ TEST(fades_effects_and_adjustments)
     CHECK_PIXEL(s.at(59), 20, 20, "#808080");
 }
 
+TEST(fades_beside_another_clip)
+{
+    Scene_ s;
+    s.put(0, s.color("#0000ff"), 0, 100);
+    const qint64 a = s.put(1, s.color("#ffffff"), 0, 50)->id, b = s.put(1, s.color("#ffffff"), 50, 50)->id;
+    set_fade(s.project, s.q(), a, Edge::End, 20, "dissolve");
+    set_fade(s.project, s.q(), b, Edge::Start, 20, "dissolve");
+    /* What is under them is seen at the cut, and not the other clip. */
+    CHECK(qRed(s.at(49).pixel(160, 90)) < 12 && qRed(s.at(50).pixel(160, 90)) < 12);
+    CHECK_PIXEL(s.at(28), 160, 90, "#ffffff");
+    CHECK_PIXEL(s.at(72), 160, 90, "#ffffff");
+    const int half = qRed(s.at(40).pixel(160, 90));
+    CHECK(half > 100 && half < 155);
+    set_fade(s.project, s.q(), a, Edge::End, 20, {}, 60.0);
+    CHECK(qRed(s.at(40).pixel(160, 90)) > half + 20);
+    set_fade(s.project, s.q(), a, Edge::End, 20, {}, 0.0);
+    /* It goes on blending as it does. */
+    s.q().clip(a)->settings["blend"] = "multiply";
+    CHECK_PIXEL(s.at(40), 160, 90, "#0000ff");
+}
+
 TEST(nested_and_missing)
 {
     Scene_ s;

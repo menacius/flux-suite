@@ -124,6 +124,7 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/media/x264-encoder.h
     src/engine/media/audio-input.cpp
     src/engine/media/audio-input.h
+    src/engine/media/asio-driver.h
     src/engine/media/asio-input.cpp
     src/engine/media/asio-input.h
     src/engine/media/audio-mixer.cpp

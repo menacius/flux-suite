@@ -6,6 +6,7 @@
 
 #include "editor.h"
 
+#include <optional>
 #include <QQuickPaintedItem>
 
 namespace flux::vision {
@@ -86,14 +87,14 @@ private:
         bool video = true;
         double y = 0, height = 0;
     };
-    enum class Part { None, Ruler, Marker, Body, Start, End, Transition, TransitionStart, TransitionEnd, Volume, Gap, Caption, CaptionStart, CaptionEnd };
+    enum class Part { None, Ruler, Marker, Body, Start, End, FadeIn, FadeOut, Transition, TransitionStart, TransitionEnd, Volume, Gap, Caption, CaptionStart, CaptionEnd };
     struct Hit {
         Part part = Part::None;
         qint64 id = 0;
         int row = -1;
         qint64 frame = 0;
     };
-    enum class Doing { Nothing, Scrub, Move, Trim, Slip, Slide, Stretch, Marquee, Resize, Volume, MarkerMove, CaptionMove, Pan, Edge };
+    enum class Doing { Nothing, Scrub, Move, Trim, Slip, Slide, Stretch, Fade, Marquee, Resize, Volume, MarkerMove, CaptionMove, Pan, Edge };
 
     void layout();
     void moved();
@@ -109,24 +110,34 @@ private:
     void finish(bool keep);
     double volumeY(const Clip &clip, double time, const Row &row) const;
 
+    /* Where the button of a fade is, in the rows; none where there is no room
+     * or the cut has a transition. */
+    std::optional<QPointF> fadeAt(const Track &track, const Row &row, const Clip &clip, edit::Edge edge) const;
+    void paintFades(QPainter &p, const Track &track, const Row &row, const Clip &clip);
     void paintClip(QPainter &p, const Track &track, const Row &row, const Clip &clip);
     void paintWave(QPainter &p, const Clip &clip, const MediaItem &item, const QRectF &box);
     void paintFilm(QPainter &p, const Clip &clip, const MediaItem &item, const QRectF &box);
+    void paintParts(QPainter &p, const Clip &clip, const MediaItem &item, const QRectF &box);
     void paintRuler(QPainter &p, const Sequence &sequence);
     void paintCaptions(QPainter &p, const Sequence &sequence);
 
     QList<Row> m_rows;
     double m_height = 0, m_split = 0;
+    /* What the clips show: pictures all along (empty), at the "ends", or "none"; waves. */
+    QString m_film;
+    bool m_waves = true;
     double m_zoom = 4, m_origin = 0, m_top = 0;
 
     Doing m_doing = Doing::Nothing;
     QPointF m_pressed, m_last;
     Hit m_grabbed;
+    qint64 m_hovered = 0; /* the clip under the pointer */
     bool m_started = false; /* the pointer went far enough */
     edit::Ids m_moving;
     edit::Edge m_edge = edit::Edge::Start;
     edit::Trim m_trim = edit::Trim::Normal;
     qint64 m_from = 0;
+    double m_curveFrom = 0;
     double m_panFrom = 0, m_topFrom = 0;
     edit::Ids m_before; /* chosen before a marquee */
     bool m_wasSelected = false;

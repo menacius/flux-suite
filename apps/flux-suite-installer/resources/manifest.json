@@ -167,8 +167,8 @@
       "icon": ":/flux/icons/flux-vision.svg",
       "package": "../Flux Vision/Flux_Vision_2027_-_v0.1.0-alpha_windows-x64.zip",
       "url": "",
-      "sha256": "0c47099099454dd306d9850e269583844a615108a9ff33c146bcc6cbe0914874",
-      "size": 100866702,
+      "sha256": "0cd63fe9f14d3292292ac7d1de84cef0ac6a46d0b19366202fde987591fb5f7b",
+      "size": 101119764,
       "installFolder": "Flux Vision",
       "executable": "Flux Vision.exe",
       "platforms": [

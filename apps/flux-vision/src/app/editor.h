@@ -19,6 +19,7 @@
 #include "core/model/edit.h"
 #include "core/model/multicam.h"
 #include "core/montage/montage.h"
+#include "core/motion/title-parts.h"
 #include "core/motion/motion-server.h"
 
 #include <QFileSystemWatcher>
@@ -46,7 +47,10 @@ class Editor : public QObject {
     Q_PROPERTY(QString projectName READ projectName NOTIFY fileChanged)
     Q_PROPERTY(QString projectPath READ projectPath NOTIFY fileChanged)
     Q_PROPERTY(bool modified READ modified NOTIFY fileChanged)
+    /* { open, problem, buffer, latency (ms), outputs } */
+    Q_PROPERTY(QVariantMap audioState READ audioState NOTIFY audioStateChanged)
     Q_PROPERTY(QStringList recent READ recent NOTIFY recentChanged)
+    Q_PROPERTY(QVariantList recentProjects READ recentProjects NOTIFY recentChanged)
     Q_PROPERTY(QString undoText READ undoText NOTIFY historyChanged)
     Q_PROPERTY(QString redoText READ redoText NOTIFY historyChanged)
     Q_PROPERTY(QVariantList media READ media NOTIFY mediaChanged)
@@ -155,6 +159,8 @@ public:
     /* With the clips they are linked to, when that is on. */
     edit::Ids together(const edit::Ids &clips) const;
 
+    /* How a graphic comes and goes; nothing until its file has been read. */
+    TitleParts titleParts(const QString &path) const { return m_titleParts.value(path); }
     /* A small picture of a media item; asked for when it is not there yet. */
     QImage thumbnail(const QString &media, double seconds, int height, bool soon = false);
     /* As it, for a mouse that moves along an item: only where it is last. */
@@ -169,6 +175,8 @@ public:
     QString projectPath() const { return m_path; }
     bool modified() const { return m_modified; }
     QStringList recent() const;
+    /* As the start screen shows them: path, name, folder, saved, picture. */
+    QVariantList recentProjects() const;
     QString undoText() const { return m_undo.isEmpty() ? QString() : m_undo.last().name; }
     QString redoText() const { return m_redo.isEmpty() ? QString() : m_redo.last().name; }
     QVariantList media() const;
@@ -225,6 +233,10 @@ public:
     Q_INVOKABLE QString recovered() const;
     Q_INVOKABLE void openRecovered();
     Q_INVOKABLE void dropRecovered();
+    Q_INVOKABLE void removeRecent(const QString &path);
+    Q_INVOKABLE void revealFile(const QString &path) const;
+    /* The pictures of the recent projects that have none of how they are now. */
+    Q_INVOKABLE void drawRecent();
 
     /* Media. */
     Q_INVOKABLE void importFiles(const QList<QUrl> &files, const QString &bin = {});
@@ -251,6 +263,10 @@ public:
     Q_INVOKABLE void addMotionTitle(const QString &id, const QString &name, const QString &then = {});
     /* The graphic's file in Flux Motion. */
     Q_INVOKABLE void editTitle(const QString &media);
+    /* An empty one of the sequence's size, in the project and open in Flux Motion. */
+    Q_INVOKABLE void newGraphic(const QString &name, const QString &bin);
+    /* A text clip, or the chosen ones (0), as graphics of Flux Motion. */
+    Q_INVOKABLE void textToMotion(qint64 clip = 0);
 
     /* Sequences. */
     Q_INVOKABLE void newSequence(const QString &name, int width, int height, double fps, int video, int audio);
@@ -302,7 +318,13 @@ public:
     Q_INVOKABLE QVariantMap meters();
     Q_INVOKABLE void saveFrame(const QUrl &file);
     /* Where the sound is heard: [{ id, label }], the first one Windows' own. */
-    Q_INVOKABLE QVariantList audioDevices() const;
+    /* Of an engine: "wasapi", "exclusive" or "asio". */
+    Q_INVOKABLE QVariantList audioDevices(const QString &engine = {}) const;
+    Q_INVOKABLE void setAudioEngine(const QString &engine);
+    /* ASIO: the output the left goes to. */
+    Q_INVOKABLE void setAudioOutput(int channel);
+    Q_INVOKABLE void openAudioPanel() { m_player->speakers().openPanel(); }
+    QVariantMap audioState() const;
     Q_INVOKABLE void setAudioDevice(const QString &id);
     /* What is kept of the media on disk (AudioCache): where, how many bytes, and the
      * most they may take, in GB (0: no limit). */
@@ -403,6 +425,9 @@ public:
     Q_INVOKABLE void removeAttributes(const QString &what);
     Q_INVOKABLE void joinThrough();
     Q_INVOKABLE void addTransitions();
+    /* { id, shared: between two clips, fade: of one, beside: another clip is
+     * right next to it } of the chosen one. */
+    Q_INVOKABLE QVariantMap transitionState() const;
 
     QStringList history() const;
     int historyAt() const { return int(m_undo.size()); }
@@ -413,6 +438,14 @@ public:
     /* Words. */
     Q_INVOKABLE QStringList fonts() const;
     Q_INVOKABLE void addText(const QString &words = {});
+    /* What the sequence's graphics and text clips say, as they come: { id,
+     * media, kind, name, track, locked, start, end, from, to,
+     * fields: [{ id, name, text }] } */
+    Q_INVOKABLE QVariantList texts() const;
+    Q_INVOKABLE void setText(qint64 clip, const QString &field, const QString &text);
+    Q_INVOKABLE void replaceTexts(const QString &what, const QString &with);
+    /* Chosen, and the playhead on it where it has come in. */
+    Q_INVOKABLE void showText(qint64 clip);
     QVariantList captions() const;
     QVariantMap captionLook() const;
     bool captionsShown() const;
@@ -504,6 +537,9 @@ public:
 signals:
     void fileChanged();
     void recentChanged();
+    void audioStateChanged();
+    /* Another project is open, or a new one. */
+    void projectOpened();
     void historyChanged();
     void mediaChanged();
     void sequenceChanged();
@@ -564,15 +600,21 @@ private:
     void touch();
     void dropStale();
     void autosave();
+    void followAutosave();
+    void applyAudio();
     QString recoveryPath() const;
     void loadCatalog();
     void watchTitles();
+    void readParts(const QStringList &files);
     void addRecent(const QString &path);
+    void stopRecent();
     /* Work away from the interface: what it returns runs on the interface's
      * thread, unless it was stopped. */
     void work(const QString &title, std::function<Finish(Task &)> job);
     void importWith(const QList<QUrl> &files, const QString &bin, std::function<void(const QStringList &media)> then);
     QString graphicsFolder();
+    QString writeTitle(const QString &name, const QByteArray &title);
+    void openInMotion(const QString &path);
     void bringTitle(const QString &from, const QString &name, const QString &then, const QString &store);
     void put(const QString &media, const QString &then);
     void addItem(Project &project, MediaItem &item);
@@ -642,6 +684,9 @@ private:
     bool m_proxies = false;
     QSet<QString> m_deadProxies;
     QImage m_reference;
+    bool m_recentDrawing = false;
+    int m_recentTurn = 0;
+    QSet<QString> m_recentTried;
     Recorder m_recorder;
     QString m_recording;
     qint64 m_recordAt = 0;
@@ -655,6 +700,11 @@ private:
     QVariantList m_videoEffects, m_audioEffects, m_templates, m_titlesList, m_plugins;
     bool m_templatesLoading = false;
     QString m_motionProblem;
+    int m_savingEvery = 0;
+    QHash<QString, TitleParts> m_titleParts; /* by file */
+    /* Graphics that were copied beside the project when it was saved, and may
+     * still be open in Flux Motion where they were: there -> here. */
+    QHash<QString, QString> m_movedGraphics;
 
     struct Copied {
         edit::Placed placed;
@@ -683,7 +733,7 @@ private:
     std::vector<std::pair<std::shared_ptr<Task>, std::thread>> m_work;
 
     QFileSystemWatcher m_watcher;
-    QTimer m_ticker, m_autosave;
+    QTimer m_ticker, m_autosave, m_saving;
     QTimer m_settled;        /* after the last change of several */
     QSet<QString> m_staled; /* media whose small pictures are of how they were */
 };

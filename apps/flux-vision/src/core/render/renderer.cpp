@@ -605,6 +605,18 @@ std::optional<Layer> Renderer::trackItem(Build &build, const Sequence &sequence,
     for (const Transition &x : track.transitions) {
         if (at < x.start() || at >= x.end())
             continue;
+        const double along = x.through((double(at - x.start()) + 0.5) / double(x.end() - x.start()));
+        const Clip *clip = track.find(x.left ? x.left : x.right);
+        if (clip && (!x.left || !x.right) && x.kind == QLatin1String("dissolve") &&
+            layer_blend_from_id(clip->settings.value(QStringLiteral("blend")).toStdString()) != LayerBlend::Normal) {
+            /* A fade of a clip that blends in some other way: it goes on so,
+             * less of it. As the eye sees it, like the dissolve. */
+            std::optional<Layer> layer = clipLayer(build, sequence, track, *clip, frame, prefix, depth);
+            const double much = x.left ? 1 - along : along;
+            if (layer)
+                layer->transform.opacity *= float(much * much);
+            return layer;
+        }
         const Clip *sides[2] = {x.left ? track.find(x.left) : nullptr, x.right ? track.find(x.right) : nullptr};
         SceneId scenes[2] = {0, 0};
         for (int i = 0; i < 2; ++i) {
@@ -625,7 +637,7 @@ std::optional<Layer> Renderer::trackItem(Build &build, const Sequence &sequence,
             source<TransitionSource>(QStringLiteral("transition %1%2").arg(prefix).arg(x.id),
                                      [&] { return std::make_shared<TransitionSource>(m_transitions); });
         const double length = double(x.end() - x.start());
-        target->set(x.kind, x.values, scenes[0], scenes[1], (double(at - x.start()) + 0.5) / length,
+        target->set(x.kind, x.values, scenes[0], scenes[1], along,
                     length * sequence.rate.seconds(1));
         Layer layer;
         layer.id = LayerId(idOf(QStringLiteral("transition layer %1%2").arg(prefix).arg(x.id)));
@@ -670,7 +682,12 @@ SceneId Renderer::buildSequence(Build &build, const Sequence &sequence, double f
             const double time = clip->mediaTime(frame, sequence.rate);
             std::vector<VideoFilter> effects =
                 filters(build, clip->effects, time, sequence, frame, prefix, depth);
-            const double opacity = std::clamp(clip->param(QStringLiteral("opacity"), time) / 100.0, 0.0, 1.0);
+            double opacity = std::clamp(clip->param(QStringLiteral("opacity"), time) / 100.0, 0.0, 1.0);
+            for (const Transition &x : track.transitions)
+                if (at >= x.start() && at < x.end() && (x.left ? x.left : x.right) == clip->id && !(x.left && x.right)) {
+                    const double along = x.through((double(at - x.start()) + 0.5) / double(x.end() - x.start()));
+                    opacity *= x.left ? 1 - along : along;
+                }
             if (effects.empty() || opacity <= 0)
                 continue;
             /* All that is under it, as one picture, with the effects. */

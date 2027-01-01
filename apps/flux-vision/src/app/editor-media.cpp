@@ -2,12 +2,14 @@
 
 #include "editor.h"
 
+#include "engine/media/asio-input.h"
 #include "engine/media/audio-input.h"
 
 #include "app-settings.h"
 #include "workspace.h"
 
 #include "core/media/probe.h"
+#include "core/motion/new-title.h"
 
 #include "flux-render/sets.h"
 
@@ -19,7 +21,9 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
+#include <QDateTime>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
 #include <QRegularExpression>
@@ -28,6 +32,10 @@
 #include <cmath>
 
 namespace flux::vision {
+
+/* A text clip's settings that are its look, and not the clip's. */
+static constexpr const char *kTextLook[] = {"font", "size", "bold", "italic", "color", "align", "leading", "tracking", "stroke",
+                                            "stroke_color", "shadow", "box", "box_color", "box_opacity", "place"};
 
 /* ---- lists ---- */
 
@@ -95,7 +103,7 @@ QVariantList Editor::sets() const
 
 QStringList Editor::importFilters() const
 {
-    return {tr("Media and graphics (%1)").arg((media_patterns() + QStringList{QStringLiteral("*.fxmt"), QStringLiteral("*.fxmp")}).join(QLatin1Char(' '))),
+    return {tr("Media and graphics (%1)").arg((media_patterns() + QStringList{QStringLiteral("*.fxmt"), QStringLiteral("*.fxmp"), QStringLiteral("*.fxmproj")}).join(QLatin1Char(' '))),
             tr("All files (*)")};
 }
 
@@ -138,7 +146,7 @@ void Editor::importWith(const QList<QUrl> &files, const QString &bin, std::funct
         const QFileInfo info(path);
         if (info.isDir()) {
             const QString name = bin.isEmpty() ? info.fileName() : bin + QLatin1Char('/') + info.fileName();
-            QDirIterator it(path, media_patterns() + QStringList{QStringLiteral("*.fxmt"), QStringLiteral("*.fxmp")}, QDir::Files,
+            QDirIterator it(path, media_patterns() + QStringList{QStringLiteral("*.fxmt"), QStringLiteral("*.fxmp"), QStringLiteral("*.fxmproj")}, QDir::Files,
                             QDirIterator::Subdirectories);
             while (it.hasNext()) {
                 const QString file = it.next();
@@ -177,7 +185,7 @@ void Editor::importWith(const QList<QUrl> &files, const QString &bin, std::funct
             QString error;
             const QString suffix = QFileInfo(paths[i]).suffix().toLower();
             bool ok;
-            if (suffix == QLatin1String("fxmt") || suffix == QLatin1String("fxmp")) {
+            if (suffix == QLatin1String("fxmt") || suffix == QLatin1String("fxmp") || suffix == QLatin1String("fxmproj")) {
                 item.path = QFileInfo(paths[i]).absoluteFilePath();
                 ok = motion->describe(item, &error);
             } else {
@@ -470,20 +478,27 @@ void Editor::put(const QString &media, const QString &then)
         emit showMedia(media);
 }
 
+/* A name that is not taken, in a folder that is there. */
+static QString freeFile(const QString &folder, const QString &name, const QString &suffix)
+{
+    static const QRegularExpression bad(QStringLiteral("[\\\\/:*?\"<>|]"));
+    QString clean = name.trimmed();
+    clean.replace(bad, QStringLiteral("_"));
+    QDir().mkpath(folder);
+    QString to = QStringLiteral("%1/%2.%3").arg(folder, clean, suffix);
+    for (int i = 2; QFileInfo::exists(to); ++i)
+        to = QStringLiteral("%1/%2 %3.%4").arg(folder, clean).arg(i).arg(suffix);
+    return to;
+}
+
 /* A copy of the graphic goes beside the project, so that the project has all
  * it needs and an edit of the copy changes nothing else. */
 void Editor::bringTitle(const QString &from, const QString &name, const QString &then, const QString &store)
 {
-    QString clean = name;
-    static const QRegularExpression bad(QStringLiteral("[\\\\/:*?\"<>|]"));
-    clean.replace(bad, QStringLiteral("_"));
     const QString folder = graphicsFolder();
-    work(tr("Bringing the graphic…"), [this, from, clean, name, then, store, folder, motion = m_motion](Task &) -> Finish {
-        QDir().mkpath(folder);
+    work(tr("Bringing the graphic…"), [this, from, name, then, store, folder, motion = m_motion](Task &) -> Finish {
         const QString suffix = store.isEmpty() ? QFileInfo(from).suffix() : QStringLiteral("fxmt");
-        QString to = QStringLiteral("%1/%2.%3").arg(folder, clean, suffix);
-        for (int i = 2; QFileInfo::exists(to); ++i)
-            to = QStringLiteral("%1/%2 %3.%4").arg(folder, clean).arg(i).arg(suffix);
+        const QString to = freeFile(folder, name, suffix);
         QString error;
         bool ok = false;
         if (store.isEmpty()) {
@@ -518,9 +533,175 @@ void Editor::addMotionTitle(const QString &id, const QString &name, const QStrin
 
 void Editor::editTitle(const QString &media)
 {
-    if (const MediaItem *item = std::as_const(m_project).item(media); item && item->kind == MediaKind::Title)
-        if (!QDesktopServices::openUrl(QUrl::fromLocalFile(item->path)))
-            complain(tr("Flux Motion is not installed."));
+    const MediaItem *item = std::as_const(m_project).item(media);
+    if (!item || item->kind != MediaKind::Title)
+        return;
+    const QFileInfo file(item->path);
+    if (file.suffix().compare(QLatin1String("fxmproj"), Qt::CaseInsensitive) == 0) {
+        openInMotion(item->path);
+        return;
+    }
+    /* Flux Motion saves only its projects where they are; a title it would
+     * save under another name, and nothing would change here. So the graphic
+     * becomes a project, beside the others. */
+    const QString to = freeFile(graphicsFolder(), file.completeBaseName(), QStringLiteral("fxmproj"));
+    if (!QFile::copy(item->path, to)) {
+        complain(tr("The graphic could not be copied to %1").arg(QFileInfo(to).absolutePath()));
+        return;
+    }
+    QFile::setPermissions(to, QFile::permissions(to) | QFile::WriteOwner);
+    change(tr("Edit in Flux Motion"), [&](Project &project, Sequence &) {
+        for (MediaItem &one : project.media)
+            if (one.id == media)
+                one.path = to;
+    });
+    openInMotion(to);
+}
+
+void Editor::openInMotion(const QString &path)
+{
+    const QFileInfo renderer(MotionServer::rendererPath());
+    const QString program = renderer.absolutePath() + QStringLiteral("/Flux Motion.exe");
+    if (!(QFileInfo(program).isFile() && QProcess::startDetached(program, {QDir::toNativeSeparators(path)}, renderer.absolutePath())) &&
+        !QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
+        complain(tr("Flux Motion is not installed."));
+}
+
+/* What Flux Motion begins with: a text in the middle. */
+static QByteArray blank_title()
+{
+    QFile file(QStringLiteral(":/new-graphic.json"));
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+/* As a file of its own among the project's graphics; empty when it is not. */
+QString Editor::writeTitle(const QString &name, const QByteArray &title)
+{
+    const QString path = freeFile(graphicsFolder(), name, QStringLiteral("fxmproj"));
+    QSaveFile file(path);
+    if (!title.isEmpty() && file.open(QIODevice::WriteOnly) && file.write(title) == title.size() && file.commit())
+        return path;
+    complain(tr("The graphic could not be saved in %1").arg(QFileInfo(path).absolutePath()));
+    return {};
+}
+
+/* Text clips become graphics of Flux Motion that look the same; the pieces of
+ * one that was cut stay one graphic. clip 0: the chosen ones. */
+void Editor::textToMotion(qint64 clip)
+{
+    struct Made {
+        QString text;
+        TextLook look;
+        MediaItem item;
+    };
+    const Sequence &s = *active();
+    QList<Made> all;
+    QHash<qint64, qsizetype> which;
+    for (const Track &track : s.tracks)
+        for (const Clip &c : track.clips) {
+            const MediaItem *item = std::as_const(m_project).item(c.media);
+            if (track.locked || !item || item->kind != MediaKind::Text || (clip ? c.id != clip : !m_selection.contains(c.id)))
+                continue;
+            Made one{c.settings.value(QStringLiteral("text")), {}, {}};
+            for (const char *name : kTextLook)
+                if (const QString key = QLatin1String(name); c.settings.contains(key))
+                    one.look.insert(key, c.settings.value(key));
+            if (one.text.trimmed().isEmpty())
+                continue;
+            qsizetype at = 0;
+            while (at < all.size() && !(all[at].text == one.text && all[at].look == one.look))
+                ++at;
+            if (at == all.size()) {
+                one.item.name = c.name.isEmpty() ? one.text.simplified().left(40).trimmed() : c.name;
+                all.append(one);
+            }
+            which.insert(c.id, at);
+        }
+    for (Made &one : all) {
+        one.item.path = writeTitle(one.item.name, text_title(blank_title(), one.item.name, one.text, one.look, s.width, s.height, s.rate.fps()));
+        if (one.item.path.isEmpty())
+            return;
+    }
+    if (all.isEmpty()) {
+        complain(tr("Choose a text clip with words in it."));
+        return;
+    }
+    work(tr("Making the graphic…"), [this, all, which, sequence = s.id, motion = m_motion](Task &) mutable -> Finish {
+        QString error;
+        for (Made &one : all)
+            if (!motion->describe(one.item, &error))
+                return [this, error] { complain(error); };
+        return [this, all, which, sequence]() mutable {
+            change(tr("Text to Flux Motion"), [&](Project &project, Sequence &) {
+                Sequence *s = project.sequence(sequence);
+                if (!s)
+                    return;
+                for (Made &one : all)
+                    addItem(project, one.item);
+                for (auto it = which.cbegin(); it != which.cend(); ++it) {
+                    Clip *c = s->clip(it.key());
+                    const MediaItem *was = c ? std::as_const(project).item(c->media) : nullptr;
+                    if (!was || was->kind != MediaKind::Text)
+                        continue;
+                    c->media = all[it.value()].item.id;
+                    c->name.clear();
+                    c->settings.remove(QStringLiteral("text"));
+                    for (const char *name : kTextLook)
+                        c->settings.remove(QLatin1String(name));
+                }
+            });
+            if (all.size() == 1)
+                openInMotion(all.first().item.path);
+            else
+                inform(tr("%n graphic(s) made.", nullptr, int(all.size())));
+        };
+    });
+}
+
+void Editor::newGraphic(const QString &name, const QString &bin)
+{
+    const Sequence &s = *active();
+    const QString path = writeTitle(name, new_title(blank_title(), name, s.width, s.height, s.rate.fps()));
+    if (path.isEmpty())
+        return;
+    openInMotion(path);
+    work(tr("New graphic…"), [this, path, name, bin, motion = m_motion](Task &) -> Finish {
+        MediaItem item;
+        item.path = path;
+        item.name = name;
+        QString error;
+        const bool ok = motion->describe(item, &error);
+        return [this, ok, item, bin, error]() mutable {
+            if (!ok) {
+                complain(error);
+                return;
+            }
+            item.id = new_uuid();
+            item.bin = bin;
+            change(tr("New graphic"), [&](Project &project, Sequence &) { addItem(project, item); });
+            emit showMedia(item.id);
+        };
+    });
+}
+
+/* Away from the interface: a graphic can be large. */
+void Editor::readParts(const QStringList &files)
+{
+    if (files.isEmpty())
+        return;
+    for (const QString &file : files)
+        if (!m_titleParts.contains(file))
+            m_titleParts.insert(file, {});
+    work({}, [this, files](Task &task) -> Finish {
+        QHash<QString, TitleParts> read;
+        for (const QString &file : files)
+            if (!task.stop)
+                read.insert(file, title_parts(file));
+        return [this, read] {
+            m_titleParts.insert(read);
+            emit drawn();
+        };
+    });
 }
 
 void Editor::watchTitles()
@@ -529,6 +710,13 @@ void Editor::watchTitles()
     for (const MediaItem &item : std::as_const(m_project.media))
         if (item.kind == MediaKind::Title && QFileInfo::exists(item.path))
             files << item.path;
+    QStringList fresh = files;
+    fresh.removeIf([this](const QString &file) { return m_titleParts.contains(file); });
+    fresh.removeDuplicates();
+    readParts(fresh);
+    for (auto it = m_movedGraphics.cbegin(); it != m_movedGraphics.cend(); ++it)
+        if (QFileInfo::exists(it.key()) && files.contains(it.value()))
+            files << it.key();
     const QStringList watched = m_watcher.files();
     if (files == watched)
         return;
@@ -1084,8 +1272,15 @@ void Editor::setPreviewQuality(int divisor)
     emit previewQualityChanged();
 }
 
-QVariantList Editor::audioDevices() const
+QVariantList Editor::audioDevices(const QString &engine) const
 {
+    if (engine == QLatin1String("asio")) {
+        QVariantList drivers;
+        for (const auto &device : broadcaster::media::list_asio_devices())
+            drivers.append(QVariantMap{{QStringLiteral("id"), QString::fromStdString(device.id)},
+                                       {QStringLiteral("label"), QString::fromStdString(device.name)}});
+        return drivers;
+    }
     QVariantList list{QVariantMap{{QStringLiteral("id"), QString()}, {QStringLiteral("label"), tr("Windows' default")}}};
     for (const auto &device : broadcaster::media::list_audio_devices(true))
         list.append(QVariantMap{{QStringLiteral("id"), QString::fromStdString(device.id)},
@@ -1104,8 +1299,53 @@ QVariantList Editor::microphones() const
 
 void Editor::setAudioDevice(const QString &id)
 {
-    AppSettings::instance()->setValue(QStringLiteral("audioDevice"), id);
-    m_player->speakers().setDevice(id);
+    const bool asio = AppSettings::instance()->value(QStringLiteral("audioEngine")).toString() == QLatin1String("asio");
+    AppSettings::instance()->setValue(asio ? QStringLiteral("asioDevice") : QStringLiteral("audioDevice"), id);
+    if (asio)
+        AppSettings::instance()->setValue(QStringLiteral("asioOutput"), 0);
+    applyAudio();
+}
+
+void Editor::setAudioEngine(const QString &engine)
+{
+    AppSettings *settings = AppSettings::instance();
+    settings->setValue(QStringLiteral("audioEngine"), engine);
+    if (engine == QLatin1String("asio") && settings->value(QStringLiteral("asioDevice")).toString().isEmpty())
+        if (const auto drivers = broadcaster::media::list_asio_devices(); !drivers.empty())
+            settings->setValue(QStringLiteral("asioDevice"), QString::fromStdString(drivers.front().id));
+    applyAudio();
+}
+
+void Editor::setAudioOutput(int channel)
+{
+    AppSettings::instance()->setValue(QStringLiteral("asioOutput"), channel);
+    applyAudio();
+}
+
+void Editor::applyAudio()
+{
+    const AppSettings *settings = AppSettings::instance();
+    const QString engine = settings->value(QStringLiteral("audioEngine")).toString();
+    AudioOut::Choice choice;
+    if (engine == QLatin1String("asio")) {
+        choice.engine = AudioOut::Engine::Asio;
+        choice.id = settings->value(QStringLiteral("asioDevice")).toString();
+        choice.channel = settings->value(QStringLiteral("asioOutput")).toInt();
+    } else {
+        choice.engine = engine == QLatin1String("exclusive") ? AudioOut::Engine::Exclusive : AudioOut::Engine::Shared;
+        choice.id = settings->value(QStringLiteral("audioDevice")).toString();
+    }
+    m_player->speakers().setDevice(choice);
+}
+
+QVariantMap Editor::audioState() const
+{
+    const AudioOut::State state = m_player->speakers().state();
+    return {{QStringLiteral("open"), state.open},
+            {QStringLiteral("problem"), state.problem},
+            {QStringLiteral("buffer"), state.buffer},
+            {QStringLiteral("latency"), state.latency * 1000},
+            {QStringLiteral("outputs"), state.outputs}};
 }
 
 void Editor::setCacheFolder(const QString &folder)
