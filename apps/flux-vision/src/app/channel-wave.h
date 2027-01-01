@@ -34,6 +34,10 @@ public:
     {
         const MediaItem *item = Editor::instance()->project().item(m_media);
         const ChannelMap map = channel_map(m_channel + QLatin1Char(';'));
+        if (item && item->kind == MediaKind::Sequence && !map.sides[0].isEmpty()) {
+            paintTrack(*p, *item, map.sides[0].first());
+            return;
+        }
         if (!item || item->kind != MediaKind::File || item->duration <= 0 || map.sides[0].isEmpty())
             return;
         const ChannelRef ref = map.sides[0].first();
@@ -59,6 +63,38 @@ signals:
     void changed();
 
 private:
+    /* A side of a track of a sequence: the sound of its clips, where they are. */
+    void paintTrack(QPainter &p, const MediaItem &item, const ChannelRef &ref)
+    {
+        const Project &project = Editor::instance()->project();
+        const Sequence *q = project.sequence(item.sequence);
+        const Track *track = q ? q->track(ref.stream) : nullptr;
+        if (!track || q->length() < 1 || ref.channel > 1)
+            return;
+        const double frames = double(q->length()) / width();
+        p.setPen(Qt::NoPen);
+        for (double x = 0; x < width(); x += 2) {
+            const Clip *clip = track->clipAt(qint64(x * frames));
+            const MediaItem *of = clip ? project.item(clip->media) : nullptr;
+            if (!of || !clip->enabled)
+                continue;
+            if (of->kind != MediaKind::File) { /* something is there */
+                p.fillRect(QRectF(x, height() / 2 - 1, 1.3, 2), m_color);
+                continue;
+            }
+            const SoundPtr sound = Editor::instance()->sounds().get(of->path);
+            if (!sound)
+                continue;
+            const double per = double(kSampleRate) / kPeakFrames, at = clip->mediaTime(x * frames, q->rate) * per;
+            const auto from = std::max<std::int64_t>(0, std::int64_t(at)), to = from + std::max<std::int64_t>(1, std::int64_t(q->rate.seconds(1) * frames * 2 * clip->speed * per));
+            int low[2] = {}, high[2] = {};
+            if (!sound->range(from, to, std::max<std::int64_t>(1, (to - from) / 64), low, high))
+                continue;
+            const double tall = std::max(1.0, std::sqrt(std::max(high[ref.channel], -low[ref.channel]) / 32767.0) * height());
+            p.fillRect(QRectF(x, (height() - tall) / 2, 1.3, tall), m_color);
+        }
+    }
+
     QString m_media, m_channel;
     QColor m_color{Qt::gray};
 };

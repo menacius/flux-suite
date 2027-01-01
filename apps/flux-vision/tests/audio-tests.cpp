@@ -171,6 +171,79 @@ TEST(channels_are_chosen)
     m.mixer.mixMedia(m.project, "nest", 0.5, 10, out.data(), true);
     CHECK_NEAR(out[0], 0.2, 1e-4);
     CHECK_NEAR(out[1], 0.1, 1e-4);
+    /* And so has each of its tracks: 0.1 and 0.2, with 0.3 and 0.4 under them. */
+    m.put(1, four, 0, 50)->settings["channels"] = "0.2;0.3";
+    const QString first = QString::number(m.a(0).id), second = QString::number(m.a(1).id);
+    const auto nested = [&](const QString &map) {
+        m.project.item("nest")->settings["channels"] = map;
+        m.mixer.mixMedia(m.project, "nest", 0.5, 10, out.data(), true);
+        return std::pair<double, double>{out[0], out[1]};
+    };
+    std::tie(a, b) = nested("0.0;0.1");
+    CHECK_NEAR(a, 0.4, 1e-4);
+    CHECK_NEAR(b, 0.6, 1e-4);
+    std::tie(a, b) = nested(second + ".0;" + first + ".1");
+    CHECK_NEAR(a, 0.3, 1e-4);
+    CHECK_NEAR(b, 0.2, 1e-4);
+    std::tie(a, b) = nested(QString("%1.0+%1.1+%2.0;").arg(second, first));
+    CHECK_NEAR(a, 0.45, 1e-4);
+    CHECK_EQ(b, 0);
+    std::tie(a, b) = nested("999999.0;");
+    CHECK_NEAR(a, 0.4, 1e-4);
+    /* A camera with four channels, and one that does not have them all. */
+    MediaItem cameras;
+    cameras.id = "cameras";
+    cameras.kind = MediaKind::Multicam;
+    cameras.audio = true;
+    cameras.angles = {{four, "One"}, {two, "Two"}};
+    m.project.media.append(cameras);
+    if (!m.project.item(two)) {
+        MediaItem other;
+        other.id = other.path = two;
+        other.audio = true;
+        other.duration = 10;
+        m.project.media.append(other);
+    }
+    Clip *shot = m.put(2, "cameras", 0, 50);
+    m.a(0).mute = m.a(1).mute = true;
+    shot->settings = {{"audio_angle", "0"}, {"channels", "0.3;0.2"}};
+    CHECK_NEAR(m.get(9600, 10)[0], 0.4, 1e-4);
+    CHECK_NEAR(m.get(9600, 10)[1], 0.3, 1e-4);
+    shot->settings["audio_angle"] = "1";
+    const std::vector<float> has = m.get(9600, 10);
+    shot->settings.remove("channels");
+    CHECK_NEAR(has[0], m.get(9600, 10)[0], 1e-4);
+    /* Any camera's, whichever is heard: each at its mean, and they add up. */
+    const double l = has[0], r = has[1];
+    CHECK(std::abs(l) > 0.01 && std::abs(r) > 0.01);
+    const auto check = [&](const char *map, double left, double right) {
+        shot->settings["channels"] = map;
+        const std::vector<float> now = m.get(9600, 10);
+        CHECK_NEAR(now[0], left, 1e-4);
+        CHECK_NEAR(now[1], right, 1e-4);
+    };
+    check("1000.3;1000.2", 0.4, 0.3);
+    check("1000.0+1000.1;2000.1", 0.15, r);
+    check("1000.3+2000.0;1000.3", 0.4 + l, 0.4);
+    check("9000.0;1000.0", 0, 0.1);
+    /* The same with a timeline of its own, and as clips of its files. */
+    open_multicam(m.project, "cameras");
+    Sequence &main = *m.project.sequence(m.project.current);
+    const qint64 id = main.tracks[3].clips[0].id;
+    shot = main.clip(id);
+    check("1000.3+2000.0;1000.3", 0.4 + l, 0.4);
+    /* A camera's track taken away: the others keep what was chosen of them. */
+    Project without = m.project;
+    const MediaItem item = *std::as_const(without).item("cameras");
+    without.sequence(item.sequence)->tracks.removeIf([&](const Track &t) { return t.id == item.angles[0].video || t.id == item.angles[0].audio; });
+    update_multicams(without);
+    CHECK_EQ(without.sequence(without.current)->clip(id)->settings.value("channels").section(';', 0, 0).section('+', 1), QString("1000.0"));
+    m.mixer.mix(without, without.current, 9600, 10, out.data(), true);
+    CHECK_NEAR(out[0], l, 1e-4);
+    CHECK_NEAR(out[1], 0, 1e-4);
+    flatten_multicams(m.project, main, {});
+    CHECK_NEAR(m.get(9600, 10)[0], 0.4 + l, 1e-4);
+    CHECK_NEAR(m.get(9600, 10)[1], 0.4, 1e-4);
     CHECK_EQ(m.cache->reading().left, 0);
 }
 
@@ -550,6 +623,63 @@ TEST(plans_keep_their_rules)
             }
             CHECK(picks.size() > 10);
         }
+}
+
+TEST(cameras_that_move_are_left_alone)
+{
+    Beats beat;
+    beat.tempo = 120;
+    for (int i = 0; i < 400; ++i) {
+        beat.times.push_back(0.25 + i * 0.5);
+        beat.strength.push_back(0.7f);
+    }
+    std::vector<std::vector<bool>> talk(2, std::vector<bool>(4000));
+    for (std::size_t i = 0; i < 4000; ++i)
+        talk[(i / 400) % 2][i] = true;
+    /* One camera out of four moves at any time, in turns of ten seconds. */
+    std::vector<std::vector<bool>> moving(4, std::vector<bool>(400));
+    for (std::size_t i = 0; i < 400; ++i)
+        moving[(i / 20) % 4][i] = true;
+    int away = 0, close = 0, wide = 0, all = 0;
+    for (std::uint32_t seed = 1; seed < 60; ++seed)
+        for (const CameraPlan::By by : {CameraPlan::By::Speaker, CameraPlan::By::Music, CameraPlan::By::Pace, CameraPlan::By::Still}) {
+            CameraPlan plan;
+            plan.by = by;
+            plan.angles = 4;
+            plan.shows = {{1}, {2, 3}};
+            plan.wide = {0};
+            plan.close = {1, 2};
+            plan.seed = seed;
+            plan.moving = moving;
+            const std::vector<Pick> picks = plan_cameras(plan, 200, talk, std::vector<float>(4000, -20.0f), beat);
+            CHECK(picks.size() > 8);
+            for (std::size_t i = 1; i < picks.size(); ++i) {
+                CHECK(!moving[std::size_t(picks[i].angle)][std::size_t(picks[i].start / kLookStep)]);
+                CHECK(picks[i].start - picks[i - 1].start > plan.shortest - 0.01);
+                /* Nor does one that began to move stay. */
+                if (by == CameraPlan::By::Still)
+                    for (double t = picks[i - 1].start + plan.shortest + kLookStep; t < picks[i].start; t += kLookStep)
+                        away += moving[std::size_t(picks[i - 1].angle)][std::size_t(t / kLookStep)];
+            }
+            /* Every camera moves: nothing to cut to, and no end to wait for. */
+            plan.moving.assign(4, std::vector<bool>(400, true));
+            CHECK_EQ(int(plan_cameras(plan, 200, talk, {}, beat).size()), 1);
+            /* More of what was asked for. */
+            plan.moving.clear();
+            if (by == CameraPlan::By::Pace)
+                for (const int favour : {1, -1}) {
+                    plan.favour = favour;
+                    for (const Pick &p : plan_cameras(plan, 200, talk, {}, beat)) {
+                        close += favour > 0 && p.angle != 3 && p.angle != 0;
+                        wide += favour < 0 && p.angle == 0;
+                        all += favour > 0;
+                    }
+                }
+        }
+    std::printf("  %d of %d close, %d wide, %d too late\n", close, all, wide, away);
+    CHECK_EQ(away, 0);
+    CHECK(close > all * 0.6);
+    CHECK(wide > all * 0.33);
 }
 
 TEST(beats_of_music)

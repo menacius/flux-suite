@@ -31,6 +31,13 @@ bool angle_has(const Project &project, const MediaItem &multicam, int angle, boo
 /* The camera of a clip: what it shows, or on an audio track what is heard. */
 int angle_of(const Clip &clip, bool video);
 
+/* Channels chosen of a multicam clip, by camera: as its file has them. Those
+ * of no camera in particular are the one's that is `heard`. */
+inline constexpr int kCameraStreams = 1000;
+QMap<int, ChannelMap> channels_by_camera(const ChannelMap &map, int heard);
+/* Whether any is of a camera in particular. */
+bool names_cameras(const ChannelMap &map);
+
 /* Every shot becomes clips of its camera's files. `clips`: these alone; empty:
  * all. How many there were. */
 int flatten_multicams(Project &project, Sequence &sequence, const edit::Ids &clips);

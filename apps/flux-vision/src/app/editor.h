@@ -22,6 +22,9 @@
 #include "core/motion/title-parts.h"
 #include "core/motion/motion-server.h"
 
+#include <QElapsedTimer>
+#include <QFileInfo>
+#include <mutex>
 #include <QFileSystemWatcher>
 #include <QObject>
 #include <QPointer>
@@ -116,6 +119,9 @@ class Editor : public QObject {
 
     /* Work going on: { title, progress (0..1, below 0: not known) }, or empty. */
     Q_PROPERTY(QVariantMap task READ task NOTIFY taskChanged)
+    /* All that runs, the newest first: { id, title, progress, at, all, name,
+     * seconds, left (-1: not known), stopping }. */
+    Q_PROPERTY(QVariantList tasks READ tasks NOTIFY taskChanged)
     Q_PROPERTY(QVariantMap activity READ activity NOTIFY activityChanged)
     Q_PROPERTY(QString adapterName READ adapterName CONSTANT)
     Q_PROPERTY(bool canPaste READ canPaste NOTIFY historyChanged)
@@ -217,6 +223,7 @@ public:
     bool multicamView() const { return m_multicamView; }
     void setMulticamView(bool on);
     QVariantMap task() const;
+    QVariantList tasks() const;
     bool canPaste() const { return !m_clipboard.isEmpty(); }
     int previewQuality() const { return m_quality; }
     void setPreviewQuality(int divisor);
@@ -522,7 +529,7 @@ public:
     Q_INVOKABLE void removeSilence(const QVariantMap &options);
     Q_INVOKABLE void autoMontage(const QStringList &media, const QString &music, const QVariantMap &options);
     Q_INVOKABLE void markBeats();
-    Q_INVOKABLE void cancelTask();
+    Q_INVOKABLE void cancelTask(int id = 0); /* 0: the newest */
 
     /* Finished pictures: Flux Encoder. */
     Q_INVOKABLE void exportSequence();
@@ -580,6 +587,28 @@ private:
         QString title;
         std::atomic<double> progress{-1};
         std::atomic<bool> stop{false};
+        bool done = false; /* the interface's thread only */
+        int id = 0;
+        QElapsedTimer since;
+        /* What it is at: the `at`-th of `all` (0: there is no number), and its
+         * name. Any thread. */
+        void step(qint64 number, qint64 count, const QString &what)
+        {
+            std::lock_guard lock(mutex);
+            at = int(number), all = int(count), name = what;
+        }
+        /* While the sound of a file is waited for: that, and how far it is.
+         * Until it is stopped. */
+        AudioCache::Waiting waiting()
+        {
+            return [this](const QString &path, double progress) {
+                step(0, 0, reading_sound(path, progress));
+                return !stop.load();
+            };
+        }
+        mutable std::mutex mutex;
+        int at = 0, all = 0;
+        QString name;
     };
     using Finish = std::function<void()>;
 
@@ -596,6 +625,23 @@ private:
     QVariantMap sectionOf(int index) const;
     static QStringList keysOf(const QVariantMap &section);
     QList<qint64> soundClips() const;
+    QList<qint64> channelClips() const;
+    /* All that can be heard of a media item by itself, as channel_map has it. */
+    struct SoundChannel {
+        QString id, name, group; /* group: its stream or its track */
+        int stream = 0;          /* which of them, from 0 */
+        QString media, wave;     /* whose it is, and its id there */
+        int sides = 0;           /* where it is by itself: left 1, right 2 */
+    };
+    struct SoundChannels {
+        QList<SoundChannel> list;
+        int streams = 0;
+        /* A multicam clip's: each camera's name, and what is usually heard of it. */
+        QList<std::pair<QString, ChannelMap>> cameras;
+        bool tracks = false;  /* a sequence's: "0.0" and "0.1" are all of them */
+        ChannelMap usual;     /* what is heard when nothing is chosen */
+    };
+    SoundChannels soundChannels(const MediaItem &item, const Clip *clip = nullptr) const;
     void watchActivity();
     void touch();
     void dropStale();
@@ -638,9 +684,16 @@ private:
     QVariantMap effectKind(const QString &kind) const;
     /* The sound of a part of the sequence, from chosen tracks (all: empty), as
      * levels; away from the interface. */
+    /* How far it is, 0 to 1, and what it is at. */
+    using Saying = std::function<void(double, const QString &)>;
+    static QString reading_sound(const QString &path, double at);
     static std::vector<float> trackLevels(const Project &project, const QString &sequence, const edit::Ids &tracks,
                                           qint64 from, qint64 to, const std::shared_ptr<AudioCache> &sounds,
-                                          const AudioMix::TitleSound &titles, std::vector<float> *samples, Task &task);
+                                          const AudioMix::TitleSound &titles, std::vector<float> *samples, Task &task,
+                                          const Saying &say = {});
+    static std::vector<std::vector<bool>> camerasMoving(const Project &project, const Sequence &sequence, const Clip &clip,
+                                                        const MediaItem &item, const QStringList &cameras, Task &task,
+                                                        const std::function<void(double)> &say);
     static Beats beatsOf(const Project &project, const QString &sequence, const QString &mic, qint64 from, qint64 to,
                          const std::shared_ptr<AudioCache> &sounds, Task &task);
 
@@ -729,7 +782,9 @@ private:
     std::optional<Scrub> m_scrub; /* the one wanted */
     QString m_scrubbing;          /* the key of the one being drawn */
 
-    std::shared_ptr<Task> m_task;
+    std::shared_ptr<Task> m_task; /* the newest that runs */
+    int m_taskId = 0;
+    QElapsedTimer m_taskShown, m_soundsSince;
     std::vector<std::pair<std::shared_ptr<Task>, std::thread>> m_work;
 
     QFileSystemWatcher m_watcher;

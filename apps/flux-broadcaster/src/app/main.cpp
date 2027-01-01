@@ -16,6 +16,7 @@
 
 #include "flux-brand-card.h"
 #include "flux-theme-tokens.h"
+#include "flux-window-screen.h"
 
 #include <cstring>
 #include <string>
@@ -269,6 +270,7 @@ int main(int argc, char *argv[])
     if (qEnvironmentVariableIntValue("FLUX_BROADCASTER_START_MINIMIZED") != 1) {
         splash = std::make_unique<flux::brand::SplashScreen>(card_spec());
         splash->setPumpEvents(true);
+        splash->move(flux::window_screen::to_open_on(AppSettings::instance()->value(QStringLiteral("windowScreen")).toMap())->geometry().center() - splash->rect().center());
         splash->show();
         splash->setProgress(5, QCoreApplication::translate("main", "Starting the GPU engine…"));
         startup_note("splash shown");
@@ -394,6 +396,11 @@ int main(int argc, char *argv[])
             QObject::connect(window, &QQuickWindow::frameSwapped, window, play, Qt::SingleShotConnection);
             /* A window that draws nothing (minimised, covered) must not keep them. */
             QTimer::singleShot(2000, window, play);
+            /* On the display it was on. */
+            flux::window_screen::place(window, flux::window_screen::to_open_on(AppSettings::instance()->value(QStringLiteral("windowScreen")).toMap()));
+            flux::window_screen::follow(window, [](const QVariantMap &screen) {
+                AppSettings::instance()->setValue(QStringLiteral("windowScreen"), screen);
+            });
             /* FLUX_BROADCASTER_START_MINIMIZED=1: long unattended test runs. */
             if (qEnvironmentVariableIntValue("FLUX_BROADCASTER_START_MINIMIZED") == 1)
                 window->showMinimized();

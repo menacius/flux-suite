@@ -31,6 +31,9 @@ public:
     using TitleSound = std::function<QString(const MediaItem &item, double until, bool exact)>;
     void setTitleSound(TitleSound sound) { m_titleSound = std::move(sound); }
 
+    /* Told of the files an exact mix waits for; it can give them up. */
+    void setWaiting(AudioCache::Waiting waiting) { m_waiting = std::move(waiting); }
+
     /* exact: waits for the files that are not read yet. */
     void mix(const Project &project, const QString &sequence, std::int64_t from, int frames, float *out, bool exact);
     /* One media item by itself (the source monitor). */
@@ -70,9 +73,12 @@ private:
         int depth;
         QString prefix;
         double until = 0; /* of the title being read */
+        const ChannelMap *files = nullptr; /* what is heard of the files right in it */
     };
-    /* only: one track by itself, whatever is muted (the sound of a camera). */
-    void sequence(const Run &run, const Sequence &q, std::int64_t from, int frames, float *out, qint64 only = 0);
+    /* only: one track by itself, whatever is muted (the sound of a camera).
+     * ways: which side of each track goes where. */
+    void sequence(const Run &run, const Sequence &q, std::int64_t from, int frames, float *out, qint64 only = 0,
+                  const ChannelMap *ways = nullptr);
     void clip(const Run &run, const Sequence &q, const Clip &clip, std::int64_t from, int frames, float *out);
     /* `frames` samples of a media item from a time on, `step` of its samples
      * apart. */
@@ -84,6 +90,7 @@ private:
     const std::string m_name;
     std::shared_ptr<AudioCache> m_cache;
     TitleSound m_titleSound;
+    AudioCache::Waiting m_waiting;
     std::map<QString, Chain> m_chains;
     std::map<QString, Stretch> m_stretches;
     std::map<qint64, Peak> m_peaks;

@@ -509,6 +509,9 @@ set(FLUX_BROADCASTER_QML
     qml/TableMappingWindow.qml
     qml/VariablesWindow.qml
     qml/ViewButton.qml
+    qml/ProgressLine.qml
+    qml/ActivityPopup.qml
+    qml/ActivityStatus.qml
     qml/TemplateLibraryWindow.qml
     qml/Sparkline.qml
     qml/StatTile.qml

@@ -1504,50 +1504,56 @@ ApplicationWindow {
                 text: window.encodesSummary()
                 color: Theme.muted; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize
             }
-            /* Shaders compiled for the first time: here and in the renderer
-             * of the graphics. */
-            RowLayout {
-                id: shaderStatus
-                readonly property int done: window.stats.shadersDone || 0
-                readonly property int total: window.stats.shadersTotal || 0
-                readonly property int percent: total ? Math.floor(100 * done / total) : 100
-                visible: total > 0
-                spacing: 8
-                Text {
-                    text: qsTr("Compiling shaders %1 of %2 (%3%)").arg(Math.min(shaderStatus.done + 1, shaderStatus.total))
-                              .arg(shaderStatus.total).arg(shaderStatus.percent)
-                    color: Theme.accentText; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize
-                }
-                Rectangle {
-                    Layout.preferredWidth: 90
-                    Layout.preferredHeight: 4
-                    radius: 2
-                    color: Theme.border
-                    Rectangle { width: parent.width * shaderStatus.percent / 100; height: parent.height; radius: 2; color: Theme.accentText }
-                }
-            }
-            /* NVIDIA's model being loaded: no telling how far, so the bar
-             * only moves. Until it is done the sound passes unfiltered. */
-            RowLayout {
-                visible: window.stats.nvidiaLoading === true
-                spacing: 8
-                Text {
-                    text: qsTr("Loading the NVIDIA model…")
-                    color: Theme.accentText; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize
-                }
-                Rectangle {
-                    Layout.preferredWidth: 90
-                    Layout.preferredHeight: 4
-                    radius: 2
-                    color: Theme.border
-                    clip: true
-                    Rectangle {
-                        width: 30; height: parent.height; radius: 2; color: Theme.accentText
-                        NumberAnimation on x { running: window.stats.nvidiaLoading === true; loops: Animation.Infinite; from: -30; to: 90; duration: 1200 }
-                    }
-                }
-            }
             Item { Layout.fillWidth: true }
+            ActivityStatus {
+                id: activity
+                /* When each began, for how long it has run. */
+                readonly property var began: ({ at: {} })
+                property int tick: 0
+                Timer { interval: 1000; repeat: true; running: activity.busy; onTriggered: ++activity.tick }
+                function timed(list) {
+                    const starts = {}, now = Date.now()
+                    for (const job of list) {
+                        starts[job.key] = began.at[job.key] || now
+                        job.seconds = Math.floor((now - starts[job.key]) / 1000)
+                        job.left = job.progress > 0.03 && job.seconds > 3 ? Math.ceil(job.seconds / job.progress - job.seconds) : -1
+                    }
+                    began.at = starts
+                    return list
+                }
+                readonly property var list: {
+                    const all = [], stats = window.stats, remux = OutputController.remuxing, tested = SpeedTest.phase
+                    /* Shaders compiled for the first time: here and in the
+                     * renderer of the graphics. */
+                    if (stats.shadersTotal > 0) {
+                        const done = stats.shadersDone || 0, total = stats.shadersTotal
+                        all.push({ key: "shaders", title: qsTr("Compiling shaders"), progress: done / total,
+                                   text: qsTr("Compiling shaders %1 of %2").arg(Math.min(done + 1, total)).arg(total),
+                                   detail: qsTr("%1 of %2 are ready").arg(done).arg(total),
+                                   hint: qsTr("The graphics card's programs for graphics, virtual sets and effects. It happens once, the first time each is needed or after a new graphics driver.") })
+                    }
+                    /* No telling how far it is. */
+                    if (stats.nvidiaLoading === true)
+                        all.push({ key: "nvidia", title: qsTr("Loading the NVIDIA model…"), progress: -1,
+                                   hint: qsTr("For the noise and echo removal. Until it is ready the sound passes as it is.") })
+                    if (remux.name)
+                        all.push({ key: "remux " + remux.name, title: qsTr("Remuxing to MP4"), progress: remux.progress, stop: true, stopping: remux.stopping,
+                                   text: qsTr("Remuxing to MP4: %1").arg(remux.name), detail: remux.name,
+                                   hint: qsTr("The recording is copied into an MP4 without encoding again. The original stays as it is."),
+                                   more: remux.waiting > 0 ? qsTr("%n more waiting: %1", "", remux.waiting).arg(remux.next.join(", ") + (remux.waiting > remux.next.length ? "…" : "")) : "" })
+                    for (const item of ContentStore.items)
+                        if (item.busy)
+                            all.push({ key: "content", title: qsTr("Downloading %1").arg(item.name), progress: ContentStore.progress,
+                                       detail: [item.version ? "v" + item.version : "", item.size > 0 ? qsTr("%1 of %2 MB").arg((item.size * ContentStore.progress / 1e6).toFixed(1)).arg((item.size / 1e6).toFixed(1)) : ""].filter(s => s).join("  ·  ") })
+                    if (SpeedTest.running)
+                        all.push({ key: "speed", title: qsTr("Speed test"), progress: SpeedTest.progress, stop: true,
+                                   detail: (tested === "download" ? qsTr("Measuring the download") : tested === "upload" ? qsTr("Measuring the upload") : qsTr("Measuring the latency"))
+                                           + (SpeedTest.currentKbps > 0 ? "  ·  " + (SpeedTest.currentKbps / 1000).toFixed(1) + " Mbps" : "") })
+                    return all
+                }
+                jobs: { tick; return timed(list) }
+                onStopRequested: (key) => { if (key.startsWith("remux")) OutputController.cancelRemux(); else if (key === "speed") SpeedTest.cancel() }
+            }
             Text { text: fluxDevelopmentVersion ? "Development Version " + fluxDevelopmentVersion : "v" + fluxVersion; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
             /* The date and time, when the settings ask for it. */
             Text {

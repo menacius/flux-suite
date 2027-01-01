@@ -7,6 +7,8 @@
  *   recordFolder    where new recording and replay outputs save (default:
  *                   the Videos folder)
  *   startMaximized  open the window maximised (default true)
+ *   windowScreen    the display the main window was last moved to
+ *                   (flux-window-screen.h); none: the system's main one
  *   keepAwake       while the app runs the computer does not sleep and the
  *                   screens stay on (default false)
  *   motionRayTracing  virtual sets of graphics are ray traced (default true)

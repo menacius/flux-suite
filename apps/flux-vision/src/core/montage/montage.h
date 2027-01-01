@@ -13,6 +13,10 @@
 
 namespace flux::vision {
 
+/* What is seen of a file, and whether its camera moves, is known by steps of
+ * so many seconds. */
+inline constexpr double kLookStep = 0.5;
+
 /* What is shown from a time on. */
 struct Pick {
     double start = 0;
@@ -25,6 +29,7 @@ struct CameraPlan {
         Speaker, /* whoever talks is shown */
         Music,   /* a cut on every so many beats */
         Pace,    /* a cut every so often, where it is quieter */
+        Still,   /* as Pace, and away from a camera as soon as it moves */
     };
     By by = By::Speaker;
     double shortest = 2.5; /* seconds a picture stays, at least */
@@ -34,7 +39,12 @@ struct CameraPlan {
     int beatsEach = 4;     /* Music */
     /* An angle for each speaker: those that show them alone. */
     std::vector<std::vector<int>> shows;
-    std::vector<int> wide; /* angles that show everybody */
+    std::vector<int> wide; /* angles that show everybody, from afar */
+    std::vector<int> close; /* those of one face */
+    int favour = 0;         /* more of the close ones (1), of the wide ones (-1), or a mix */
+    /* When each angle's camera moves, by kLookStep, from the clip's start:
+     * nothing is cut to one that does. Empty: it does not matter. */
+    std::vector<std::vector<bool>> moving;
     int angles = 0;
     std::uint32_t seed = 1; /* another gives another edit of the same taste */
 };
@@ -55,7 +65,6 @@ int remove_quiet(Project &project, Sequence &sequence, const std::vector<Span> &
 
 /* How good a file's picture is, twice a second: 0..1 for sharpness, light and
  * some movement, but not a shaking camera. */
-inline constexpr double kLookStep = 0.5;
 std::vector<float> look(const QString &path, double duration, const std::atomic<bool> *stop = nullptr);
 
 struct Source {

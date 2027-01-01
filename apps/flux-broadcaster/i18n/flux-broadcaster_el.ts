@@ -349,6 +349,47 @@
     </message>
 </context>
 <context>
+    <name>ActivityPopup</name>
+    <message>
+        <location filename="../qml/ActivityPopup.qml" line="+36"/>
+        <source>In progress</source>
+        <translation>Σε εξέλιξη</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>All done: nothing is running now.</source>
+        <translation>Όλα ολοκληρώθηκαν: δεν εκτελείται τίποτα τώρα.</translation>
+    </message>
+    <message>
+        <location line="+41"/>
+        <source>Running for %1</source>
+        <translation>Εκτελείται εδώ και %1</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>about %1 left</source>
+        <translation>απομένουν περίπου %1</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Stopping…</source>
+        <translation>Διακόπτεται…</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Stop</source>
+        <translation>Διακοπή</translation>
+    </message>
+</context>
+<context>
+    <name>ActivityStatus</name>
+    <message>
+        <location filename="../qml/ActivityStatus.qml" line="+27"/>
+        <source>More about it</source>
+        <translation>Περισσότερες πληροφορίες</translation>
+    </message>
+</context>
+<context>
     <name>AddSourceWindow</name>
     <message>
         <location filename="../qml/AddSourceWindow.qml" line="+25"/>
@@ -2121,7 +2162,7 @@ Click to measure the integrated loudness again.</source>
 <context>
     <name>DockManager</name>
     <message>
-        <location filename="../qml/DockManager.qml" line="+75"/>
+        <location filename="../qml/DockManager.qml" line="+86"/>
         <source>Scenes</source>
         <translation>Σκηνές</translation>
     </message>
@@ -2186,7 +2227,7 @@ Click to measure the integrated loudness again.</source>
         <translation>Χειρισμός πολυμέσων</translation>
     </message>
     <message>
-        <location line="+799"/>
+        <location line="+818"/>
         <source>%1 → new window</source>
         <translation>%1 → νέο παράθυρο</translation>
     </message>
@@ -3172,7 +3213,7 @@ Click to measure the integrated loudness again.</source>
     </message>
     <message>
         <location filename="../src/ui/engine-controller-sources.cpp" line="+209"/>
-        <location filename="../src/ui/engine-controller.cpp" line="+1452"/>
+        <location filename="../src/ui/engine-controller.cpp" line="+1453"/>
         <source>A scene cannot be inside itself.</source>
         <translation>Μια σκηνή δεν μπορεί να βρίσκεται μέσα στον εαυτό της.</translation>
     </message>
@@ -3363,7 +3404,7 @@ Click to measure the integrated loudness again.</source>
     </message>
     <message>
         <location line="+0"/>
-        <location filename="../src/ui/engine-controller.cpp" line="+1298"/>
+        <location filename="../src/ui/filter-catalog.cpp" line="+288"/>
         <source>Squares</source>
         <translation>Τετράγωνα</translation>
     </message>
@@ -3399,25 +3440,25 @@ Click to measure the integrated loudness again.</source>
     </message>
     <message>
         <location line="+1"/>
-        <location filename="../src/ui/engine-controller.cpp" line="+37"/>
+        <location filename="../src/ui/filter-catalog.cpp" line="+37"/>
         <source>Left to right</source>
         <translation>Αριστερά προς δεξιά</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location filename="../src/ui/engine-controller.cpp" line="+0"/>
+        <location filename="../src/ui/filter-catalog.cpp" line="+0"/>
         <source>Right to left</source>
         <translation>Δεξιά προς αριστερά</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location filename="../src/ui/engine-controller.cpp" line="+0"/>
+        <location filename="../src/ui/filter-catalog.cpp" line="+0"/>
         <source>Top to bottom</source>
         <translation>Πάνω προς κάτω</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location filename="../src/ui/engine-controller.cpp" line="+0"/>
+        <location filename="../src/ui/filter-catalog.cpp" line="+0"/>
         <source>Bottom to top</source>
         <translation>Κάτω προς πάνω</translation>
     </message>
@@ -3428,7 +3469,7 @@ Click to measure the integrated loudness again.</source>
     </message>
     <message>
         <location line="+0"/>
-        <location filename="../src/ui/engine-controller.cpp" line="-178"/>
+        <location filename="../src/ui/filter-catalog.cpp" line="-178"/>
         <source>Box</source>
         <translation>Κουτί</translation>
     </message>
@@ -3454,7 +3495,7 @@ Click to measure the integrated loudness again.</source>
     </message>
     <message>
         <location line="+217"/>
-        <location filename="../src/ui/engine-controller.cpp" line="+2125"/>
+        <location filename="../src/ui/engine-controller.cpp" line="+2798"/>
         <source>%1: %2</source>
         <translation>%1: %2</translation>
     </message>
@@ -3484,7 +3525,7 @@ Click to measure the integrated loudness again.</source>
         <translation>Stinger: %1</translation>
     </message>
     <message>
-        <location filename="../src/ui/engine-controller.cpp" line="-4067"/>
+        <location filename="../src/ui/engine-controller.cpp" line="-3583"/>
         <location line="+27"/>
         <source>Missing source</source>
         <translation>Λείπει η πηγή</translation>
@@ -3506,13 +3547,13 @@ Click to measure the integrated loudness again.</source>
     </message>
     <message>
         <location line="+42"/>
-        <location line="+1970"/>
-        <location line="+2240"/>
+        <location line="+3726"/>
+        <location filename="../src/ui/filter-catalog.cpp" line="+173"/>
         <source>Vertical</source>
         <translation>Κάθετος</translation>
     </message>
     <message>
-        <location line="-4081"/>
+        <location line="-3597"/>
         <source>ISO: %1</source>
         <translation>ISO: %1</translation>
     </message>
@@ -3567,9 +3608,9 @@ Click to measure the integrated loudness again.</source>
         <translation>Αποφορτωμένη όσο είναι κρυφή</translation>
     </message>
     <message>
-        <location line="+130"/>
+        <location line="+73"/>
         <location line="+463"/>
-        <location line="+1644"/>
+        <location line="+1217"/>
         <source>%1 could not be opened: %2</source>
         <translation>Το %1 δεν άνοιξε: %2</translation>
     </message>
@@ -3578,7 +3619,7 @@ Click to measure the integrated loudness again.</source>
         <translation type="vanished">Άλλη πηγή λέγεται %1.</translation>
     </message>
     <message>
-        <location line="-1228"/>
+        <location filename="../src/ui/filter-catalog.cpp" line="-175"/>
         <location line="+162"/>
         <location line="+13"/>
         <location line="+4"/>
@@ -3625,7 +3666,7 @@ Click to measure the integrated loudness again.</source>
     </message>
     <message>
         <location line="+1"/>
-        <location filename="../src/ui/engine-controller.cpp" line="-162"/>
+        <location filename="../src/ui/filter-catalog.cpp" line="-162"/>
         <source>Zoom</source>
         <translation>Ζουμ</translation>
     </message>
@@ -3645,19 +3686,19 @@ Click to measure the integrated loudness again.</source>
         <translation>Απόσταση εστίασης</translation>
     </message>
     <message>
-        <location filename="../src/ui/engine-controller.cpp" line="+0"/>
+        <location filename="../src/ui/filter-catalog.cpp" line="+0"/>
         <location line="+5"/>
         <source>Rotation</source>
         <translation>Περιστροφή</translation>
     </message>
     <message>
         <location line="-4"/>
-        <location line="+255"/>
+        <location line="+244"/>
         <source>Quality</source>
         <translation>Ποιότητα</translation>
     </message>
     <message>
-        <location line="-254"/>
+        <location line="-243"/>
         <source>Gaussian</source>
         <translation>Gaussian</translation>
     </message>
@@ -3740,12 +3781,12 @@ Click to measure the integrated loudness again.</source>
     <message>
         <location line="-43"/>
         <location line="+48"/>
-        <location line="+149"/>
+        <location line="+143"/>
         <source>Invert mask</source>
         <translation>Αντιστροφή μάσκας</translation>
     </message>
     <message>
-        <location line="-186"/>
+        <location line="-180"/>
         <source>Shrink to make room</source>
         <translation>Σμίκρυνση για περιθώριο</translation>
     </message>
@@ -3889,12 +3930,12 @@ Click to measure the integrated loudness again.</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+191"/>
+        <location line="+180"/>
         <source>Gain</source>
         <translation>Ενίσχυση</translation>
     </message>
     <message>
-        <location line="-182"/>
+        <location line="-171"/>
         <source>Rotation X</source>
         <translation>Περιστροφή X</translation>
     </message>
@@ -3920,12 +3961,12 @@ Click to measure the integrated loudness again.</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+165"/>
+        <location line="+154"/>
         <source>Scale</source>
         <translation>Κλίμακα</translation>
     </message>
     <message>
-        <location line="-164"/>
+        <location line="-153"/>
         <source>Shear X</source>
         <translation>Στρέβλωση X</translation>
     </message>
@@ -3975,30 +4016,30 @@ Click to measure the integrated loudness again.</source>
         <location line="+40"/>
         <location line="+9"/>
         <location line="+3"/>
-        <location line="+71"/>
+        <location line="+60"/>
         <location line="+2"/>
         <source>Strength</source>
         <translation>Ένταση</translation>
     </message>
     <message>
-        <location line="-122"/>
-        <location line="+116"/>
+        <location line="-111"/>
+        <location line="+105"/>
         <source>Background</source>
         <translation>Φόντο</translation>
     </message>
     <message>
-        <location line="-115"/>
+        <location line="-104"/>
         <source>Black</source>
         <translation>Μαύρο</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+126"/>
+        <location line="+115"/>
         <source>Picture</source>
         <translation>Εικόνα</translation>
     </message>
     <message>
-        <location line="-126"/>
+        <location line="-115"/>
         <source>Transparent</source>
         <translation>Διαφανές</translation>
     </message>
@@ -4135,13 +4176,13 @@ Click to measure the integrated loudness again.</source>
         <translation>Τμήματα</translation>
     </message>
     <message>
-        <location line="-1451"/>
-        <location line="+1465"/>
+        <location filename="../src/ui/engine-controller.cpp" line="-2013"/>
+        <location filename="../src/ui/filter-catalog.cpp" line="+14"/>
         <source>None</source>
         <translation>Καμία</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location filename="../src/ui/filter-catalog.cpp" line="+2"/>
         <source>Mask source</source>
         <translation>Πηγή μάσκας</translation>
     </message>
@@ -4204,7 +4245,7 @@ Click to measure the integrated loudness again.</source>
         <translation>Τιμή %1</translation>
     </message>
     <message>
-        <location line="+48"/>
+        <location line="+43"/>
         <source>Noise gate</source>
         <translation>Πύλη θορύβου</translation>
     </message>
@@ -4250,10 +4291,10 @@ Click to measure the integrated loudness again.</source>
         <translation>Αναλογία</translation>
     </message>
     <message>
-        <location line="-182"/>
+        <location line="-171"/>
         <location line="+25"/>
         <location line="+48"/>
-        <location line="+100"/>
+        <location line="+89"/>
         <location line="+6"/>
         <location line="+4"/>
         <source>Threshold</source>
@@ -4306,7 +4347,7 @@ Click to measure the integrated loudness again.</source>
         <translation>Καταστολή θορύβου (RNNoise)</translation>
     </message>
     <message>
-        <location line="-297"/>
+        <location line="-286"/>
         <location line="+77"/>
         <location line="+48"/>
         <location line="+12"/>
@@ -4315,7 +4356,7 @@ Click to measure the integrated loudness again.</source>
         <location line="+5"/>
         <location line="+3"/>
         <location line="+6"/>
-        <location line="+72"/>
+        <location line="+61"/>
         <location line="+62"/>
         <location line="+16"/>
         <source>Amount</source>
@@ -4337,26 +4378,26 @@ Click to measure the integrated loudness again.</source>
         <translation>Διόρθωση χρώματος</translation>
     </message>
     <message>
-        <location line="-229"/>
-        <location line="+230"/>
+        <location line="-218"/>
+        <location line="+219"/>
         <source>Gamma</source>
         <translation>Gamma</translation>
     </message>
     <message>
-        <location line="-238"/>
-        <location line="+239"/>
+        <location line="-227"/>
+        <location line="+228"/>
         <source>Contrast</source>
         <translation>Αντίθεση</translation>
     </message>
     <message>
-        <location line="-104"/>
-        <location line="+105"/>
+        <location line="-99"/>
+        <location line="+100"/>
         <source>Brightness</source>
         <translation>Φωτεινότητα</translation>
     </message>
     <message>
-        <location line="-237"/>
-        <location line="+238"/>
+        <location line="-226"/>
+        <location line="+227"/>
         <source>Saturation</source>
         <translation>Κορεσμός</translation>
     </message>
@@ -4366,11 +4407,11 @@ Click to measure the integrated loudness again.</source>
         <translation>Μετατόπιση απόχρωσης</translation>
     </message>
     <message>
-        <location line="-287"/>
+        <location line="-276"/>
         <location line="+7"/>
         <location line="+6"/>
         <location line="+4"/>
-        <location line="+271"/>
+        <location line="+260"/>
         <source>Opacity</source>
         <translation>Αδιαφάνεια</translation>
     </message>
@@ -4385,13 +4426,13 @@ Click to measure the integrated loudness again.</source>
         <translation>Chroma key</translation>
     </message>
     <message>
-        <location line="-306"/>
+        <location line="-295"/>
         <location line="+7"/>
         <location line="+6"/>
         <location line="+4"/>
         <location line="+93"/>
         <location line="+22"/>
-        <location line="+175"/>
+        <location line="+164"/>
         <source>Color</source>
         <translation>Χρώμα</translation>
     </message>
@@ -4472,18 +4513,18 @@ Click to measure the integrated loudness again.</source>
         <translation>Όξυνση</translation>
     </message>
     <message>
-        <location line="-219"/>
+        <location line="-208"/>
         <source>Sharpness</source>
         <translation>Ευκρίνεια</translation>
     </message>
     <message>
-        <location line="+145"/>
+        <location line="+134"/>
         <location line="+73"/>
         <source>Blur</source>
         <translation>Θόλωση</translation>
     </message>
     <message>
-        <location line="-325"/>
+        <location line="-314"/>
         <location line="+108"/>
         <location line="+75"/>
         <location line="+2"/>
@@ -4491,7 +4532,7 @@ Click to measure the integrated loudness again.</source>
         <translation>Ακτίνα</translation>
     </message>
     <message>
-        <location line="+165"/>
+        <location line="+154"/>
         <source>Shadow, glow and outline</source>
         <translation>Σκιά, λάμψη και περίγραμμα</translation>
     </message>
@@ -4516,18 +4557,18 @@ Click to measure the integrated loudness again.</source>
         <translation>Εφαρμογή LUT</translation>
     </message>
     <message>
-        <location line="-1776"/>
-        <location line="+678"/>
+        <location filename="../src/ui/engine-controller.cpp" line="-187"/>
+        <location line="+621"/>
         <source>The name “%1” is already used by another scene or source.</source>
         <translation>Το όνομα «%1» χρησιμοποιείται ήδη από άλλη σκηνή ή πηγή.</translation>
     </message>
     <message>
-        <location line="-481"/>
+        <location line="-424"/>
         <source>Any full-screen application</source>
         <translation>Οποιαδήποτε εφαρμογή σε πλήρη οθόνη</translation>
     </message>
     <message>
-        <location line="+901"/>
+        <location line="+844"/>
         <source>%1 has no crossbar: it has one input only.</source>
         <translation>Η πηγή %1 δεν έχει crossbar: έχει μία μόνο είσοδο.</translation>
     </message>
@@ -4537,7 +4578,7 @@ Click to measure the integrated loudness again.</source>
         <translation>Η πηγή %1 δεν έχει δικές της ρυθμίσεις ή δεν είναι συνδεδεμένη.</translation>
     </message>
     <message>
-        <location line="+599"/>
+        <location filename="../src/ui/filter-catalog.cpp" line="-78"/>
         <source>Noise and echo removal (NVIDIA)</source>
         <translation>Αφαίρεση θορύβου και ηχούς (NVIDIA)</translation>
     </message>
@@ -4709,7 +4750,7 @@ Click to measure the integrated loudness again.</source>
         <translation>Πρόσθετα</translation>
     </message>
     <message>
-        <location line="+283"/>
+        <location filename="../src/ui/engine-controller.cpp" line="+586"/>
         <source>Desktop audio</source>
         <translation>Ήχος υπολογιστή</translation>
     </message>
@@ -4786,7 +4827,7 @@ Click to measure the integrated loudness again.</source>
         <translation>Σκηνή</translation>
     </message>
     <message>
-        <location line="-3637"/>
+        <location line="-3153"/>
         <source>Anchor 1 (left)</source>
         <translation>Παρουσιαστής 1 (αριστερά)</translation>
     </message>
@@ -4826,7 +4867,7 @@ Click to measure the integrated loudness again.</source>
         <translation>Στούντιο ειδήσεων (φως ημέρας)</translation>
     </message>
     <message>
-        <location line="+1122"/>
+        <location line="+1065"/>
         <source>Unknown language</source>
         <translation>Άγνωστη γλώσσα</translation>
     </message>
@@ -4836,7 +4877,7 @@ Click to measure the integrated loudness again.</source>
         <translation>forced</translation>
     </message>
     <message>
-        <location line="+413"/>
+        <location filename="../src/ui/filter-catalog.cpp" line="-120"/>
         <source>NVIDIA</source>
         <translation>NVIDIA</translation>
     </message>
@@ -6597,12 +6638,12 @@ Click to measure the integrated loudness again.</source>
 <context>
     <name>LayoutMenu</name>
     <message>
-        <location filename="../qml/LayoutMenu.qml" line="+34"/>
+        <location filename="../qml/LayoutMenu.qml" line="+40"/>
         <source>Studio mode</source>
         <translation>Λειτουργία στούντιο</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+11"/>
         <source>Docks</source>
         <translation>Πάνελ</translation>
     </message>
@@ -6617,7 +6658,7 @@ Click to measure the integrated loudness again.</source>
         <translation>Σε νέο παράθυρο</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+11"/>
         <source>Browser docks…</source>
         <translation>Browser docks…</translation>
     </message>
@@ -6684,12 +6725,11 @@ Click to measure the integrated loudness again.</source>
         <translation>Μόνο ο ήχος των ορατών ή ενεργών πηγών και σκηνών. Ανενεργό: όλες οι πηγές, και οι κρυφές.</translation>
     </message>
     <message>
-        <location line="+466"/>
         <source>Compiling shaders %1 of %2 (%3%)</source>
-        <translation>Μεταγλώττιση shaders %1 από %2 (%3%)</translation>
+        <translation type="vanished">Μεταγλώττιση shaders %1 από %2 (%3%)</translation>
     </message>
     <message>
-        <location line="-1470"/>
+        <location line="-1004"/>
         <source>Command palette</source>
         <translation>Παλέτα εντολών</translation>
     </message>
@@ -7029,7 +7069,60 @@ Click to measure the integrated loudness again.</source>
         <translation>Συντομεύσεις…</translation>
     </message>
     <message>
-        <location line="-74"/>
+        <location line="+1289"/>
+        <source>For the noise and echo removal. Until it is ready the sound passes as it is.</source>
+        <translation>Για την αφαίρεση θορύβου και ηχούς. Μέχρι να ετοιμαστεί, ο ήχος περνά όπως είναι.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Remuxing to MP4</source>
+        <translation>Remux σε MP4</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Remuxing to MP4: %1</source>
+        <translation>Remux σε MP4: %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The recording is copied into an MP4 without encoding again. The original stays as it is.</source>
+        <translation>Η εγγραφή αντιγράφεται σε MP4 χωρίς νέα κωδικοποίηση. Το αρχικό αρχείο μένει όπως είναι.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n more waiting: %1</source>
+        <translation>
+            <numerusform>%n ακόμα σε αναμονή: %1</numerusform>
+            <numerusform>%n ακόμα σε αναμονή: %1</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Downloading %1</source>
+        <translation>Λήψη: %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 of %2 MB</source>
+        <translation>%1 από %2 MB</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Measuring the download</source>
+        <translation>Μέτρηση λήψης</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Measuring the upload</source>
+        <translation>Μέτρηση αποστολής</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Measuring the latency</source>
+        <translation>Μέτρηση καθυστέρησης</translation>
+    </message>
+    <message>
+        <location line="-1375"/>
         <source>Scene Automations…</source>
         <translation>Αυτοματισμοί σκηνών…</translation>
     </message>
@@ -7438,11 +7531,12 @@ Click to measure the integrated loudness again.</source>
     </message>
     <message>
         <location line="+8"/>
+        <location line="+571"/>
         <source>Speed test</source>
-        <translation type="unfinished">Speedtest</translation>
+        <translation>Δοκιμή ταχύτητας</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="-562"/>
         <source>Reset stats</source>
         <translation>Μηδενισμός στατιστικών</translation>
     </message>
@@ -7501,7 +7595,7 @@ Click to measure the integrated loudness again.</source>
         <translation>Μνήμη επανάληψης</translation>
     </message>
     <message>
-        <location line="+229"/>
+        <location line="+230"/>
         <source>Close Flux Broadcaster?</source>
         <translation>Κλείσιμο του Flux Broadcaster;</translation>
     </message>
@@ -7521,7 +7615,27 @@ Click to measure the integrated loudness again.</source>
         <translation>Διακοπή και κλείσιμο</translation>
     </message>
     <message>
-        <location line="+77"/>
+        <location line="+72"/>
+        <source>Compiling shaders</source>
+        <translation>Μεταγλώττιση shaders</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Compiling shaders %1 of %2</source>
+        <translation>Μεταγλώττιση shaders %1 από %2</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 of %2 are ready</source>
+        <translation>Έτοιμοι %1 από %2</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The graphics card&apos;s programs for graphics, virtual sets and effects. It happens once, the first time each is needed or after a new graphics driver.</source>
+        <translation>Τα προγράμματα της κάρτας γραφικών για γραφικά, εικονικά στούντιο και εφέ. Γίνεται μία φορά, όταν χρειαστεί το καθένα ή μετά από νέο πρόγραμμα οδήγησης.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Loading the NVIDIA model…</source>
         <translation>Φόρτωση του μοντέλου αφαίρεσης θορύβου της NVIDIA…</translation>
     </message>
@@ -8813,7 +8927,7 @@ Drop video or audio files on the Sources list to add them.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+173"/>
+        <location line="+175"/>
         <source>Recording</source>
         <translation>Εγγραφή</translation>
     </message>
@@ -8883,12 +8997,12 @@ Drop video or audio files on the Sources list to add them.</source>
         <translation>%1: %2</translation>
     </message>
     <message>
-        <location line="+69"/>
+        <location line="+82"/>
         <source>%1 could not be remuxed to MP4: %2</source>
         <translation>Το %1 δεν μπόρεσε να γίνει MP4: %2</translation>
     </message>
     <message>
-        <location line="+415"/>
+        <location line="+437"/>
         <source>Monitor %1</source>
         <translation>Monitor %1</translation>
     </message>
@@ -10123,7 +10237,7 @@ Drop video or audio files on the Sources list to add them.</source>
 <context>
     <name>QObject</name>
     <message>
-        <location filename="../src/ui/engine-controller.cpp" line="-2797"/>
+        <location filename="../src/ui/engine-controller.cpp" line="-2314"/>
         <source>Test pattern</source>
         <translation>Δοκιμαστική εικόνα</translation>
     </message>

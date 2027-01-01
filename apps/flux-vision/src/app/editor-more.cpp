@@ -523,6 +523,8 @@ void Editor::setGain(const QString &how, double value)
                                        titles = m_titleSound](Task &task) -> Finish {
         QHash<qint64, double> gains;
         for (qsizetype i = 0; i < all.size() && !task.stop; ++i) {
+            const MediaItem *of = project.item(all[i].clip.media);
+            task.step(i + 1, all.size(), !all[i].clip.name.isEmpty() ? all[i].clip.name : of ? of->name : QString());
             Project alone = project;
             Track track;
             track.id = 1;
@@ -751,6 +753,7 @@ void Editor::reframe(int width, int height, bool follow)
                     clips.append(&clip);
         for (qsizetype i = 0; i < clips.size() && !task.stop; ++i) {
             const Clip &clip = *clips[i];
+            task.step(i + 1, clips.size(), project.item(clip.media)->name);
             const double last = clip.mediaTime(double(clip.end()), from.rate);
             seen[clip.id] = find_interest(project.item(clip.media)->path, std::min(clip.in, last), std::max(clip.in, last) + 0.01,
                                           {[&](double at) { task.progress = (double(i) + at) / double(clips.size()); }, &task.stop});
@@ -857,6 +860,7 @@ void Editor::makeProxies(const QStringList &media)
         QHash<QString, QString> made;
         QStringList problems;
         for (qsizetype i = 0; i < items.size() && !task.stop; ++i) {
+            task.step(i + 1, items.size(), items[i].name);
             const QFileInfo file(items[i].path);
             const QByteArray of = (file.absoluteFilePath() + QString::number(file.size()) + file.lastModified().toString(Qt::ISODate)).toUtf8();
             const QString to = folder + QLatin1Char('/') + QString::fromLatin1(QCryptographicHash::hash(of, QCryptographicHash::Sha1).toHex().left(24)) + QStringLiteral(".mov");
@@ -978,6 +982,7 @@ void Editor::collect(const QUrl &url)
                 continue;
             if (!done.contains(item.path)) {
                 const QFileInfo file(item.path);
+                task.step(i + 1, copy.media.size(), file.fileName());
                 QString to = root + QStringLiteral("/Media/") + file.fileName();
                 for (int n = 2; QFileInfo::exists(to); ++n)
                     to = root + QStringLiteral("/Media/%1 (%2).%3").arg(file.completeBaseName()).arg(n).arg(file.suffix());

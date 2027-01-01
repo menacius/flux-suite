@@ -149,8 +149,13 @@ double clip_param_default(const QString &name);
 /* Which of a file's channels are heard on the left and on the right: the
  * setting "channels" of a media item, and of a clip in its place. Written
  * "0.0+0.1;1.0", each channel as its sound stream and its number there; those
- * of a side are heard together, at their mean. What is not a file has the two
- * channels 0.0 and 0.1. Not set: as the file's main sound is. */
+ * of a side are heard together, at their mean.
+ *
+ * Of a sequence, the stream is an audio track's id (0: all of them) and the
+ * channel its left (0) or right (1); the tracks add up, as they do in it. Of a
+ * multicam clip, the streams of its first camera are 1000, 1001…, of its second
+ * 2000…; below 1000, of the one that is heard. The cameras add up too. Of a
+ * graphic, 0.0 and 0.1. Not set: as the file's main sound is, or the sequence. */
 struct ChannelRef {
     int stream = 0, channel = 0;
     bool operator==(const ChannelRef &) const = default;

@@ -9,7 +9,8 @@ namespace flux::vision {
 
 namespace {
 
-const QString kAudioAngle = QStringLiteral("audio_angle");
+const QString kAudioAngle = QStringLiteral("audio_angle"), kChannels = QStringLiteral("channels");
+constexpr int kGone = 100000;
 
 /* "V1", "A2": a name the user did not give. */
 bool usual_name(const QString &name)
@@ -81,6 +82,34 @@ QList<Angle> angles_of(const Project &project, const MediaItem &item, const Sequ
         list.append(angle);
     }
     return list;
+}
+
+/* Channels of cameras that have another number now: `id` is "2000.1". */
+QString renumbered(const QString &id, const QList<int> &to)
+{
+    const int stream = id.section(QLatin1Char('.'), 0, 0).toInt(), was = stream / kCameraStreams - 1;
+    if (was < 0 || was >= to.size())
+        return id;
+    /* Gone: no such camera, and nothing is heard of it. */
+    const int now = to[was] < 0 ? kGone : to[was];
+    return QStringLiteral("%1.%2").arg((now + 1) * kCameraStreams + stream % kCameraStreams).arg(id.section(QLatin1Char('.'), 1));
+}
+void renumber_channels(QMap<QString, QString> &settings, const QList<int> &to)
+{
+    if (const ChannelMap map = channel_map(settings.value(kChannels)); names_cameras(map)) {
+        ChannelMap now;
+        now.set = true;
+        for (int side = 0; side < 2; ++side)
+            for (const ChannelRef &ref : map.sides[side])
+                now.sides[side] += channel_map(renumbered(QStringLiteral("%1.%2").arg(ref.stream).arg(ref.channel), to) + QLatin1Char(';')).sides[0];
+        settings[kChannels] = channel_text(now);
+    }
+    if (const QString each = settings.value(QStringLiteral("channel_clips")); !each.isEmpty()) {
+        QStringList ids = each.split(QLatin1Char(','));
+        for (QString &id : ids)
+            id = renumbered(id, to);
+        settings[QStringLiteral("channel_clips")] = ids.join(QLatin1Char(','));
+    }
 }
 
 /* Keyframes are at seconds of the media: `at` + `by` times what they were. */
@@ -220,6 +249,8 @@ void update_multicams(Project &project)
         const auto sound_of = [&](int angle) { return std::max(0, sounds.value(angle, angle)); };
         if (const QString sound = now.settings.value(QStringLiteral("audio")); moved && !sound.isEmpty())
             now.settings[QStringLiteral("audio")] = QString::number(sound_of(sound.toInt()));
+        if (moved)
+            renumber_channels(now.settings, sounds);
         const QString id = item.id;
         if (!(now == item))
             project.media[i] = now;
@@ -233,8 +264,29 @@ void update_multicams(Project &project)
                     if (clip.settings.contains(kAudioAngle))
                         clip.settings[kAudioAngle] = QString::number(sound_of(clip.settings[kAudioAngle].toInt()));
                     clip.angle = place(clip.angle);
+                    renumber_channels(clip.settings, sounds);
                 }
     }
+}
+
+bool names_cameras(const ChannelMap &map)
+{
+    return std::any_of(std::begin(map.sides), std::end(map.sides), [](const QList<ChannelRef> &side) {
+        return std::any_of(side.begin(), side.end(), [](const ChannelRef &ref) { return ref.stream >= kCameraStreams; });
+    });
+}
+
+QMap<int, ChannelMap> channels_by_camera(const ChannelMap &map, int heard)
+{
+    QMap<int, ChannelMap> by;
+    for (int side = 0; side < 2; ++side)
+        for (const ChannelRef &ref : map.sides[side]) {
+            ChannelMap &of = by[ref.stream >= kCameraStreams ? ref.stream / kCameraStreams - 1 : heard];
+            of.set = true;
+            if (const ChannelRef own{ref.stream % kCameraStreams, ref.channel}; !of.sides[side].contains(own))
+                of.sides[side].append(own);
+        }
+    return by;
 }
 
 int angle_of(const Clip &clip, bool video)
@@ -277,9 +329,48 @@ AngleAt angle_at(const Project &project, const MediaItem &multicam, int angle, d
                 clip->settings.isEmpty()};
 }
 
-int flatten_multicams(Project &project, Sequence &sequence, const edit::Ids &chosen)
+int flatten_multicams(Project &project, Sequence &sequence, const edit::Ids &only)
 {
     int count = 0;
+    /* Sound of several cameras: first a shot for each, under one another. */
+    edit::Ids chosen = only;
+    QList<std::pair<qint64, Clip>> several;
+    for (Track &track : sequence.tracks)
+        for (Clip &shot : track.clips) {
+            const MediaItem *item = track.video ? nullptr : std::as_const(project).item(shot.media);
+            if (!item || item->kind != MediaKind::Multicam || (!only.isEmpty() && !only.contains(shot.id)))
+                continue;
+            ChannelMap map = channel_map(shot.settings.value(kChannels));
+            if (!map.set)
+                map = channel_map(item->settings.value(kChannels));
+            if (!names_cameras(map))
+                continue;
+            const Clip like = shot;
+            bool first = true;
+            const QMap<int, ChannelMap> by = channels_by_camera(map, angle_of(shot, false));
+            for (auto it = by.begin(); it != by.end(); ++it) {
+                if (!angle_has(project, *item, it.key(), false))
+                    continue;
+                Clip one = like;
+                one.settings[kAudioAngle] = QString::number(it.key());
+                one.settings[kChannels] = channel_text(*it);
+                if (first) {
+                    shot = one;
+                } else {
+                    one.id = project.newId();
+                    for (Effect &effect : one.effects)
+                        effect.id = project.newId();
+                    several.append({track.id, one});
+                }
+                first = false;
+            }
+        }
+    for (const auto &[under, clip] : several) {
+        const qint64 row = edit::free_row_after(project, sequence, under, clip.start, clip.end());
+        edit::place(project, sequence, {{row, clip}}, false);
+        if (!chosen.isEmpty())
+            chosen.insert(clip.id);
+    }
     /* Picture and sound that were linked in the camera's timeline stay so. */
     QMap<std::pair<qint64, qint64>, qint64> links;
     for (Track &track : sequence.tracks) {

@@ -28,4 +28,17 @@ struct Interest {
 };
 std::vector<Interest> find_interest(const QString &path, double from, double to, const Watch &watch);
 
+/* Whether the camera itself moves (a pan, a zoom, a hand) in each kMoveStep of
+ * the file, from the one `from` is in to the one `to` is in; what moves in
+ * front of a camera that stands does not count. Kept until the file changes.
+ * Empty when it was stopped.
+ *
+ * Where the file has them, only pictures it holds whole (its key pictures) are
+ * read, one every two seconds and one more where something moved: hours of
+ * cameras on a slow disk are mostly passed over. A movement then counts from
+ * up to a second before it to as much after. every: the exact pictures, for
+ * which all before them are decoded; so is a file with few key pictures. */
+inline constexpr double kMoveStep = 0.5;
+std::vector<bool> camera_moves(const QString &path, double from, double to, const Watch &watch, bool every = false);
+
 } // namespace flux::vision

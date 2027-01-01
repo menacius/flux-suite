@@ -719,15 +719,39 @@ QVariantMap Editor::clip() const
 
 QVariantMap Editor::task() const
 {
-    if (!m_task || m_task->title.isEmpty())
-        return {};
-    return {{QStringLiteral("title"), m_task->title}, {QStringLiteral("progress"), m_task->progress.load()}};
+    const QVariantList all = tasks();
+    return all.isEmpty() ? QVariantMap{} : all.first().toMap();
 }
 
-void Editor::cancelTask()
+QVariantList Editor::tasks() const
 {
-    if (m_task)
-        m_task->stop = true;
+    QVariantList list;
+    for (auto it = m_work.rbegin(); it != m_work.rend(); ++it) {
+        const Task &task = *it->first;
+        if (task.done || task.title.isEmpty())
+            continue;
+        const double progress = task.progress, seconds = double(task.since.elapsed()) / 1000;
+        std::lock_guard lock(task.mutex);
+        list.append(QVariantMap{{QStringLiteral("id"), task.id},
+                                {QStringLiteral("title"), task.title},
+                                {QStringLiteral("progress"), progress},
+                                {QStringLiteral("at"), task.at},
+                                {QStringLiteral("all"), task.all},
+                                {QStringLiteral("name"), task.name},
+                                {QStringLiteral("seconds"), std::floor(seconds)},
+                                /* Only once it has gone on long enough to tell. */
+                                {QStringLiteral("left"), progress > 0.03 && seconds > 3 ? std::ceil(seconds / progress - seconds) : -1.0},
+                                {QStringLiteral("stopping"), task.stop.load()}});
+    }
+    return list;
+}
+
+void Editor::cancelTask(int id)
+{
+    for (const auto &[task, thread] : m_work)
+        if (!task->done && (id ? task->id == id : task == m_task))
+            task->stop = true;
+    emit taskChanged();
 }
 
 void Editor::work(const QString &title, std::function<Finish(Task &)> job)
@@ -740,18 +764,20 @@ void Editor::work(const QString &title, std::function<Finish(Task &)> job)
     });
     auto task = std::make_shared<Task>();
     task->title = title;
-    if (!title.isEmpty()) {
-        m_task = task;
-        m_ticker.start();
-        emit taskChanged();
-    }
+    task->id = ++m_taskId;
+    task->since.start();
     auto running = task;
     std::thread thread([this, running = std::move(running), job = std::move(job)]() mutable {
         Finish finish = job(*running);
-        Task *of = running.get();
-        QMetaObject::invokeMethod(this, [this, of, finish = std::move(finish), stopped = running->stop.load()] {
-            if (m_task.get() == of) {
-                m_task.reset();
+        QMetaObject::invokeMethod(this, [this, of = running, finish = std::move(finish), stopped = running->stop.load()] {
+            of->done = true;
+            if (!of->title.isEmpty()) {
+                if (m_task == of) {
+                    m_task.reset();
+                    for (const auto &[other, thread] : m_work)
+                        if (!other->done && !other->title.isEmpty())
+                            m_task = other;
+                }
                 emit taskChanged();
             }
             if (finish && !stopped)
@@ -759,7 +785,13 @@ void Editor::work(const QString &title, std::function<Finish(Task &)> job)
         }, Qt::QueuedConnection);
         running.reset();
     });
+    if (!title.isEmpty())
+        m_task = task;
     m_work.emplace_back(std::move(task), std::move(thread));
+    if (!title.isEmpty()) {
+        m_ticker.start();
+        emit taskChanged();
+    }
 }
 
 /* ---- plugins and what they add ---- */

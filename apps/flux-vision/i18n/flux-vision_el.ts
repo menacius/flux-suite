@@ -2,6 +2,83 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="el_GR" sourcelanguage="en">
 <context>
+    <name>ActivityPopup</name>
+    <message>
+        <source>In progress</source>
+        <translation type="vanished">Σε εξέλιξη</translation>
+    </message>
+    <message>
+        <source>All done: nothing is running now.</source>
+        <translation type="vanished">Όλα ολοκληρώθηκαν: δεν εκτελείται τίποτα τώρα.</translation>
+    </message>
+    <message>
+        <source>%1 of %2: %3</source>
+        <translation type="vanished">%1 από %2: %3</translation>
+    </message>
+    <message>
+        <source>Running for %1</source>
+        <translation type="vanished">Εκτελείται εδώ και %1</translation>
+    </message>
+    <message>
+        <source>about %1 left</source>
+        <translation type="vanished">απομένουν περίπου %1</translation>
+    </message>
+    <message>
+        <source>Stopping…</source>
+        <translation type="vanished">Διακόπτεται…</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation type="vanished">Διακοπή</translation>
+    </message>
+    <message>
+        <source>Loading sound</source>
+        <translation type="vanished">Φόρτωση ήχου</translation>
+    </message>
+    <message>
+        <source>Each file&apos;s sound is read once and kept in the media cache, for playing at once and for the waveforms.</source>
+        <translation type="vanished">Ο ήχος κάθε αρχείου διαβάζεται μία φορά και μένει στη media cache, για άμεση αναπαραγωγή και για τις κυματομορφές.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n more waiting: %1</source>
+        <translation type="vanished">
+            <numerusform>%n ακόμα σε αναμονή: %1</numerusform>
+            <numerusform>%n ακόμα σε αναμονή: %1</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Starting Flux Motion…</source>
+        <translation type="vanished">Ξεκινά το Flux Motion…</translation>
+    </message>
+    <message>
+        <source>Flux Motion draws the graphics and the virtual sets. They show as soon as it has started.</source>
+        <translation type="vanished">Το Flux Motion σχεδιάζει τα γραφικά και τα εικονικά στούντιο. Θα εμφανιστούν μόλις ξεκινήσει.</translation>
+    </message>
+    <message>
+        <source>Small pictures</source>
+        <translation type="vanished">Μικρογραφίες</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n small picture(s) left</source>
+        <translation type="vanished">
+            <numerusform>Απομένει %n μικρογραφία</numerusform>
+            <numerusform>Απομένουν %n μικρογραφίες</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>for the timeline and the project.</source>
+        <translation type="vanished">για τη γραμμή χρόνου και το έργο.</translation>
+    </message>
+</context>
+<context>
+    <name>AudioCache</name>
+    <message>
+        <location filename="../src/app/editor.h" line="+605"/>
+        <source>Reading the sound of %1 (%2%)</source>
+        <translation>Διαβάζεται ο ήχος του %1 (%2%)</translation>
+    </message>
+</context>
+<context>
     <name>AudioOut</name>
     <message>
         <location filename="../src/app/audio-out.cpp" line="+252"/>
@@ -82,18 +159,18 @@
 <context>
     <name>AutoCamerasDialog</name>
     <message>
-        <location filename="../qml/AutoCamerasDialog.qml" line="+19"/>
-        <location line="+22"/>
+        <location filename="../qml/AutoCamerasDialog.qml" line="+22"/>
+        <location line="+26"/>
         <source>Automatic cameras</source>
         <translation>Αυτόματες κάμερες</translation>
     </message>
     <message>
-        <location line="-21"/>
+        <location line="-25"/>
         <source>Choose the cameras</source>
         <translation>Επιλογή καμερών</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+25"/>
         <source>Close</source>
         <translation>Κλείσιμο</translation>
     </message>
@@ -113,6 +190,11 @@
         <translation>Σταθερός ρυθμός</translation>
     </message>
     <message>
+        <location line="+0"/>
+        <source>Still cameras</source>
+        <translation>Σταθερές κάμερες</translation>
+    </message>
+    <message>
         <location line="+27"/>
         <source>Speaker %1</source>
         <translation>Ομιλητής %1</translation>
@@ -128,12 +210,47 @@
         <translation>Άλλος ομιλητής</translation>
     </message>
     <message>
-        <location line="+6"/>
-        <source>Wide shots</source>
-        <translation>Γενικά πλάνα</translation>
+        <location line="+3"/>
+        <source>What each camera shows</source>
+        <translation>Τι δείχνει κάθε κάμερα</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+19"/>
+        <source>Close shot</source>
+        <translation>Κοντινό</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>In between</source>
+        <translation>Ενδιάμεσο</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Wide shot</source>
+        <translation>Μακρινό</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>More of</source>
+        <translation>Περισσότερα</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Wide shots</source>
+        <translation>Μακρινά</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>A mix</source>
+        <translation>Μείγμα</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Close shots</source>
+        <translation>Κοντινά</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>The music</source>
         <translation>Η μουσική</translation>
     </message>
@@ -153,7 +270,22 @@
         <translation>δευτερόλεπτα</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+5"/>
+        <source>Only to cameras that are not moving</source>
+        <translation>Μόνο σε κάμερες που δεν κινούνται</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>No cut to a camera while it pans, zooms or shakes. The recordings are looked at first, which takes a while.</source>
+        <translation>Κανένα cut σε κάμερα όσο στρίβει, ζουμάρει ή κουνιέται. Πρώτα εξετάζονται οι εγγραφές, κάτι που παίρνει λίγη ώρα.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Cuts only to cameras that stand still, and away from one as soon as it pans, zooms or shakes. The recordings are looked at first, which takes a while.</source>
+        <translation>Κάνει cut μόνο σε κάμερες που στέκονται ακίνητες και φεύγει από όποια αρχίσει να στρίβει, να ζουμάρει ή να κουνιέται. Πρώτα εξετάζονται οι εγγραφές, κάτι που παίρνει λίγη ώρα.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>The clip is cut where the camera changes. Every cut can then be moved, or its camera changed, as any other.</source>
         <translation>Το κλιπ κόβεται εκεί που αλλάζει η κάμερα. Κάθε κόψιμο μπορεί μετά να μετακινηθεί, ή να αλλάξει κάμερα, όπως όλα τα άλλα.</translation>
     </message>
@@ -322,7 +454,7 @@
 <context>
     <name>ChannelsDialog</name>
     <message>
-        <location filename="../qml/ChannelsDialog.qml" line="+16"/>
+        <location filename="../qml/ChannelsDialog.qml" line="+18"/>
         <source>As in the media</source>
         <translation>Όπως στο υλικό του έργου</translation>
     </message>
@@ -355,7 +487,7 @@
         <translation type="vanished">Όλα μαζί (μονοφωνικά)</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+13"/>
         <source>My own choice</source>
         <translation>Δική μου επιλογή</translation>
     </message>
@@ -389,7 +521,7 @@
         <translation type="vanished">Κανάλι</translation>
     </message>
     <message>
-        <location line="-46"/>
+        <location line="-50"/>
         <source>As it was recorded</source>
         <translation>Όπως γράφτηκε</translation>
     </message>
@@ -420,6 +552,26 @@
     </message>
     <message>
         <location line="+3"/>
+        <source>All the cameras together</source>
+        <translation>Όλες οι κάμερες μαζί</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Each as it was recorded, from its own side.</source>
+        <translation>Η καθεμιά όπως γράφτηκε, από τη δική της πλευρά.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>All: odd on the left, even on the right</source>
+        <translation>Όλα: τα μονά αριστερά, τα ζυγά δεξιά</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Every channel of the recording is heard.</source>
+        <translation>Ακούγονται όλα τα κανάλια της εγγραφής.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Both together (mono)</source>
         <translation>Και τα δύο μαζί (μονοφωνικά)</translation>
     </message>
@@ -1798,7 +1950,7 @@
 <context>
     <name>Labels</name>
     <message>
-        <location filename="../src/app/timeline-item.cpp" line="+33"/>
+        <location filename="../src/app/timeline-item.cpp" line="+34"/>
         <source>Blue</source>
         <translation>Μπλε</translation>
     </message>
@@ -1847,13 +1999,13 @@
     <name>Main</name>
     <message>
         <location filename="../qml/Main.qml" line="+14"/>
-        <location line="+152"/>
-        <location line="+277"/>
+        <location line="+172"/>
+        <location line="+289"/>
         <source>Untitled</source>
         <translation>Χωρίς τίτλο</translation>
     </message>
     <message>
-        <location line="-299"/>
+        <location line="-283"/>
         <source>Undo: %1</source>
         <translation>Αναίρεση: %1</translation>
     </message>
@@ -1873,29 +2025,29 @@
         <translation>Επανάληψη</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="-37"/>
         <source>Not saved yet</source>
         <translation>Δεν έχει αποθηκευτεί</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <location line="+80"/>
+        <location line="+29"/>
+        <location line="+92"/>
         <location line="+78"/>
         <source>Project</source>
         <translation>Έργο</translation>
     </message>
     <message>
-        <location line="-153"/>
+        <location line="-139"/>
         <source>Export</source>
         <translation>Εξαγωγή</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-17"/>
         <source>Settings</source>
         <translation>Ρυθμίσεις</translation>
     </message>
     <message>
-        <location line="+70"/>
+        <location line="+74"/>
         <location line="+82"/>
         <source>Source</source>
         <translation>Πηγή</translation>
@@ -1948,7 +2100,17 @@
         <translation>Χρώμα</translation>
     </message>
     <message>
-        <location line="-87"/>
+        <location line="-131"/>
+        <source>Open recent</source>
+        <translation>Πρόσφατα</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Show in its folder</source>
+        <translation>Εμφάνιση στον φάκελό του</translation>
+    </message>
+    <message>
+        <location line="+28"/>
         <source>Layout</source>
         <translation>Διάταξη</translation>
     </message>
@@ -1958,7 +2120,7 @@
         <translation>Docks, αποθηκευμένες διατάξεις και πλήκτρα</translation>
     </message>
     <message>
-        <location line="+48"/>
+        <location line="+50"/>
         <source>Cameras of the multicam clip</source>
         <translation>Κάμερες του κλιπ multicam</translation>
     </message>
@@ -4211,7 +4373,7 @@
 <context>
     <name>StatusBar</name>
     <message>
-        <location filename="../qml/StatusBar.qml" line="+47"/>
+        <location filename="../qml/StatusBar.qml" line="+43"/>
         <source>%1 ms a picture</source>
         <translation>%1 ms ανά καρέ</translation>
     </message>
@@ -4224,9 +4386,19 @@
         </translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="-30"/>
         <source>Loading sound %1 of %2: %3</source>
         <translation>Φόρτωση ήχου %1 από %2: %3</translation>
+    </message>
+    <message>
+        <location line="-3"/>
+        <source>%1 of %2: %3</source>
+        <translation>%1 από %2: %3</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Loading sound</source>
+        <translation>Φόρτωση ήχου</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -4234,25 +4406,58 @@
         <translation>Φόρτωση ήχου: %1</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+1"/>
+        <source>Each file&apos;s sound is read once and kept in the media cache, for playing at once and for the waveforms.</source>
+        <translation>Ο ήχος κάθε αρχείου διαβάζεται μία φορά και μένει στη media cache, για άμεση αναπαραγωγή και για τις κυματομορφές.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n more waiting: %1</source>
+        <translation>
+            <numerusform>%n ακόμα σε αναμονή: %1</numerusform>
+            <numerusform>%n ακόμα σε αναμονή: %1</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Starting Flux Motion…</source>
         <translation>Ξεκινά το Flux Motion…</translation>
     </message>
+    <message>
+        <location line="+1"/>
+        <source>Flux Motion draws the graphics and the virtual sets. They show as soon as it has started.</source>
+        <translation>Το Flux Motion σχεδιάζει τα γραφικά και τα εικονικά στούντιο. Θα εμφανιστούν μόλις ξεκινήσει.</translation>
+    </message>
     <message numerus="yes">
-        <location line="+3"/>
+        <location line="+2"/>
+        <location line="+1"/>
         <source>%n small picture(s) left</source>
         <translation>
             <numerusform>Απομένει %n μικρογραφία</numerusform>
             <numerusform>Απομένουν %n μικρογραφίες</numerusform>
         </translation>
     </message>
+    <message>
+        <location line="-1"/>
+        <source>Small pictures</source>
+        <translation>Μικρογραφίες</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>for the timeline and the project.</source>
+        <translation>για τη γραμμή χρόνου και το έργο.</translation>
+    </message>
     <message numerus="yes">
-        <location line="+2"/>
+        <location line="+27"/>
         <source>%n clip(s) chosen</source>
         <translation>
             <numerusform>%n επιλεγμένο κλιπ</numerusform>
             <numerusform>%n επιλεγμένα κλιπ</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>More about it</source>
+        <translation type="vanished">Περισσότερες πληροφορίες</translation>
     </message>
 </context>
 <context>
@@ -4894,7 +5099,7 @@
 <context>
     <name>flux::vision::Editor</name>
     <message>
-        <location filename="../src/app/editor-auto.cpp" line="+99"/>
+        <location filename="../src/app/editor-auto.cpp" line="+105"/>
         <source>Camera %1</source>
         <translation>Κάμερα %1</translation>
     </message>
@@ -4905,7 +5110,7 @@
     </message>
     <message>
         <location line="+3"/>
-        <location line="+96"/>
+        <location line="+97"/>
         <source>Synchronising…</source>
         <translation>Συγχρονισμός…</translation>
     </message>
@@ -4947,7 +5152,12 @@
         <translation>Αυτά δεν ταίριαξαν από τον ήχο και έμειναν στη θέση τους: %1</translation>
     </message>
     <message>
-        <location line="+60"/>
+        <location line="+31"/>
+        <source>Listening to the sound</source>
+        <translation>Ακρόαση του ήχου</translation>
+    </message>
+    <message>
+        <location line="+116"/>
         <source>Choose a multicam clip, a virtual set or a graphic with cameras in the timeline, or put the playhead on one.</source>
         <translation>Διαλέξτε στη γραμμή χρόνου ένα κλιπ multicam, ένα εικονικό στούντιο ή ένα γραφικό με κάμερες, ή βάλτε τον δείκτη πάνω σε ένα.</translation>
     </message>
@@ -4962,7 +5172,7 @@
         <translation>Γραμμή %1</translation>
     </message>
     <message>
-        <location line="+54"/>
+        <location line="+68"/>
         <source>Say which camera shows each speaker, and which sound is theirs.</source>
         <translation>Πείτε ποια κάμερα δείχνει κάθε ομιλητή και ποιος ήχος είναι δικός του.</translation>
     </message>
@@ -4977,18 +5187,18 @@
         <translation>Επιλογή καμερών…</translation>
     </message>
     <message>
-        <location line="+67"/>
-        <location line="+239"/>
+        <location line="+78"/>
+        <location line="+243"/>
         <source>No beat was found in that sound.</source>
         <translation>Δεν βρέθηκε ρυθμός σε αυτόν τον ήχο.</translation>
     </message>
     <message>
-        <location line="-232"/>
+        <location line="-236"/>
         <source>Automatic cameras</source>
         <translation>Αυτόματες κάμερες</translation>
     </message>
     <message numerus="yes">
-        <location line="+11"/>
+        <location line="+14"/>
         <source>%n cut(s). Undo brings the clip back as it was.</source>
         <translation>
             <numerusform>%n κόψιμο. Η αναίρεση φέρνει το κλιπ όπως ήταν.</numerusform>
@@ -5039,7 +5249,7 @@
         <translation>Δημιουργία μοντάζ…</translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+34"/>
         <source>Automatic montage</source>
         <translation>Αυτόματο μοντάζ</translation>
     </message>
@@ -5079,14 +5289,14 @@
     <message>
         <location filename="../src/app/editor-clip.cpp" line="-136"/>
         <location line="+7"/>
-        <location line="+290"/>
-        <location filename="../src/app/timeline-item.cpp" line="+672"/>
+        <location line="+332"/>
+        <location filename="../src/app/timeline-item.cpp" line="+691"/>
         <location line="+49"/>
         <source>Transition</source>
         <translation>Μετάβαση</translation>
     </message>
     <message>
-        <location line="-296"/>
+        <location line="-338"/>
         <source>Length</source>
         <translation>Διάρκεια</translation>
     </message>
@@ -5132,12 +5342,12 @@
     </message>
     <message>
         <location line="+4"/>
-        <location line="+194"/>
+        <location line="+236"/>
         <source>Nothing</source>
         <translation>Τίποτα</translation>
     </message>
     <message>
-        <location line="-178"/>
+        <location line="-220"/>
         <location line="+65"/>
         <source>Content</source>
         <translation>Περιεχόμενο</translation>
@@ -5192,7 +5402,8 @@
         <translation>Μπρος πίσω</translation>
     </message>
     <message>
-        <location filename="../src/app/editor-attributes.cpp" line="+424"/>
+        <location filename="../src/app/editor-attributes.cpp" line="+414"/>
+        <location line="+28"/>
         <location filename="../src/app/editor-clip.cpp" line="+4"/>
         <location line="+49"/>
         <location line="+37"/>
@@ -5247,12 +5458,12 @@
     </message>
     <message>
         <location line="-26"/>
-        <location line="+87"/>
+        <location line="+99"/>
         <source>Left and right</source>
         <translation>Αριστερά και δεξιά</translation>
     </message>
     <message>
-        <location line="-87"/>
+        <location line="-99"/>
         <location line="+1"/>
         <source>m</source>
         <translation>m</translation>
@@ -5286,7 +5497,7 @@
         <location line="+1"/>
         <location line="+14"/>
         <location line="+2"/>
-        <location filename="../src/app/editor-media.cpp" line="+381"/>
+        <location filename="../src/app/editor-media.cpp" line="+382"/>
         <location line="+13"/>
         <source>Colour</source>
         <translation>Χρώμα</translation>
@@ -5307,7 +5518,7 @@
         <translation>Στοίχιση</translation>
     </message>
     <message>
-        <location line="+60"/>
+        <location line="+72"/>
         <source>Only the left channel</source>
         <translation>Μόνο το αριστερό κανάλι</translation>
     </message>
@@ -5323,7 +5534,7 @@
     </message>
     <message>
         <location filename="../src/app/editor-attributes.cpp" line="+1"/>
-        <location filename="../src/app/editor-clip.cpp" line="-61"/>
+        <location filename="../src/app/editor-clip.cpp" line="-73"/>
         <source>Centre</source>
         <translation>Κέντρο</translation>
     </message>
@@ -5428,7 +5639,7 @@
         <translation>Κίνηση</translation>
     </message>
     <message>
-        <location filename="../src/app/editor-attributes.cpp" line="-326"/>
+        <location filename="../src/app/editor-attributes.cpp" line="-344"/>
         <location line="+175"/>
         <source>Copied: %1</source>
         <translation>Αντιγράφηκε: %1</translation>
@@ -5471,13 +5682,13 @@
     </message>
     <message>
         <location line="+4"/>
-        <location line="+313"/>
+        <location line="+434"/>
         <location line="+10"/>
         <source>Audio channels</source>
         <translation>Κανάλια ήχου</translation>
     </message>
     <message>
-        <location line="-314"/>
+        <location line="-435"/>
         <source>Effect: %1</source>
         <translation>Εφέ: %1</translation>
     </message>
@@ -5487,12 +5698,18 @@
         <translation>Αυτό που αντιγράφηκε δεν ταιριάζει στα επιλεγμένα κλιπ.</translation>
     </message>
     <message>
-        <location line="+85"/>
+        <location line="+82"/>
+        <source>%1 (muted)</source>
+        <translation>%1 (σε σίγαση)</translation>
+    </message>
+    <message>
+        <location line="+16"/>
         <source>Sound %1</source>
         <translation>Ήχος %1</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="-16"/>
+        <location line="+28"/>
         <location filename="../src/app/editor-clip.cpp" line="-36"/>
         <location line="+37"/>
         <source>Left</source>
@@ -5529,12 +5746,12 @@
         <translation>Μονοφωνικό</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+2"/>
         <source>Channel %1</source>
         <translation>Κανάλι %1</translation>
     </message>
     <message>
-        <location line="+74"/>
+        <location line="+173"/>
         <source>The chosen clip has one channel only.</source>
         <translation>Το επιλεγμένο κλιπ έχει μόνο ένα κανάλι.</translation>
     </message>
@@ -5565,7 +5782,7 @@
         <translation>Ανάμειξη</translation>
     </message>
     <message>
-        <location filename="../src/app/editor-attributes.cpp" line="-359"/>
+        <location filename="../src/app/editor-attributes.cpp" line="-474"/>
         <location filename="../src/app/editor-clip.cpp" line="+3"/>
         <location filename="../src/app/timeline-item.cpp" line="+22"/>
         <source>Volume</source>
@@ -5578,12 +5795,12 @@
         <translation>Ισορροπία</translation>
     </message>
     <message>
-        <location filename="../src/app/editor-clip.cpp" line="+5"/>
+        <location filename="../src/app/editor-clip.cpp" line="+10"/>
         <source>Sound from</source>
         <translation>Ήχος από</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+7"/>
         <source>As in the media</source>
         <translation>Όπως στο υλικό του έργου</translation>
     </message>
@@ -5600,12 +5817,40 @@
         <translation type="vanished">Και τα δύο μαζί (μονοφωνικά)</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+8"/>
         <source>Left and right swapped</source>
         <translation>Αριστερά και δεξιά αντίστροφα</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+4"/>
+        <location line="+13"/>
+        <location line="+2"/>
+        <source>Only %1</source>
+        <translation>Μόνο %1</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>All: odd on the left, even on the right</source>
+        <translation>Όλα: τα μονά αριστερά, τα ζυγά δεξιά</translation>
+    </message>
+    <message>
+        <location line="-12"/>
+        <location line="+13"/>
+        <source>All of them together (mono)</source>
+        <translation>Όλα μαζί (μονοφωνικά)</translation>
+    </message>
+    <message>
+        <location line="-14"/>
+        <source>All the cameras together</source>
+        <translation>Όλες οι κάμερες μαζί</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>Only channel %1</source>
+        <translation>Μόνο το κανάλι %1</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>My own choice</source>
         <translation>Δική μου επιλογή</translation>
     </message>
@@ -5868,7 +6113,7 @@
     </message>
     <message>
         <location line="+16"/>
-        <location filename="../src/app/editor-more.cpp" line="+782"/>
+        <location filename="../src/app/editor-more.cpp" line="+787"/>
         <location filename="../src/app/editor.cpp" line="+292"/>
         <source>The project could not be saved: %1</source>
         <translation>Το έργο δεν αποθηκεύτηκε: %1</translation>
@@ -5894,7 +6139,7 @@
         <translation>Η ταινία δεν δόθηκε στο Flux Encoder: %1</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/editor-media.cpp" line="-228"/>
+        <location filename="../src/app/editor-media.cpp" line="-229"/>
         <source>%n camera(s)</source>
         <translation>
             <numerusform>%n κάμερα</numerusform>
@@ -5913,7 +6158,7 @@
     </message>
     <message>
         <location line="+73"/>
-        <location line="+165"/>
+        <location line="+166"/>
         <source>Importing…</source>
         <translation>Γίνεται εισαγωγή…</translation>
     </message>
@@ -6093,7 +6338,7 @@
         <translation>Εφέ γραμμής</translation>
     </message>
     <message>
-        <location line="+231"/>
+        <location line="+234"/>
         <location line="+369"/>
         <source>In and out</source>
         <translation>Αρχή και τέλος</translation>
@@ -6130,7 +6375,7 @@
         <location line="+8"/>
         <location line="+2"/>
         <location line="+19"/>
-        <location filename="../src/app/editor-clip.cpp" line="-539"/>
+        <location filename="../src/app/editor-clip.cpp" line="-581"/>
         <source>Text</source>
         <translation>Κείμενο</translation>
     </message>
@@ -6263,12 +6508,12 @@
         </translation>
     </message>
     <message>
-        <location filename="../src/app/timeline-item.cpp" line="-944"/>
+        <location filename="../src/app/timeline-item.cpp" line="-963"/>
         <source>New track: %1</source>
         <translation>Νέο κομμάτι: %1</translation>
     </message>
     <message>
-        <location line="+414"/>
+        <location line="+433"/>
         <source>L</source>
         <comment>the left channel</comment>
         <translation>Α</translation>
@@ -6327,7 +6572,7 @@
         <translation>Καμπύλη: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/editor-more.cpp" line="-910"/>
+        <location filename="../src/app/editor-more.cpp" line="-915"/>
         <source>Nothing found.</source>
         <translation>Δεν βρέθηκε τίποτα.</translation>
     </message>
@@ -6456,7 +6701,7 @@
         <translation>Μέτρηση του ήχου…</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+25"/>
         <source>There is only silence there.</source>
         <translation>Εκεί υπάρχει μόνο σιωπή.</translation>
     </message>
@@ -6542,7 +6787,7 @@
         <translation>Καδράρισμα…</translation>
     </message>
     <message>
-        <location line="+79"/>
+        <location line="+80"/>
         <source>Another shape</source>
         <translation>Άλλο σχήμα</translation>
     </message>
@@ -6557,7 +6802,7 @@
         <translation>Δημιουργία proxies…</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+21"/>
         <source>Proxies</source>
         <translation>Proxies</translation>
     </message>
@@ -6584,12 +6829,12 @@
     </message>
     <message>
         <location line="+10"/>
-        <location line="+30"/>
+        <location line="+31"/>
         <source>Project</source>
         <translation>Έργο</translation>
     </message>
     <message>
-        <location line="-28"/>
+        <location line="-29"/>
         <source>There is already something at %1.</source>
         <translation>Υπάρχει ήδη κάτι στο %1.</translation>
     </message>
@@ -6599,7 +6844,7 @@
         <translation>Συγκέντρωση των αρχείων…</translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+32"/>
         <source>These files could not be copied: %1</source>
         <translation>Αυτά τα αρχεία δεν αντιγράφηκαν: %1</translation>
     </message>
@@ -6617,7 +6862,7 @@
 <context>
     <name>flux::vision::TimelineItem</name>
     <message>
-        <location filename="../src/app/timeline-item.cpp" line="-675"/>
+        <location filename="../src/app/timeline-item.cpp" line="-694"/>
         <source>In</source>
         <comment>where a graphic comes in</comment>
         <translation>Μέσα</translation>
@@ -6632,12 +6877,12 @@
 <context>
     <name>main</name>
     <message>
-        <location filename="../src/app/main.cpp" line="+176"/>
+        <location filename="../src/app/main.cpp" line="+177"/>
         <source>Video editing</source>
         <translation>Επεξεργασία βίντεο</translation>
     </message>
     <message>
-        <location line="+44"/>
+        <location line="+45"/>
         <source>Starting the renderer…</source>
         <translation>Εκκίνηση της απόδοσης εικόνας…</translation>
     </message>

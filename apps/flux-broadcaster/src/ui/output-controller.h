@@ -16,6 +16,7 @@
 #include "engine/media/audio-mixer.h"
 #include "engine/media/encoding-profiles.h"
 
+#include <atomic>
 #include <QHash>
 #include <QHash>
 #include <QObject>
@@ -104,6 +105,9 @@ class OutputController : public QObject {
     Q_PROPERTY(int masterFilterCount READ masterFilterCount NOTIFY masterFiltersChanged)
     Q_PROPERTY(bool monitorPreview READ monitorPreview WRITE setMonitorPreview NOTIFY channelsChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
+    /* { name, progress, waiting, next: [names], stopping } of what is being
+     * remuxed; empty when nothing is. */
+    Q_PROPERTY(QVariantMap remuxing READ remuxing NOTIFY remuxingChanged)
 
 public:
     explicit OutputController(QObject *parent = nullptr);
@@ -220,6 +224,9 @@ public:
     /* MKV (or other) recordings into MP4 files beside them, without encoding
      * again. remuxed or lastError follows for each. */
     Q_INVOKABLE void remuxFiles(const QList<QUrl> &files);
+    QVariantMap remuxing() const;
+    /* The one being remuxed and those that wait. */
+    Q_INVOKABLE void cancelRemux();
     /* What an output's file name template would give now. */
     Q_INVOKABLE QString fileNamePreview(const QString &id, const QString &pattern) const;
 
@@ -246,6 +253,7 @@ signals:
     void masterVolumeChanged();
     void masterFiltersChanged();
     void remuxed(const QString &path);
+    void remuxingChanged();
     void outputsChanged();
     void statusChanged();
     void channelsChanged();
@@ -414,6 +422,13 @@ private:
     QString m_lastError;
 
     QThreadPool m_remuxPool; /* one at a time */
+    struct Remux {
+        QString name;
+        std::atomic<double> progress{0};
+        std::atomic<bool> stop{false};
+    };
+    QList<std::shared_ptr<Remux>> m_remuxes; /* the first is at work */
+    QTimer m_remuxTick;
     QTimer m_statusTimer;
     QTimer m_levelTimer;
     QTimer m_saveTimer;

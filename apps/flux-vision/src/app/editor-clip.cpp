@@ -315,15 +315,57 @@ void Editor::updateForm()
                 QVariantList cameras;
                 for (int i = 0; i < item->angles.size(); ++i)
                     cameras.append(option(QString::number(i), item->angles[i].name));
-                rows.append(pick(QStringLiteral("s:audio_angle"), tr("Sound from"), cameras, QString::number(clip->angle)));
+                /* Said by the channels, when those of some camera are chosen. */
+                ChannelMap map = channel_map(clip->settings.value(QStringLiteral("channels")));
+                if (!map.set)
+                    map = channel_map(item->settings.value(QStringLiteral("channels")));
+                if (!names_cameras(map))
+                    rows.append(pick(QStringLiteral("s:audio_angle"), tr("Sound from"), cameras, QString::number(clip->angle)));
             }
-            /* The usual choices of two channels; the rest in their window. */
-            if (kind != MediaKind::File || (item && item->info.endsWith(QLatin1String("stereo")))) {
-                QVariantList ways{option(QString(), tr("As in the media")), option(QStringLiteral("0.0;0.1"), tr("Left and right")),
-                                  option(QStringLiteral("0.0;0.0"), tr("Only the left channel")),
-                                  option(QStringLiteral("0.1;0.1"), tr("Only the right channel")),
-                                  option(QStringLiteral("0.0+0.1;0.0+0.1"), tr("Both together (mono)")),
-                                  option(QStringLiteral("0.1;0.0"), tr("Left and right swapped"))};
+            /* The usual choices, and each channel there is; the rest in their
+             * window. */
+            const SoundChannels heard = item ? soundChannels(*item, clip) : SoundChannels{};
+            if (heard.list.size() > 1) {
+                const auto both = [](const QString &one) { return one + QLatin1Char(';') + one; };
+                QVariantList ways{option(QString(), tr("As in the media"))};
+                const bool pair = heard.list.size() == 2 && heard.cameras.size() < 2;
+                if (pair || heard.tracks) {
+                    const QString l = heard.tracks ? QStringLiteral("0.0") : heard.list[0].id, r = heard.tracks ? QStringLiteral("0.1") : heard.list[1].id;
+                    ways.append(option(l + QLatin1Char(';') + r, tr("Left and right")));
+                    ways.append(option(both(l), tr("Only the left channel")));
+                    ways.append(option(both(r), tr("Only the right channel")));
+                    ways.append(option(both(l + QLatin1Char('+') + r), tr("Both together (mono)")));
+                    ways.append(option(r + QLatin1Char(';') + l, tr("Left and right swapped")));
+                }
+                if (heard.tracks) {
+                    for (qsizetype i = 0; heard.streams > 1 && i + 1 < heard.list.size(); i += 2)
+                        ways.append(option(heard.list[i].id + QLatin1Char(';') + heard.list[i + 1].id, tr("Only %1").arg(heard.list[i].group)));
+                } else if (!heard.cameras.isEmpty() && !pair) {
+                    QStringList ids, sides[2];
+                    for (const SoundChannel &one : heard.list) {
+                        ids << one.id;
+                        for (int side = 0; side < 2; ++side)
+                            if (one.sides & 1 << side)
+                                sides[side] << one.id;
+                    }
+                    ways.append(option(sides[0].join(QLatin1Char('+')) + QLatin1Char(';') + sides[1].join(QLatin1Char('+')), tr("All the cameras together")));
+                    ways.append(option(both(ids.join(QLatin1Char('+'))), tr("All of them together (mono)")));
+                    for (const auto &[name, usual] : heard.cameras)
+                        if (heard.cameras.size() > 1)
+                            ways.append(option(channel_text(usual), tr("Only %1").arg(name)));
+                    for (const SoundChannel &one : heard.list)
+                        ways.append(option(both(one.id), tr("Only %1").arg(one.group + QStringLiteral(", ") + one.name)));
+                } else if (!pair) {
+                    QStringList ids, odd, even;
+                    for (const SoundChannel &one : heard.list) {
+                        (ids.size() % 2 ? even : odd) << one.id;
+                        ids << one.id;
+                    }
+                    ways.append(option(odd.join(QLatin1Char('+')) + QLatin1Char(';') + even.join(QLatin1Char('+')), tr("All: odd on the left, even on the right")));
+                    ways.append(option(both(ids.join(QLatin1Char('+'))), tr("All of them together (mono)")));
+                    for (qsizetype i = 0; i < heard.list.size(); ++i)
+                        ways.append(option(both(heard.list[i].id), tr("Only channel %1").arg(i + 1)));
+                }
                 const QString now = clip->settings.value(QStringLiteral("channels"));
                 if (std::none_of(ways.begin(), ways.end(), [&](const QVariant &w) { return w.toMap().value(QStringLiteral("id")) == now; }))
                     ways.append(option(now, tr("My own choice")));

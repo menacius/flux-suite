@@ -182,7 +182,7 @@ foreach(name IN ITEMS Theme FluxIcon FluxButton Panel PairHandle FluxSlider Flux
         FluxMenuSeparator FluxDialog FluxSwitch SelectableRow IconToggle NumberField Relief WindowFooter SettingRow
         SettingChoice FormTabs FormHeading FormHint FormCheck FormLabel FormNumberBox FormChoice FormField
         FluxColorPicker FluxColorPopup ScreenPickerOverlay
-        DockManager DockArea DockStack DockBadge DockWindow TabGroup LayoutMenu ViewButton)
+        DockManager DockArea DockStack DockBadge DockWindow TabGroup LayoutMenu ViewButton ProgressLine ActivityPopup ActivityStatus)
     flux_vision_share("qml/${name}.qml" "qml/${name}.qml")
     list(APPEND FLUX_VISION_QML "${FLUX_VISION_SHARED}/qml/${name}.qml")
 endforeach()

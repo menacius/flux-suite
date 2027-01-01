@@ -181,6 +181,7 @@ void Editor::importWith(const QList<QUrl> &files, const QString &bin, std::funct
         QList<MediaItem> items;
         QStringList problems;
         for (int i = 0; i < paths.size() && !task.stop; ++i) {
+            task.step(i + 1, paths.size(), QFileInfo(paths[i]).fileName());
             MediaItem item;
             QString error;
             const QString suffix = QFileInfo(paths[i]).suffix().toLower();
@@ -993,8 +994,11 @@ QString Editor::timecodeOf(qint64 frame) const { return active() ? timecode(fram
 
 void Editor::tick()
 {
-    if (m_task)
+    /* As often as the eye follows a number. */
+    if (m_task && (!m_taskShown.isValid() || m_taskShown.elapsed() >= 100)) {
+        m_taskShown.start();
         emit taskChanged();
+    }
     const Sequence *s = active();
     const qint64 now = s ? s->rate.framesFloor(m_player->position(Player::Program) + 1e-6) : 0;
     if (now != m_position) {

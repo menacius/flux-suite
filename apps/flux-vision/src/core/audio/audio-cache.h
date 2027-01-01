@@ -75,8 +75,11 @@ public:
      * has been read of it so far (growing), then all of it. Null for a file
      * without sound. soon: before the others, as it is being listened to. */
     SoundPtr get(const QString &path, bool soon = false);
+    /* Told now and then how far the one waited for is, 0 to 1. False: waits
+     * no longer, for what there is by then or null. */
+    using Waiting = std::function<bool(const QString &path, double progress)>;
     /* Until it is there; null when it cannot be. */
-    SoundPtr wait(const QString &path, QString *error = nullptr);
+    SoundPtr wait(const QString &path, QString *error = nullptr, const Waiting &waiting = {});
     /* A file that changed under the same name is looked at again. */
     void forget(const QString &path);
 
@@ -88,6 +91,8 @@ public:
         int left = 0;
         double progress = 0;
         QString name;
+        std::vector<std::pair<QString, double>> files; /* those now read */
+        std::vector<QString> next;                     /* the first of those that wait */
     };
     Reading reading() const;
     /* Deletes files not used for so many days, and what a crash left half made. */

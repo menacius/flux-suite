@@ -10,6 +10,7 @@
 #include <QRegularExpression>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <optional>
@@ -208,15 +209,27 @@ SoundPtr AudioCache::get(const QString &path, bool soon)
     return at->second.sound;
 }
 
-SoundPtr AudioCache::wait(const QString &path, QString *error)
+SoundPtr AudioCache::wait(const QString &path, QString *error, const Waiting &waiting)
 {
     get(path);
     std::unique_lock lock(m_mutex);
     ++m_waiting;
-    m_done.wait(lock, [&] {
+    const auto there = [&] {
         const auto found = m_items.find(path);
         return m_quit || found == m_items.end() || found->second.done;
-    });
+    };
+    if (!waiting)
+        m_done.wait(lock, there);
+    else
+        while (!m_done.wait_for(lock, std::chrono::milliseconds(150), there)) {
+            const auto making = m_making.find(path);
+            const double at = making == m_making.end() ? 0 : making->second;
+            lock.unlock();
+            const bool on = waiting(path, at);
+            lock.lock();
+            if (!on)
+                break;
+        }
     --m_waiting;
     const auto found = m_items.find(path);
     if (found == m_items.end())
@@ -259,7 +272,10 @@ AudioCache::Reading AudioCache::reading() const
     for (const auto &[key, progress] : m_making) {
         now.progress += progress;
         now.name = QFileInfo(part_of(key).path).fileName();
+        now.files.emplace_back(now.name, progress);
     }
+    for (std::size_t i = 0; i < std::min<std::size_t>(m_queue.size(), 4); ++i)
+        now.next.push_back(QFileInfo(part_of(m_queue[i]).path).fileName());
     return now;
 }
 

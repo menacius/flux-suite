@@ -11,17 +11,23 @@ FluxDialog {
     readonly property var channels: info.channels || []
     property string map: ""  // empty: as it comes
     property bool each: false
+    /* Of a sequence, "0.0" and "0.1" are the left and right of all its tracks. */
     readonly property var sides: (map || info.usual || ";").split(";").map(s => s ? s.split("+") : [])
+        .map(side => !info.tracks ? side : side.reduce((all, id) => all.concat(id.startsWith("0.") ? channels.map(c => c.id).filter(c => c.endsWith(id.slice(1))) : [id]), []))
     readonly property var answers: {
         const list = [{ id: "", name: info.clip ? qsTr("As in the media") : qsTr("As it was recorded"), hint: "" }]
-        const ids = channels.map(c => c.id), all = ids.join("+")
-        if (ids.length === 2 && info.streams === 1) {
+        const ids = info.tracks ? ["0.0", "0.1"] : channels.map(c => c.id), all = ids.join("+")
+        if (info.tracks || (ids.length === 2 && info.streams === 1 && !(info.cameras > 1))) {
             if (!info.clip || (info.usual || "") === ids.join(";")) list[0].hint = qsTr("The left channel from the left, the right one from the right.")
             list.push({ id: ids[0] + ";" + ids[0], name: qsTr("Only the left channel"), hint: qsTr("From both sides. For a microphone that was recorded on the left.") })
             list.push({ id: ids[1] + ";" + ids[1], name: qsTr("Only the right channel"), hint: qsTr("From both sides. For a microphone that was recorded on the right.") })
         }
+        if (info.cameras > 1)
+            list.push({ id: [1, 2].map(side => channels.filter(c => c.sides & side).map(c => c.id).join("+")).join(";"), name: qsTr("All the cameras together"), hint: qsTr("Each as it was recorded, from its own side.") })
+        else if (!info.tracks && ids.length > 2)
+            list.push({ id: ids.filter((c, i) => i % 2 === 0).join("+") + ";" + ids.filter((c, i) => i % 2 === 1).join("+"), name: qsTr("All: odd on the left, even on the right"), hint: qsTr("Every channel of the recording is heard.") })
         if (ids.length > 1)
-            list.push({ id: all + ";" + all, name: ids.length === 2 ? qsTr("Both together (mono)") : qsTr("All of them together (mono)"), hint: qsTr("Mixed into one, from both sides.") })
+            list.push({ id: all + ";" + all, name: ids.length === 2 && !(info.cameras > 1) ? qsTr("Both together (mono)") : qsTr("All of them together (mono)"), hint: qsTr("Mixed into one, from both sides.") })
         if (map !== "" && !list.some(a => a.id === map)) list.push({ id: map, name: qsTr("My own choice"), hint: qsTr("As set below for each channel.") })
         return list
     }
@@ -131,8 +137,8 @@ FluxDialog {
                     ChannelWave {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 30
-                        media: dialog.visible ? dialog.info.media || "" : ""
-                        channel: line.modelData.id
+                        media: dialog.visible ? line.modelData.media : ""
+                        channel: line.modelData.wave
                         color: line.place === "off" ? Theme.borderStrong : Theme.accentText
                     }
                     Rectangle {

@@ -1,39 +1,35 @@
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
-/* As the Broadcaster's: what it runs on at the left, what it is busy with and
- * how far that is, and the version at the right. */
+/* As the Broadcaster's: what it runs on at the left; at the right what it is
+ * busy with and how far that is, and the version. */
 Rectangle {
     id: bar
     readonly property var now: Editor.activity
     readonly property var sound: now.sound || null
-    readonly property var task: Editor.task
+    readonly property var jobs: {
+        /* Work that was asked for, and can be stopped */
+        const list = Editor.tasks.map(t => ({ key: t.id, title: t.title, progress: t.progress, seconds: t.seconds, left: t.left, stop: true, stopping: t.stopping,
+                                             detail: t.all > 1 ? qsTr("%1 of %2: %3").arg(t.at).arg(t.all).arg(t.name) : t.name }))
+        if (sound)
+            list.push({ key: "sound", title: qsTr("Loading sound"), progress: sound.progress, seconds: sound.seconds, left: -1, files: sound.files,
+                        text: sound.all > 1 ? qsTr("Loading sound %1 of %2: %3").arg(sound.at).arg(sound.all).arg(sound.name) : qsTr("Loading sound: %1").arg(sound.name),
+                        hint: qsTr("Each file's sound is read once and kept in the media cache, for playing at once and for the waveforms."),
+                        more: sound.waiting > 0 ? qsTr("%n more waiting: %1", "", sound.waiting).arg(sound.next.join(", ") + (sound.waiting > sound.next.length ? "…" : "")) : "" })
+        if (now.graphics === true)
+            list.push({ key: "graphics", title: qsTr("Starting Flux Motion…"), progress: -1,
+                        hint: qsTr("Flux Motion draws the graphics and the virtual sets. They show as soon as it has started.") })
+        if (now.pictures > 0)
+            list.push({ key: "pictures", title: qsTr("Small pictures"), progress: -1, text: qsTr("%n small picture(s) left", "", now.pictures),
+                        detail: qsTr("%n small picture(s) left", "", now.pictures) + ", " + qsTr("for the timeline and the project.") })
+        return list
+    }
     implicitHeight: 26
     color: Theme.window
 
     component Say: VisionLabel { font.pixelSize: Theme.smallFontSize; color: Theme.muted }
     component Figures: Text { color: Theme.muted; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize }
-    /* progress below 0: there is no telling how far. */
-    component Progress: Rectangle {
-        id: groove
-        property real progress: -1
-        Layout.preferredWidth: 110
-        Layout.preferredHeight: 4
-        radius: 2
-        color: Theme.border
-        clip: true
-        Rectangle {
-            visible: groove.progress >= 0
-            width: parent.width * Math.min(1, Math.max(0, groove.progress)); height: parent.height; radius: 2
-            color: Theme.accentText
-        }
-        Rectangle {
-            visible: groove.progress < 0
-            width: 30; height: parent.height; radius: 2
-            color: Theme.accentText
-            NumberAnimation on x { running: groove.visible && groove.progress < 0; loops: Animation.Infinite; from: -30; to: 110; duration: 1200 }
-        }
-    }
 
     Rectangle { width: parent.width; height: 1; color: Theme.border }
     RowLayout {
@@ -52,34 +48,9 @@ Rectangle {
             color: Theme.warning
         }
 
-        /* Work that was asked for, and can be stopped */
-        RowLayout {
-            visible: !!bar.task.title
-            spacing: 8
-            Say { text: (bar.task.title || "") + (bar.task.progress >= 0 ? "  " + Math.floor(bar.task.progress * 100) + "%" : ""); color: Theme.accentText; Layout.maximumWidth: 360 }
-            Progress { progress: bar.task.progress !== undefined ? bar.task.progress : -1 }
-            IconToggle { name: "close"; size: 12; onClicked: Editor.cancelTask() }
-        }
-        RowLayout {
-            visible: !!bar.sound
-            spacing: 8
-            Say {
-                Layout.maximumWidth: 420
-                color: Theme.accentText
-                text: !bar.sound ? "" : (bar.sound.all > 1 ? qsTr("Loading sound %1 of %2: %3").arg(bar.sound.at).arg(bar.sound.all).arg(bar.sound.name)
-                                                           : qsTr("Loading sound: %1").arg(bar.sound.name)) + "  " + Math.round(bar.sound.progress * 100) + "%"
-            }
-            Progress { progress: bar.sound ? bar.sound.progress : 0 }
-        }
-        RowLayout {
-            visible: bar.now.graphics === true
-            spacing: 8
-            Say { text: qsTr("Starting Flux Motion…"); color: Theme.accentText }
-            Progress {}
-        }
-        Say { visible: bar.now.pictures > 0; text: qsTr("%n small picture(s) left", "", bar.now.pictures || 0) }
         Item { Layout.fillWidth: true }
         Say { visible: Editor.selectedCount > 0; text: qsTr("%n clip(s) chosen", "", Editor.selectedCount) }
+        ActivityStatus { jobs: bar.jobs; onStopRequested: (key) => Editor.cancelTask(key) }
         Say { text: "v" + fluxVersion }
     }
 }

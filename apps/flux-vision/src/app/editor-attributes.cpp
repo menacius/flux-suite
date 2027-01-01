@@ -399,56 +399,177 @@ QList<qint64> Editor::soundClips() const
     return list;
 }
 
+Editor::SoundChannels Editor::soundChannels(const MediaItem &item, const Clip *clip) const
+{
+    SoundChannels all;
+    all.usual.set = true;
+    if (item.kind == MediaKind::Sequence) {
+        all.tracks = true;
+        if (const Sequence *q = m_project.sequence(item.sequence))
+            for (const Track &track : q->tracks) {
+                if (track.video || track.clips.isEmpty())
+                    continue;
+                for (int side = 0; side < 2; ++side) {
+                    const QString id = QStringLiteral("%1.%2").arg(track.id).arg(side);
+                    all.list.append({id, side ? tr("Right") : tr("Left"), track.mute ? tr("%1 (muted)").arg(track.name) : track.name,
+                                     all.streams, item.id, id, 1 << side});
+                    all.usual.sides[side].append({int(track.id), side});
+                }
+                ++all.streams;
+            }
+        return all;
+    }
+    /* The channels of a file (null: a left and a right), and what is usually
+     * heard of them. `first`: the number of its first stream here. */
+    const auto add = [&all](const MediaItem *file, const QString &camera, int first, const ChannelMap &part) {
+        const QList<SoundStream> streams = file ? known_streams(file->path) : QList<SoundStream>{{2, true, {}, {}, {"FL", "FR"}}};
+        ChannelMap usual;
+        usual.set = true;
+        for (int i = 0; i < streams.size(); ++i) {
+            const SoundStream &stream = streams[i];
+            QString name = tr("Sound %1").arg(i + 1);
+            QStringList more{stream.title, stream.language};
+            more.removeAll(QString());
+            if (!more.isEmpty())
+                name += QStringLiteral(" (%1)").arg(more.join(QStringLiteral(", ")));
+            if (!camera.isEmpty())
+                name = streams.size() > 1 ? camera + QStringLiteral(", ") + name : camera;
+            bool any = false;
+            for (int c = 0; c < stream.channels; ++c) {
+                if (part.set && !part.sides[0].contains({i, c}) && !part.sides[1].contains({i, c}))
+                    continue;
+                static const QHash<QString, const char *> known{
+                    {QStringLiteral("FL"), QT_TR_NOOP("Left")},        {QStringLiteral("FR"), QT_TR_NOOP("Right")},
+                    {QStringLiteral("FC"), QT_TR_NOOP("Centre")},      {QStringLiteral("LFE"), QT_TR_NOOP("Low frequencies")},
+                    {QStringLiteral("BL"), QT_TR_NOOP("Back left")},   {QStringLiteral("BR"), QT_TR_NOOP("Back right")},
+                    {QStringLiteral("SL"), QT_TR_NOOP("Side left")},   {QStringLiteral("SR"), QT_TR_NOOP("Side right")}};
+                const char *place = stream.channels == 1 ? QT_TR_NOOP("Mono") : known.value(stream.names.value(c), nullptr);
+                const int sides = stream.channels == 1 ? 3 : 1 << c % 2;
+                all.list.append({QStringLiteral("%1.%2").arg(first + i).arg(c), place ? tr(place) : tr("Channel %1").arg(c + 1), name,
+                                 all.streams, file ? file->id : QString(), QStringLiteral("%1.%2").arg(i).arg(c), sides});
+                any = true;
+                for (int side = 0; side < 2 && stream.main; ++side)
+                    if (sides & 1 << side)
+                        usual.sides[side].append({i, c});
+            }
+            all.streams += any;
+        }
+        if (part.set)
+            usual = part;
+        for (QList<ChannelRef> &side : usual.sides)
+            for (ChannelRef &ref : side)
+                ref.stream += first;
+        return usual;
+    };
+    if (item.kind != MediaKind::Multicam) {
+        all.usual = add(item.kind == MediaKind::File ? &item : nullptr, {}, 0, {});
+        return all;
+    }
+    /* Every camera's, whichever is heard. */
+    const QString key = QStringLiteral("channels");
+    const int heard = clip ? angle_of(*clip, false) : item.settings.value(QStringLiteral("audio")).toInt();
+    struct Camera {
+        int angle;
+        const MediaItem *file;
+        ChannelMap own; /* chosen in the multicam's timeline, or for the file */
+        bool apart;
+    };
+    QList<Camera> cameras;
+    const Sequence *q = item.sequence.isEmpty() ? nullptr : m_project.sequence(item.sequence);
+    for (int i = 0; i < item.angles.size(); ++i) {
+        if (!angle_has(m_project, item, i, false))
+            continue;
+        Camera camera{i, nullptr, {}, false};
+        if (item.sequence.isEmpty()) {
+            camera.file = m_project.item(item.angles[i].media);
+        } else if (const Track *track = q ? q->track(item.angles[i].audio) : nullptr) {
+            for (const Clip &part : track->clips)
+                if (const MediaItem *of = m_project.item(part.media); !camera.file && of && of->kind == MediaKind::File && of->audio) {
+                    camera.file = of;
+                    camera.own = channel_map(part.settings.value(key));
+                    camera.apart = camera.own.set;
+                }
+        }
+        if (camera.file && !camera.own.set)
+            camera.own = channel_map(camera.file->settings.value(key));
+        cameras.append(camera);
+    }
+    for (const Camera &camera : std::as_const(cameras)) {
+        /* One file's channels on tracks of their own: each says its own. */
+        const bool apart = camera.apart && std::count_if(cameras.begin(), cameras.end(), [&](const Camera &c) { return c.file == camera.file; }) > 1;
+        const int first = (camera.angle + 1) * kCameraStreams;
+        ChannelMap usual = add(camera.file, item.angles[camera.angle].name, first, apart ? camera.own : ChannelMap{});
+        if (camera.own.set && !apart) {
+            usual = camera.own;
+            for (QList<ChannelRef> &side : usual.sides)
+                for (ChannelRef &ref : side)
+                    ref.stream += first;
+        }
+        all.cameras.append({item.angles[camera.angle].name, usual});
+        if (camera.angle == heard)
+            all.usual = usual;
+    }
+    return all;
+}
+
+/* The chosen clips that one choice of channels can be for: the tracks of a
+ * sequence and the cameras of a multicam clip are its own. */
+QList<qint64> Editor::channelClips() const
+{
+    QList<qint64> clips = soundClips();
+    const Sequence *s = active();
+    const Clip *first = clips.isEmpty() ? nullptr : s->clip(clips.first());
+    const auto own = [&](const Clip &clip) {
+        const MediaItem *item = m_project.item(clip.media);
+        return item && (item->kind == MediaKind::Multicam || item->kind == MediaKind::Sequence);
+    };
+    if (first)
+        clips.removeIf([&, media = first->media, apart = own(*first)](qint64 id) {
+            const Clip *clip = s->clip(id);
+            return clip && clip->media != media && (apart || own(*clip));
+        });
+    return clips;
+}
+
 QVariantMap Editor::audioChannels(const QString &media) const
 {
     const Sequence *s = active();
-    const QList<qint64> clips = media.isEmpty() ? soundClips() : QList<qint64>();
+    const QList<qint64> clips = media.isEmpty() ? channelClips() : QList<qint64>();
     const Clip *clip = clips.isEmpty() ? nullptr : s->clip(clips.first());
     const MediaItem *item = m_project.item(clip ? clip->media : media);
     if (!item || !item->audio)
         return {};
+    const SoundChannels all = soundChannels(*item, clip);
     QVariantList channels;
-    ChannelMap usual;
-    usual.set = true;
-    const QList<SoundStream> streams = item->kind == MediaKind::File ? sound_streams(item->path)
-                                                                     : QList<SoundStream>{{2, true, {}, {}, {"FL", "FR"}}};
-    for (int i = 0; i < streams.size(); ++i) {
-        const SoundStream &stream = streams[i];
-        QString name = tr("Sound %1").arg(i + 1);
-        QStringList more{stream.title, stream.language};
-        more.removeAll(QString());
-        if (!more.isEmpty())
-            name += QStringLiteral(" (%1)").arg(more.join(QStringLiteral(", ")));
-        for (int c = 0; c < stream.channels; ++c) {
-            static const QHash<QString, const char *> known{
-                {QStringLiteral("FL"), QT_TR_NOOP("Left")},        {QStringLiteral("FR"), QT_TR_NOOP("Right")},
-                {QStringLiteral("FC"), QT_TR_NOOP("Centre")},      {QStringLiteral("LFE"), QT_TR_NOOP("Low frequencies")},
-                {QStringLiteral("BL"), QT_TR_NOOP("Back left")},   {QStringLiteral("BR"), QT_TR_NOOP("Back right")},
-                {QStringLiteral("SL"), QT_TR_NOOP("Side left")},   {QStringLiteral("SR"), QT_TR_NOOP("Side right")}};
-            const char *place = stream.channels == 1 ? QT_TR_NOOP("Mono") : known.value(stream.names.value(c), nullptr);
-            channels.append(QVariantMap{{QStringLiteral("id"), QStringLiteral("%1.%2").arg(i).arg(c)},
-                                        {QStringLiteral("stream"), i},
-                                        {QStringLiteral("streamName"), name},
-                                        {QStringLiteral("name"), place ? tr(place) : tr("Channel %1").arg(c + 1)}});
-            if (stream.main) {
-                if (stream.channels == 1 || c % 2 == 0)
-                    usual.sides[0].append({i, c});
-                if (stream.channels == 1 || c % 2 == 1)
-                    usual.sides[1].append({i, c});
-            }
-        }
-    }
+    for (const SoundChannel &one : all.list)
+        channels.append(QVariantMap{{QStringLiteral("id"), one.id}, {QStringLiteral("stream"), one.stream},
+                                    {QStringLiteral("streamName"), one.group}, {QStringLiteral("name"), one.name},
+                                    {QStringLiteral("media"), one.media}, {QStringLiteral("wave"), one.wave}, {QStringLiteral("sides"), one.sides}});
     const QString key = QStringLiteral("channels");
-    const QString now = clip ? clip->settings.value(key) : item->settings.value(key);
-    return {{QStringLiteral("media"), item->id},
-            {QStringLiteral("name"), clip && !clip->name.isEmpty() ? clip->name : item->name},
+    /* Written for the camera that is heard, whichever it is: which it is here. */
+    const auto full = [&](const QString &text) {
+        ChannelMap map = channel_map(text);
+        if (item->kind != MediaKind::Multicam || !map.set)
+            return text;
+        const int heard = clip ? angle_of(*clip, false) : item->settings.value(QStringLiteral("audio")).toInt();
+        for (QList<ChannelRef> &side : map.sides)
+            for (ChannelRef &ref : side)
+                if (ref.stream < kCameraStreams)
+                    ref.stream += (heard + 1) * kCameraStreams;
+        return channel_text(map);
+    };
+    const QString now = full(clip ? clip->settings.value(key) : item->settings.value(key));
+    return {{QStringLiteral("name"), clip && !clip->name.isEmpty() ? clip->name : item->name},
             {QStringLiteral("clip"), clip != nullptr},
             {QStringLiteral("count"), clip ? int(clips.size()) : 1},
-            {QStringLiteral("file"), item->kind == MediaKind::File},
-            {QStringLiteral("streams"), int(streams.size())},
+            /* Whose channels can each have a clip, as it is put in a timeline. */
+            {QStringLiteral("file"), item->kind != MediaKind::Title},
+            {QStringLiteral("cameras"), int(all.cameras.size())},
+            {QStringLiteral("streams"), all.streams},
+            {QStringLiteral("tracks"), all.tracks},
             {QStringLiteral("channels"), channels},
             /* What is heard when nothing is chosen here. */
-            {QStringLiteral("usual"), clip && channel_map(item->settings.value(key)).set ? item->settings.value(key) : channel_text(usual)},
+            {QStringLiteral("usual"), clip && channel_map(item->settings.value(key)).set ? full(item->settings.value(key)) : channel_text(all.usual)},
             {QStringLiteral("map"), now},
             {QStringLiteral("each"), !item->settings.value(QStringLiteral("channel_clips")).isEmpty()}};
 }
@@ -467,12 +588,12 @@ void Editor::setAudioChannels(const QStringList &media, const QString &map, cons
             for (const QString &id : media)
                 if (MediaItem *item = project.item(id); item && item->audio) {
                     put(item->settings, key, map);
-                    put(item->settings, apart, item->kind == MediaKind::File ? each.join(QLatin1Char(',')) : QString());
+                    put(item->settings, apart, item->kind != MediaKind::Title ? each.join(QLatin1Char(',')) : QString());
                 }
         });
         return;
     }
-    const QList<qint64> clips = soundClips();
+    const QList<qint64> clips = channelClips();
     change(tr("Audio channels"), [&](Project &, Sequence &s) {
         for (Track &track : s.tracks)
             for (Clip &clip : track.clips) {
@@ -491,15 +612,9 @@ void Editor::splitChannels()
     for (const qint64 id : clips)
         if (const Clip *clip = active()->clip(id); clip && !of.contains(clip->media)) {
             QStringList ids;
-            const MediaItem *item = std::as_const(m_project).item(clip->media);
-            if (item && item->kind == MediaKind::File) {
-                const QList<SoundStream> streams = sound_streams(item->path);
-                for (int i = 0; i < streams.size(); ++i)
-                    for (int c = 0; c < streams[i].channels; ++c)
-                        ids << QStringLiteral("%1.%2").arg(i).arg(c);
-            } else {
-                ids << QStringLiteral("0.0") << QStringLiteral("0.1");
-            }
+            if (const MediaItem *item = std::as_const(m_project).item(clip->media))
+                for (const SoundChannel &one : soundChannels(*item, clip).list)
+                    ids << one.id;
             of.insert(clip->media, ids);
         }
     if (std::none_of(of.begin(), of.end(), [](const QStringList &ids) { return ids.size() > 1; })) {
@@ -551,14 +666,27 @@ void Editor::watchActivity()
     m_soundsAll = sound.left ? std::max(m_soundsAll, sound.left) : 0;
     /* One that is on the disk already is there at once: nothing to say. */
     m_soundsSeen = sound.left ? m_soundsSeen + 1 : 0;
+    if (m_soundsSeen == 1)
+        m_soundsSince.start();
     QVariantMap now;
-    if (m_soundsSeen > 1)
+    if (m_soundsSeen > 1) {
+        QVariantList files;
+        QStringList next;
+        for (const auto &[name, progress] : sound.files)
+            files.append(QVariantMap{{QStringLiteral("name"), name}, {QStringLiteral("progress"), std::round(std::clamp(progress, 0.0, 1.0) * 100) / 100}});
+        for (const QString &name : sound.next)
+            next << name;
         now[QStringLiteral("sound")] = QVariantMap{
             {QStringLiteral("name"), sound.name},
+            {QStringLiteral("files"), files},
+            {QStringLiteral("next"), next},
+            {QStringLiteral("waiting"), sound.left - int(sound.files.size())},
+            {QStringLiteral("seconds"), m_soundsSince.elapsed() / 1000},
             {QStringLiteral("at"), m_soundsAll - sound.left + 1},
             {QStringLiteral("all"), m_soundsAll},
             {QStringLiteral("progress"),
              std::round(std::clamp((m_soundsAll - sound.left + sound.progress) / std::max(1, m_soundsAll), 0.0, 1.0) * 100) / 100}};
+    }
     /* What was read of it since is drawn. */
     if (m_soundsSeen)
         emit drawn();

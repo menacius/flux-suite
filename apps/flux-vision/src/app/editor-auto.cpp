@@ -2,14 +2,19 @@
 
 #include "editor.h"
 
+#include "core/media/look.h"
 #include "flux-render/sets.h"
 
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <map>
+#include <thread>
 
 namespace flux::vision {
 
@@ -72,7 +77,8 @@ void Editor::setMulticamView(bool on)
     emit multicamChanged();
 }
 
-/* While it plays, a cut there; standing, the camera of the clip there. */
+/* With the cameras in view a choice while it plays is a cut there. Otherwise,
+ * and standing, it is the camera of the whole clip there. */
 void Editor::switchAngle(int angle, bool cut)
 {
     const Sequence *s = active();
@@ -94,7 +100,7 @@ void Editor::switchAngle(int angle, bool cut)
                 }
     if (!id)
         return;
-    const bool live = playing();
+    const bool live = playing() && m_multicamView;
     const qint64 at = m_position;
     change(tr("Camera %1").arg(angle + 1), [&](Project &project, Sequence &q) {
         if (live || cut)
@@ -129,6 +135,7 @@ void Editor::makeMulticam(const QStringList &media, const QString &how, const QS
             const SoundPtr reference = sounds->wait(items[main].path);
             for (int i = 0; i < items.size() && !task.stop; ++i) {
                 task.progress = double(i) / double(items.size());
+                task.step(i + 1, items.size(), items[i].name);
                 if (i == main)
                     continue;
                 const SoundPtr sound = items[i].audio ? sounds->wait(items[i].path) : nullptr;
@@ -253,9 +260,14 @@ void Editor::syncSelected()
 
 /* ---- the sound of a part of a sequence ---- */
 
+QString Editor::reading_sound(const QString &path, double at)
+{
+    return tr("Reading the sound of %1 (%2%)").arg(QFileInfo(path.section(QLatin1Char('|'), 0, 0)).fileName()).arg(int(at * 100));
+}
+
 std::vector<float> Editor::trackLevels(const Project &given, const QString &sequence, const edit::Ids &tracks, qint64 from,
                                        qint64 to, const std::shared_ptr<AudioCache> &sounds, const AudioMix::TitleSound &titles,
-                                       std::vector<float> *samples, Task &task)
+                                       std::vector<float> *samples, Task &task, const Saying &say)
 {
     Project project = given;
     Sequence *s = project.sequence(sequence);
@@ -268,12 +280,21 @@ std::vector<float> Editor::trackLevels(const Project &given, const QString &sequ
         }
     AudioMix mix(sounds, true);
     mix.setTitleSound(titles);
+    /* Reading a file is most of it; what is there already is only mixed. */
+    double read = 0;
+    mix.setWaiting([&](const QString &path, double at) {
+        if (say)
+            say(read = std::max(read, 0.8 * at), reading_sound(path, at));
+        return !task.stop.load();
+    });
     const int step = int(std::lround(kLevelStep * kSampleRate));
     const std::int64_t first = std::llround(s->rate.seconds(from) * kSampleRate),
                        count = std::llround(s->rate.seconds(to - from) * kSampleRate);
     std::vector<float> levels, block(std::size_t(step) * 2);
     for (std::int64_t at = 0; at < count && !task.stop; at += step) {
         mix.mix(project, sequence, first + at, step, block.data(), true);
+        if (say && at / step % 256 == 0)
+            say(read + (1 - read) * double(at) / double(count), tr("Listening to the sound"));
         double energy = 0;
         for (int i = 0; i < step; ++i) {
             const double v = 0.5 * (block[std::size_t(i) * 2] + block[std::size_t(i) * 2 + 1]);
@@ -287,6 +308,87 @@ std::vector<float> Editor::trackLevels(const Project &given, const QString &sequ
 }
 
 /* ---- cameras chosen by themselves ---- */
+
+static const QString kShots = QStringLiteral("shots");
+
+/* When each of some cameras of a multicam clip moves, by kLookStep from the
+ * clip's start. One with nothing there counts as one that moves. */
+std::vector<std::vector<bool>> Editor::camerasMoving(const Project &project, const Sequence &sequence, const Clip &clip, const MediaItem &item,
+                                                     const QStringList &cameras, Task &task, const std::function<void(double)> &say)
+{
+    const double length = sequence.rate.seconds(clip.length);
+    const std::size_t steps = std::size_t(std::ceil(length / kLookStep));
+    struct Part {
+        QString path;
+        double from = 1e18, to = -1;
+        std::vector<bool> moves;
+    };
+    std::map<QString, Part> parts; /* by media */
+    struct Place {
+        const Part *part = nullptr;
+        double time = 0;
+        bool there = false;
+    };
+    std::vector<std::vector<Place>> places(std::size_t(cameras.size()), std::vector<Place>(steps));
+    for (std::size_t c = 0; c < places.size(); ++c)
+        for (std::size_t i = 0; i < steps; ++i) {
+            const double at = (double(i) + 0.5) * kLookStep;
+            const double seconds = clip.in + at * clip.speed * (clip.reverse ? -1 : 1);
+            const AngleAt there = angle_at(project, item, cameras[int(c)].toInt(), seconds, true);
+            Place &place = places[c][i];
+            place.there = there.media != nullptr;
+            if (!there.media || there.media->kind != MediaKind::File || !there.media->video)
+                continue;
+            Part &part = parts[there.media->id];
+            const QString proxy = there.media->settings.value(QStringLiteral("proxy"));
+            part.path = !proxy.isEmpty() && QFileInfo::exists(proxy) ? proxy : there.media->path;
+            part.from = std::min(part.from, there.time);
+            part.to = std::max(part.to, there.time);
+            place.part = &part;
+            place.time = there.time;
+        }
+    /* A few files at a time. */
+    std::vector<Part *> todo;
+    for (auto &[media, part] : parts)
+        todo.push_back(&part);
+    std::atomic<std::size_t> next{0};
+    std::vector<std::atomic<double>> done(todo.size());
+    const auto run = [&] {
+        for (std::size_t n; (n = next++) < todo.size() && !task.stop;) {
+            task.step(qint64(n) + 1, qint64(todo.size()), QFileInfo(todo[n]->path).fileName());
+            Watch watch;
+            watch.stop = &task.stop;
+            watch.progress = [&, n](double at) {
+                done[n] = at;
+                double all = 0;
+                for (const auto &one : done)
+                    all += one;
+                say(all / double(done.size()));
+            };
+            todo[n]->moves = camera_moves(todo[n]->path, todo[n]->from, todo[n]->to, watch);
+            done[n] = 1;
+        }
+    };
+    {
+        std::vector<std::jthread> threads;
+        for (std::size_t i = 1; i < std::min<std::size_t>(3, todo.size()); ++i)
+            threads.emplace_back(run);
+        run();
+    }
+    std::vector<std::vector<bool>> moving(places.size(), std::vector<bool>(steps));
+    for (std::size_t c = 0; c < places.size(); ++c)
+        for (std::size_t i = 0; i < steps; ++i) {
+            const Place &place = places[c][i];
+            if (!place.part) {
+                moving[c][i] = !place.there;
+                continue;
+            }
+            const double first = std::floor(std::max(0.0, place.part->from) / kMoveStep);
+            const std::size_t at = std::size_t(std::max(0.0, std::floor(std::max(0.0, place.time) / kMoveStep) - first));
+            moving[c][i] = at < place.part->moves.size() && place.part->moves[at];
+        }
+    return moving;
+}
 
 QVariantMap Editor::autoCamerasInfo() const
 {
@@ -336,12 +438,15 @@ QVariantMap Editor::autoCamerasInfo() const
             {QStringLiteral("name"), item->name},
             {QStringLiteral("multicam"), item->kind == MediaKind::Multicam},
             {QStringLiteral("cameras"), cameras},
+            {QStringLiteral("shots"), QJsonDocument::fromJson(item->settings.value(kShots).toUtf8()).object().toVariantMap()},
             {QStringLiteral("mics"), mics},
             {QStringLiteral("length"), s->rate.seconds(clip->length)}};
 }
 
-/* options: by ("speaker", "music", "pace"), shortest, longest, reaction,
- * beats, seed, music (a mic's id), speakers [{ mic, cameras: [ids] }], wide [ids]. */
+/* options: by ("speaker", "music", "pace", "still"), shortest, longest,
+ * reaction, beats, seed, music (a mic's id), speakers [{ mic, cameras: [ids] }],
+ * shots { camera id: "close" or "wide" }, favour ("close", "wide"), still:
+ * only to cameras that do not move. */
 void Editor::autoCameras(const QVariantMap &options)
 {
     const QVariantMap info = autoCamerasInfo();
@@ -365,14 +470,25 @@ void Editor::autoCameras(const QVariantMap &options)
     };
     CameraPlan plan;
     const QString by = options.value(QStringLiteral("by")).toString();
-    plan.by = by == QLatin1String("music") ? CameraPlan::By::Music : by == QLatin1String("pace") ? CameraPlan::By::Pace : CameraPlan::By::Speaker;
+    plan.by = by == QLatin1String("music") ? CameraPlan::By::Music : by == QLatin1String("pace") ? CameraPlan::By::Pace
+              : by == QLatin1String("still") ? CameraPlan::By::Still : CameraPlan::By::Speaker;
     plan.shortest = options.value(QStringLiteral("shortest"), 2.5).toDouble();
     plan.longest = std::max(plan.shortest, options.value(QStringLiteral("longest"), 14).toDouble());
     plan.reaction = options.value(QStringLiteral("reaction"), 0.25).toDouble();
     plan.beatsEach = std::max(1, options.value(QStringLiteral("beats"), 4).toInt());
     plan.seed = options.value(QStringLiteral("seed"), 1).toUInt();
     plan.angles = int(cameras.size());
-    plan.wide = places(options.value(QStringLiteral("wide")));
+    const QVariantMap shots = options.value(QStringLiteral("shots")).toMap();
+    for (int i = 0; i < cameras.size(); ++i) {
+        const QString shot = shots.value(cameras[i]).toString();
+        if (shot == QLatin1String("wide"))
+            plan.wide.push_back(i);
+        else if (shot == QLatin1String("close"))
+            plan.close.push_back(i);
+    }
+    const QString favour = options.value(QStringLiteral("favour")).toString();
+    plan.favour = favour == QLatin1String("close") ? 1 : favour == QLatin1String("wide") ? -1 : 0;
+    const bool still = item.kind == MediaKind::Multicam && (plan.by == CameraPlan::By::Still || options.value(QStringLiteral("still")).toBool());
     QStringList mics;
     if (plan.by == CameraPlan::By::Speaker) {
         for (const QVariant &speaker : options.value(QStringLiteral("speakers")).toList()) {
@@ -395,11 +511,37 @@ void Editor::autoCameras(const QVariantMap &options)
         return;
     }
     const double length = s->rate.seconds(clip.length);
-    work(tr("Choosing cameras…"), [this, plan, mics, music, clip, item, length, cameras, project = m_project, id = s->id, sounds = m_sounds,
+    work(tr("Choosing cameras…"), [this, plan, still, shots, mics, music, clip, item, length, cameras, project = m_project, id = s->id, sounds = m_sounds,
                                     titles = m_titleSound](Task &task) -> Finish {
-        const auto listen = [&](const QString &mic, std::vector<float> *samples) -> std::vector<float> {
+        /* The sound and the pictures at the same time. The pictures, which
+         * take the longest, are what it says it is at. */
+        std::atomic<double> heard{0}, seen{0};
+        task.progress = 0;
+        const auto tell = [&] { task.progress = still ? 0.25 * heard + 0.75 * seen : heard.load(); };
+        std::vector<std::vector<bool>> moving;
+        std::jthread looking;
+        if (still)
+            looking = std::jthread([&] {
+                moving = camerasMoving(project, *project.sequence(id), clip, item, cameras, task, [&](double at) {
+                    seen = at;
+                    tell();
+                });
+                seen = 1;
+                tell();
+            });
+        const auto listen = [&](const QString &mic, int which, int all) -> std::vector<float> {
+            const Saying say = [&, which, all](double at, const QString &what) {
+                heard = (which + at) / all;
+                tell();
+                if (!still || seen >= 1)
+                    task.step(0, 0, what);
+            };
+            const AudioCache::Waiting waiting = [&](const QString &path, double at) {
+                say(0.8 * at, reading_sound(path, at));
+                return !task.stop.load();
+            };
             if (mic.startsWith(QLatin1String("track:")))
-                return trackLevels(project, id, {mic.mid(6).toLongLong()}, clip.start, clip.end(), sounds, titles, samples, task);
+                return trackLevels(project, id, {mic.mid(6).toLongLong()}, clip.start, clip.end(), sounds, titles, nullptr, task, say);
             if (mic.startsWith(QLatin1String("angle:"))) {
                 const int of = mic.mid(6).toInt();
                 if (!item.sequence.isEmpty()) {
@@ -412,14 +554,16 @@ void Editor::autoCameras(const QVariantMap &options)
                     heard.effects.clear();
                     heard.params.clear();
                     heard.settings[QStringLiteral("audio_angle")] = QString::number(of);
+                    heard.settings.remove(QStringLiteral("channels"));
                     track.clips = {heard};
                     alone.sequence(id)->tracks = {track};
-                    return trackLevels(alone, id, {}, clip.start, clip.end(), sounds, titles, samples, task);
+                    alone.item(item.id)->settings.remove(QStringLiteral("channels"));
+                    return trackLevels(alone, id, {}, clip.start, clip.end(), sounds, titles, nullptr, task, say);
                 }
                 const Angle angle = item.angles.value(of);
                 const MediaItem *file = project.item(angle.media);
-                const SoundPtr sound = file ? sounds->wait(file->path) : nullptr;
-                if (!sound)
+                const SoundPtr sound = file ? sounds->wait(file->path, nullptr, waiting) : nullptr;
+                if (!sound || task.stop)
                     return {};
                 /* Cameras are cut on the clip's own clock; its speed is rarely
                  * not 1, and then the levels are stretched with it. */
@@ -432,22 +576,23 @@ void Editor::autoCameras(const QVariantMap &options)
                         fitted[i] = all[at];
                 return fitted;
             }
-            return trackLevels(project, id, {}, clip.start, clip.end(), sounds, titles, samples, task);
+            return trackLevels(project, id, {}, clip.start, clip.end(), sounds, titles, nullptr, task, say);
         };
         std::vector<std::vector<bool>> speakers;
         std::vector<float> level;
         Beats found;
         if (plan.by == CameraPlan::By::Speaker) {
-            std::vector<std::vector<float>> heard;
+            std::vector<std::vector<float>> voices;
             for (int i = 0; i < mics.size() && !task.stop; ++i) {
-                heard.push_back(listen(mics[i], nullptr));
-                task.progress = double(i + 1) / double(mics.size() + 1);
+                voices.push_back(listen(mics[i], i, int(mics.size())));
+                heard = double(i + 1) / double(mics.size());
+                tell();
             }
-            speakers = speaking(heard);
+            speakers = speaking(voices);
         } else if (plan.by == CameraPlan::By::Music) {
             const Angle angle = music.startsWith(QLatin1String("angle:")) ? item.angles.value(music.mid(6).toInt()) : Angle{};
             if (const MediaItem *file = angle.media.isEmpty() ? nullptr : project.item(angle.media)) {
-                if (const SoundPtr sound = sounds->wait(file->path))
+                if (const SoundPtr sound = sounds->wait(file->path, nullptr, task.waiting()); sound && !task.stop)
                     found = beats(*sound, clip.in - angle.offset, length, &task.stop);
             } else if (angle.audio) {
                 const Rate rate = project.sequence(item.sequence)->rate;
@@ -457,10 +602,19 @@ void Editor::autoCameras(const QVariantMap &options)
                 found = beatsOf(project, id, music, clip.start, clip.end(), sounds, task);
             }
         } else {
-            level = listen(music, nullptr);
+            level = listen(music, 0, 1);
         }
-        const std::vector<Pick> picks = task.stop ? std::vector<Pick>{} : plan_cameras(plan, length, speakers, level, found);
-        return [this, picks, cameras, clip, noBeats = plan.by == CameraPlan::By::Music && found.times.empty()] {
+        CameraPlan full = plan;
+        if (still) {
+            heard = 1;
+            tell();
+            looking.join();
+            full.moving = std::move(moving);
+        }
+        if (task.stop)
+            return {};
+        const std::vector<Pick> picks = plan_cameras(full, length, speakers, level, found);
+        return [this, picks, shots, cameras, clip, noBeats = plan.by == CameraPlan::By::Music && found.times.empty()] {
             if (noBeats) {
                 complain(tr("No beat was found in that sound."));
                 return;
@@ -478,6 +632,9 @@ void Editor::autoCameras(const QVariantMap &options)
                 } else {
                     made = apply_cameras(project, q, clip.id, picks, cameras);
                 }
+                /* For the next time. */
+                if (MediaItem *of = project.item(clip.media); of && !shots.isEmpty())
+                    of->settings[kShots] = QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(shots)).toJson(QJsonDocument::Compact));
             });
             select(made);
             inform(tr("%n cut(s). Undo brings the clip back as it was.", nullptr, std::max(0, int(picks.size()) - 1)));
@@ -498,8 +655,8 @@ Beats Editor::beatsOf(const Project &project, const QString &sequence, const QSt
         const MediaItem *item = project.item(clip.media);
         if (clip.end() <= from || clip.start >= to || !item || item->kind != MediaKind::File || clip.reverse)
             continue;
-        const SoundPtr sound = sounds->wait(item->path);
-        if (!sound)
+        const SoundPtr sound = sounds->wait(item->path, nullptr, task.waiting());
+        if (!sound || task.stop)
             continue;
         const Beats own = beats(*sound, clip.in, s->rate.seconds(clip.length) * clip.speed, &task.stop);
         const double at = s->rate.seconds(clip.start - from);
@@ -584,6 +741,7 @@ void Editor::autoMontage(const QStringList &media, const QString &music, const Q
     work(tr("Making a montage…"), [this, items, song = song ? *song : MediaItem{}, options, sounds = m_sounds](Task &task) -> Finish {
         std::vector<Source> sources;
         for (int i = 0; i < items.size() && !task.stop; ++i) {
+            task.step(i + 1, items.size(), items[i].name);
             Source source;
             source.media = items[i].id;
             source.duration = items[i].duration;

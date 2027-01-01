@@ -2,6 +2,10 @@
 
 #include "ffmpeg.h"
 
+#include <QDateTime>
+#include <QHash>
+#include <QMutex>
+#include <QDeadlineTimer>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QLocale>
@@ -69,6 +73,58 @@ QList<SoundStream> sound_streams(const QString &path)
         list << sound;
     }
     return list;
+}
+
+QList<SoundStream> known_streams(const QString &path)
+{
+    struct Known {
+        QDateTime written;
+        qint64 size = 0;
+        QList<SoundStream> streams;
+        QDeadlineTimer good;
+    };
+    /* Asked for every block of sound: whether the file is still the same is
+     * looked at now and then only. Of a file on a network each look takes
+     * longer than mixing the block. */
+    constexpr int kGoodMs = 3000;
+    static QMutex mutex;
+    static QHash<QString, Known> known;
+    {
+        const QMutexLocker lock(&mutex);
+        if (const auto it = known.constFind(path); it != known.cend() && !it->good.hasExpired())
+            return it->streams;
+    }
+    const QFileInfo file(path);
+    const QDateTime written = file.lastModified();
+    {
+        const QMutexLocker lock(&mutex);
+        if (const auto it = known.find(path); it != known.end() && it->written == written && it->size == file.size()) {
+            it->good.setRemainingTime(kGoodMs);
+            return it->streams;
+        }
+    }
+    const QList<SoundStream> streams = sound_streams(path);
+    const QMutexLocker lock(&mutex);
+    known.insert(path, {written, file.size(), streams, QDeadlineTimer(kGoodMs)});
+    return streams;
+}
+
+ChannelMap fitting_channels(const ChannelMap &map, const QString &path)
+{
+    if (!map.set)
+        return map;
+    const QList<SoundStream> streams = known_streams(path);
+    ChannelMap fit;
+    for (int side = 0; side < 2; ++side)
+        for (ChannelRef ref : map.sides[side]) {
+            const int there = ref.stream < streams.size() ? streams[ref.stream].channels : 0;
+            if (there == 1)
+                ref.channel = 0;
+            if (ref.channel < there && !fit.sides[side].contains(ref))
+                fit.sides[side].append(ref);
+        }
+    fit.set = !fit.sides[0].isEmpty() || !fit.sides[1].isEmpty();
+    return fit;
 }
 
 bool probe_media(const QString &path, MediaItem &item, QString *error)

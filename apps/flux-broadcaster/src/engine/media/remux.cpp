@@ -23,7 +23,8 @@ std::filesystem::path path_of(const std::string &utf8)
     return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
 }
 
-bool copy(const std::string &source, const std::string &target, std::string &error)
+bool copy(const std::string &source, const std::string &target, std::string &error,
+          const std::function<bool(double)> &progress)
 {
     AVFormatContext *in = nullptr, *out = nullptr;
     AVPacket *packet = av_packet_alloc();
@@ -77,7 +78,13 @@ bool copy(const std::string &source, const std::string &target, std::string &err
             error = "MP4 cannot hold this file: " + text(result);
             return false;
         }
-        while ((result = av_read_frame(in, packet)) >= 0) {
+        const std::int64_t size = in->pb ? avio_size(in->pb) : 0;
+        for (int count = 0; (result = av_read_frame(in, packet)) >= 0; ++count) {
+            if (progress && count % 64 == 0 && !progress(size > 0 ? double(avio_tell(in->pb)) / double(size) : 0.0)) {
+                av_packet_unref(packet);
+                error = "Stopped";
+                return false;
+            }
             const int index = packet->stream_index < int(map.size()) ? map[std::size_t(packet->stream_index)] : -1;
             if (index >= 0) {
                 av_packet_rescale_ts(packet, in->streams[packet->stream_index]->time_base,
@@ -117,11 +124,12 @@ bool copy(const std::string &source, const std::string &target, std::string &err
 
 } // namespace
 
-bool remux_to_mp4(const std::string &source, const std::string &target, std::string &error)
+bool remux_to_mp4(const std::string &source, const std::string &target, std::string &error,
+                  const std::function<bool(double)> &progress)
 {
     const std::string partial = target + ".part";
     std::error_code code;
-    if (!copy(source, partial, error)) {
+    if (!copy(source, partial, error, progress)) {
         std::filesystem::remove(path_of(partial), code);
         return false;
     }

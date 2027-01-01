@@ -1,5 +1,6 @@
 #include "audio-mix.h"
 
+#include "../media/probe.h"
 #include "../model/multicam.h"
 #include "vst-rack.h"
 
@@ -132,18 +133,44 @@ void AudioMix::media(const Run &run, const MediaItem &item, const Clip &clip, do
     QString path;
     const Sequence *nested = nullptr;
     qint64 only = 0;
-    /* A file's own choice, or the clip's in its place; of anything else, what
-     * is done with its left and right. */
+    /* A file's own choice, or the clip's in its place; of a graphic, what is
+     * done with its left and right. */
     const QString named = QStringLiteral("channels");
     ChannelMap map = channel_map(clip.settings.value(named)), after;
-    if (!map.set)
+    /* Pasted from a multicam clip: its cameras are not here. */
+    if (!map.set || (item.kind == MediaKind::File && names_cameras(map)))
         map = channel_map(item.settings.value(named));
-    if (item.kind != MediaKind::File)
+    if (item.kind == MediaKind::Title)
         after = std::exchange(map, {});
+    /* Of several cameras: each by itself, added up. */
+    if (item.kind == MediaKind::Multicam && names_cameras(map)) {
+        std::vector<float> one(std::size_t(frames) * 2);
+        const QMap<int, ChannelMap> by = channels_by_camera(map, angle_of(clip, false));
+        for (auto it = by.begin(); it != by.end(); ++it) {
+            if (!angle_has(run.project, item, it.key(), false))
+                continue;
+            Clip camera = clip;
+            camera.settings[QStringLiteral("audio_angle")] = QString::number(it.key());
+            camera.settings[named] = channel_text(*it);
+            Run own = run;
+            own.prefix += QStringLiteral("camera %1/").arg(it.key());
+            media(own, item, camera, from, step, frames, one.data());
+            for (std::size_t i = 0; i < one.size(); ++i)
+                out[i] += one[i];
+        }
+        return;
+    }
+    /* In a camera's track, what is not a file: its left and right. */
+    if (run.files && item.kind != MediaKind::File && !clip.settings.contains(named))
+        after = *run.files;
     switch (item.kind) {
     case MediaKind::File:
         if (item.audio)
             path = item.path;
+        /* Chosen for the multicam clip this is a camera's sound in. */
+        if (run.files)
+            if (const ChannelMap fit = fitting_channels(*run.files, path); fit.set)
+                map = fit;
         break;
     case MediaKind::Multicam: {
         /* The sound of one chosen angle all along, or of the one shown. */
@@ -158,7 +185,9 @@ void AudioMix::media(const Run &run, const MediaItem &item, const Clip &clip, do
         const MediaItem *file = run.project.item(item.angles[angle].media);
         if (file && file->audio) {
             path = file->path;
-            map = channel_map(file->settings.value(named));
+            map = fitting_channels(map, path);
+            if (!map.set)
+                map = channel_map(file->settings.value(named));
         }
         from -= item.angles[angle].offset * kSampleRate;
         break;
@@ -185,13 +214,13 @@ void AudioMix::media(const Run &run, const MediaItem &item, const Clip &clip, do
         for (int side = 0; side < 2; ++side)
             for (const ChannelRef &ref : std::as_const(map.sides[side])) {
                 const QString pair = AudioCache::pairOf(path, ref.stream, ref.channel);
-                if (SoundPtr of = run.exact ? m_cache->wait(pair) : m_cache->get(pair, true))
+                if (SoundPtr of = run.exact ? m_cache->wait(pair, nullptr, m_waiting) : m_cache->get(pair, true))
                     pieces.push_back({std::move(of), ref.channel % 2, side, 1.0f / float(map.sides[side].size())});
             }
         if (pieces.empty())
             return;
     } else if (!nested) {
-        sound = run.exact ? m_cache->wait(path) : m_cache->get(path, true);
+        sound = run.exact ? m_cache->wait(path, nullptr, m_waiting) : m_cache->get(path, true);
         if (!sound)
             return;
     }
@@ -218,8 +247,9 @@ void AudioMix::media(const Run &run, const MediaItem &item, const Clip &clip, do
         const std::int64_t before = std::clamp<std::int64_t>(-start, 0, count);
         std::memset(to, 0, std::size_t(before) * 8);
         if (count > before)
-            sequence({run.project, run.exact, run.depth + 1, run.prefix + QString::number(clip.id) + QLatin1Char('/')},
-                     *nested, start + before, int(count - before), to + before * 2, only);
+            sequence({run.project, run.exact, run.depth + 1, run.prefix + QString::number(clip.id) + QLatin1Char('/'), 0,
+                      only && map.set ? &map : nullptr},
+                     *nested, start + before, int(count - before), to + before * 2, only, !only && map.set ? &map : nullptr);
     };
     const auto fetch = [&](std::int64_t start, std::int64_t count, float *to) {
         raw(start, count, to);
@@ -330,9 +360,15 @@ void AudioMix::clip(const Run &outer, const Sequence &q, const Clip &c, std::int
     }
 }
 
-void AudioMix::sequence(const Run &run, const Sequence &q, std::int64_t from, int frames, float *out, qint64 only)
+void AudioMix::sequence(const Run &run, const Sequence &q, std::int64_t from, int frames, float *out, qint64 only,
+                        const ChannelMap *ways)
 {
     std::memset(out, 0, std::size_t(frames) * 8);
+    /* All the tracks it names are gone: as if nothing had been chosen. */
+    if (ways && std::none_of(std::begin(ways->sides), std::end(ways->sides), [&](const QList<ChannelRef> &side) {
+            return std::any_of(side.begin(), side.end(), [&](const ChannelRef &ref) { return !ref.stream || q.track(ref.stream); });
+        }))
+        ways = nullptr;
     const bool solo = std::any_of(q.tracks.cbegin(), q.tracks.cend(), [](const Track &t) { return !t.video && t.solo; });
     const std::int64_t end = from + frames;
     const auto sample = [&](qint64 frame) { return std::int64_t(std::llround(q.rate.seconds(frame) * kSampleRate)); };
@@ -386,14 +422,25 @@ void AudioMix::sequence(const Run &run, const Sequence &q, std::int64_t from, in
         float l, r;
         pan_gains(track.pan, l, r);
         const float g = gain_of(track.volume);
+        /* How much of its left and right goes to each side. */
+        float part[2][2] = {{1, 0}, {0, 1}};
+        for (int side = 0; ways && side < 2; ++side) {
+            bool side_of[2] = {};
+            for (const ChannelRef &ref : ways->sides[side])
+                if ((!ref.stream || ref.stream == track.id) && ref.channel < 2)
+                    side_of[ref.channel] = true;
+            const float each = side_of[0] && side_of[1] ? 0.5f : 1.0f;
+            part[side][0] = side_of[0] ? each : 0;
+            part[side][1] = side_of[1] ? each : 0;
+        }
         Peak peak;
         if (any)
             for (int i = 0; i < frames; ++i) {
                 const float x = row[std::size_t(i) * 2] * l * g, y = row[std::size_t(i) * 2 + 1] * r * g;
                 peak.left = std::max(peak.left, std::abs(x));
                 peak.right = std::max(peak.right, std::abs(y));
-                out[i * 2] += x;
-                out[i * 2 + 1] += y;
+                out[i * 2] += x * part[0][0] + y * part[0][1];
+                out[i * 2 + 1] += x * part[1][0] + y * part[1][1];
             }
         if (!run.depth)
             m_peaks[track.id] = peak;

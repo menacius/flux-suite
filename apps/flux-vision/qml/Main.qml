@@ -140,21 +140,41 @@ ApplicationWindow {
             spacing: 10
             Image { source: "qrc:/flux-vision-icon.svg"; sourceSize: Qt.size(28, 28); Layout.preferredWidth: 28; Layout.preferredHeight: 28 }
             Text { text: "Flux Vision"; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: Theme.titleFontSize; font.weight: Font.Bold }
-            MainMenu { app: window; docks: dockManager; Layout.leftMargin: 6 }
-            IconButton { iconName: "undo"; tip: Editor.undoText ? qsTr("Undo: %1").arg(Editor.undoText) : qsTr("Undo"); keys: Commands.shown.undo; enabled: Editor.undoText !== ""; onClicked: Editor.undo() }
-            IconButton { iconName: "redo"; tip: Editor.redoText ? qsTr("Redo: %1").arg(Editor.redoText) : qsTr("Redo"); keys: Commands.shown.redo; enabled: Editor.redoText !== ""; onClicked: Editor.redo() }
-            Item { Layout.fillWidth: true }
+            /* The project, right of the name as the Broadcaster's collection: it opens its menu. */
             Rectangle {
-                Layout.preferredWidth: Math.min(chip.implicitWidth + 24, 320)
+                id: projectChip
+                Layout.leftMargin: 6
+                Layout.preferredWidth: Math.min(chip.implicitWidth + 24, 300)
                 Layout.preferredHeight: 34
                 radius: Theme.radius
-                color: chipHover.hovered ? Theme.hover : Theme.input
+                color: chipHover.hovered || projectMenu.visible ? Theme.hover : Theme.input
                 border.color: chipHover.hovered ? Theme.borderStrong : Theme.border
                 HoverHandler { id: chipHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: Editor.save() }
-                ToolTip.visible: chipHover.hovered
+                TapHandler { onTapped: projectMenu.popup(projectChip, 0, projectChip.height + 4) }
+                ToolTip.visible: chipHover.hovered && !projectMenu.visible
                 ToolTip.delay: 500
                 ToolTip.text: Editor.projectPath || qsTr("Not saved yet")
+                FluxMenu {
+                    id: projectMenu
+                    Cmd { command: "newProject" }
+                    Cmd { command: "openProject" }
+                    FluxMenu {
+                        title: qsTr("Open recent")
+                        iconName: "clock"
+                        enabled: Editor.recent.length > 0
+                        Repeater {
+                            model: Editor.recent
+                            delegate: FluxMenuItem { required property string modelData; text: modelData.replace(/^.*[\\\/]/, ""); iconName: "folder"; onTriggered: { const path = modelData; window.leave(() => Editor.openPath(path)) } }
+                        }
+                    }
+                    Cmd { command: "startScreen" }
+                    FluxMenuSeparator {}
+                    Cmd { command: "save" }
+                    Cmd { command: "saveAs" }
+                    FluxMenuSeparator {}
+                    Cmd { command: "collect" }
+                    FluxMenuItem { text: qsTr("Show in its folder"); iconName: "search"; enabled: Editor.projectPath !== ""; onTriggered: Editor.revealFile(Editor.projectPath) }
+                }
                 Row {
                     id: chip
                     anchors.centerIn: parent
@@ -163,12 +183,22 @@ ApplicationWindow {
                     Column {
                         anchors.verticalCenter: parent.verticalCenter
                         Text { text: Theme.capitals(qsTr("Project")); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.tinyFontSize + 1; font.capitalization: Font.AllUppercase; font.letterSpacing: 0.6 }
-                        VisionLabel { text: (Editor.projectName || qsTr("Untitled")) + (Editor.modified ? " *" : ""); color: Theme.bright; font.weight: Font.DemiBold; width: Math.min(implicitWidth, 240) }
+                        VisionLabel { text: (Editor.projectName || qsTr("Untitled")) + (Editor.modified ? " *" : ""); color: Theme.bright; font.weight: Font.DemiBold; width: Math.min(implicitWidth, 220) }
                     }
+                    Text { text: "▾"; color: Theme.muted; font.pixelSize: Theme.fontSize + 2; anchors.verticalCenter: parent.verticalCenter }
                 }
             }
-            FluxButton { iconName: "encode"; text: qsTr("Export"); tone: Theme.accent; toneHover: Theme.accentHover; textColor: Theme.onAccent; focusPolicy: Qt.NoFocus; onClicked: Editor.exportSequence() }
-            IconButton { iconName: "settings"; tip: qsTr("Settings"); keys: Commands.shown.settings; onClicked: window.openSettings("general") }
+            MainMenu { app: window; docks: dockManager }
+            IconButton { iconName: "undo"; tip: Editor.undoText ? qsTr("Undo: %1").arg(Editor.undoText) : qsTr("Undo"); keys: Commands.shown.undo; enabled: Editor.undoText !== ""; onClicked: Editor.undo() }
+            IconButton { iconName: "redo"; tip: Editor.redoText ? qsTr("Redo: %1").arg(Editor.redoText) : qsTr("Redo"); keys: Commands.shown.redo; enabled: Editor.redoText !== ""; onClicked: Editor.redo() }
+            Item { Layout.fillWidth: true }
+            FluxButton {
+                iconName: "settings"
+                compact: true
+                focusPolicy: Qt.NoFocus
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Settings") + (Commands.shown.settings ? " (" + Commands.shown.settings + ")" : "")
+                onClicked: window.openSettings("general")
+            }
             FluxButton {
                 id: layoutButton
                 text: qsTr("Layout")
@@ -182,6 +212,8 @@ ApplicationWindow {
                     layoutMenu.open()
                 }
             }
+            Rectangle { width: 1; height: 24; color: Theme.border }
+            FluxButton { iconName: "encode"; text: qsTr("Export"); tone: Theme.accent; toneHover: Theme.accentHover; textColor: Theme.onAccent; focusPolicy: Qt.NoFocus; onClicked: Editor.exportSequence() }
         }
     }
 

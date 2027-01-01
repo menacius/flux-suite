@@ -161,14 +161,14 @@
       "name": "Flux Vision",
       "tagline": "Video editor",
       "description": "Edit video with multicam, automatic montage, effects and Flux Motion graphics.",
-      "version": "2027 - v0.1.0-alpha",
+      "version": "2027 - v0.5.0-alpha",
       "accent": "#f09a35",
       "glyph": "FV",
       "icon": ":/flux/icons/flux-vision.svg",
-      "package": "../Flux Vision/Flux_Vision_2027_-_v0.1.0-alpha_windows-x64.zip",
+      "package": "../Flux Vision/Flux_Vision_2027_-_v0.5.0-alpha_windows-x64.zip",
       "url": "",
-      "sha256": "0cd63fe9f14d3292292ac7d1de84cef0ac6a46d0b19366202fde987591fb5f7b",
-      "size": 101119764,
+      "sha256": "640c0464fb2a21583c4da8a645b66ad0fe76a86f8557b304858a5fdbc6ce1a01",
+      "size": 101348856,
       "installFolder": "Flux Vision",
       "executable": "Flux Vision.exe",
       "platforms": [
@@ -179,7 +179,7 @@
       "archiveLimit": 3,
       "changelog": {
         "fromVersion": "",
-        "version": "2027 - v0.1.0-alpha",
+        "version": "2027 - v0.5.0-alpha",
         "entries": [
           "First version.",
           "Multicam clips open as a timeline of their own, with a track for each camera.",

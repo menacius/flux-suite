@@ -168,6 +168,8 @@ OutputController::OutputController(QObject *parent) : QObject(parent)
     applyChannels();
 
     m_remuxPool.setMaxThreadCount(1);
+    m_remuxTick.setInterval(200);
+    connect(&m_remuxTick, &QTimer::timeout, this, &OutputController::remuxingChanged);
     m_statusTimer.setInterval(250);
     connect(&m_statusTimer, &QTimer::timeout, this, &OutputController::pollStatus);
     m_statusTimer.start();
@@ -1205,22 +1207,57 @@ QString OutputController::fileNamePreview(const QString &id, const QString &patt
 /* Safe from any thread (the muxers' when a file is complete). */
 void OutputController::remux(const QString &path)
 {
-    m_remuxPool.start([this, path] {
+    const auto work = std::make_shared<Remux>();
+    work->name = QFileInfo(path).fileName();
+    m_remuxes.append(work);
+    m_remuxTick.start();
+    emit remuxingChanged();
+    m_remuxPool.start([this, path, work] {
         const QFileInfo file(path);
         const QString base = file.dir().filePath(file.completeBaseName());
         QString target = base + QStringLiteral(".mp4");
         for (int n = 2; QFile::exists(target); ++n)
             target = QStringLiteral("%1 (%2).mp4").arg(base).arg(n);
         std::string error;
-        const bool ok = media::remux_to_mp4(path.toUtf8().toStdString(), target.toUtf8().toStdString(), error);
-        QMetaObject::invokeMethod(this, [this, ok, path, target, error] {
+        const bool ok = !work->stop && media::remux_to_mp4(path.toUtf8().toStdString(), target.toUtf8().toStdString(), error,
+                                                           [&work](double at) {
+                                                               work->progress = at;
+                                                               return !work->stop.load();
+                                                           });
+        QMetaObject::invokeMethod(this, [this, ok, path, target, error, work] {
+            m_remuxes.removeOne(work);
+            if (m_remuxes.isEmpty())
+                m_remuxTick.stop();
+            emit remuxingChanged();
             if (ok)
                 emit remuxed(QDir::toNativeSeparators(target));
-            else
+            else if (!work->stop)
                 setError(tr("%1 could not be remuxed to MP4: %2")
                              .arg(QFileInfo(path).fileName(), QString::fromStdString(error)));
         });
     });
+}
+
+QVariantMap OutputController::remuxing() const
+{
+    if (m_remuxes.isEmpty())
+        return {};
+    QStringList next;
+    for (qsizetype i = 1; i < std::min<qsizetype>(m_remuxes.size(), 5); ++i)
+        next << m_remuxes[i]->name;
+    const Remux &now = *m_remuxes.first();
+    return {{QStringLiteral("name"), now.name},
+            {QStringLiteral("progress"), now.progress.load()},
+            {QStringLiteral("waiting"), int(m_remuxes.size()) - 1},
+            {QStringLiteral("next"), next},
+            {QStringLiteral("stopping"), now.stop.load()}};
+}
+
+void OutputController::cancelRemux()
+{
+    for (const auto &work : std::as_const(m_remuxes))
+        work->stop = true;
+    emit remuxingChanged();
 }
 
 void OutputController::remuxFiles(const QList<QUrl> &files)

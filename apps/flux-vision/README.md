@@ -34,12 +34,31 @@ opens it as a timeline of its own:
 
 With the cameras shown (Shift+0), a click on one there chooses its clip.
 
+In a sequence, a camera chosen (a click on it, or the keys 1 to 9) while it plays
+is a cut, only with the cameras shown; otherwise it is the camera of the whole clip.
+
+**Automatic cameras…** cuts a multicam clip by who speaks, by the music, at a steady
+pace, or to **still cameras**: only to those that do not pan, zoom or shake at that
+moment, and away from one that begins to (somebody walking in front of it does not
+count). The other three can keep to still cameras too. Each camera can be a close or a
+wide shot: speech over each other and long silences go to the wide ones, sizes
+alternate, and there can be more of either. The clip remembers which is which.
+
+## Sound channels
+
+**Audio channels…** (right-click, on a file or a clip) chooses what is heard left and
+right among every channel there is: all the sounds of a file, every track of a
+sequence, those of all the cameras of a multicam clip, whichever is heard. The clip panel has the
+usual choices. Several channels on a side are mixed at their mean; the tracks of a
+sequence, and the cameras of a multicam clip, add up.
+
 ## Docks and keys
 
 The docks are Flux Broadcaster's own (`DockManager.qml` and the files around it):
 drag a tab to move, stack, tab or float it, keep layouts under **Layout**, lock them.
 Captions, markers, history and scopes start hidden. Every command's keys are
-under Settings > Keys.
+under Settings > Keys. What the program is busy with is at the right of the status
+bar; a click there opens all of it, with the time left and a way to stop it.
 
 ## Captions, text and other programs
 

@@ -1,5 +1,6 @@
 #include "timeline-item.h"
 
+#include "core/media/probe.h"
 #include "app-settings.h"
 #include "theme-manager.h"
 
@@ -812,39 +813,56 @@ void TimelineItem::paintWave(QPainter &p, const Clip &clip, const MediaItem &ite
     const bool cameras = item.kind == MediaKind::Multicam;
     if (!cameras && item.kind != MediaKind::File)
         return;
-    const int angle = angle_of(clip, false);
-    const MediaItem *of = &item;
     /* What is drawn: the file's sound, or the channels that are heard of it. */
     struct Shown {
         SoundPtr sound;
         int heard[2] = {1, 2}; /* on the left and on the right: its channels, as bits */
     };
+    /* The file, or each camera that is heard, with what was chosen of it. */
+    struct From {
+        int angle = 0;
+        ChannelMap map;
+        const MediaItem *of = nullptr;
+        QVarLengthArray<Shown, 4> shown;
+    };
+    const QString key = QStringLiteral("channels");
+    ChannelMap whole = channel_map(clip.settings.value(key));
+    if (cameras && !whole.set)
+        whole = channel_map(item.settings.value(key));
+    if (!cameras && names_cameras(whole))
+        whole = {};
+    std::vector<From> sources;
+    if (cameras && whole.set) {
+        const QMap<int, ChannelMap> by = channels_by_camera(whole, angle_of(clip, false));
+        for (auto it = by.begin(); it != by.end(); ++it)
+            sources.push_back({it.key(), *it, &item, {}});
+    } else {
+        sources.push_back({angle_of(clip, false), whole, &item, {}});
+    }
     /* Left and right are the same: one of them says it all. */
     bool same = false;
-    QVarLengthArray<Shown, 4> shown;
-    const auto show = [&](const MediaItem &file, bool own) {
-        shown.clear();
-        const QString key = QStringLiteral("channels");
-        ChannelMap map = own ? channel_map(clip.settings.value(key)) : ChannelMap{};
+    const auto show = [&](From &one, const MediaItem &file) {
+        one.shown.clear();
+        ChannelMap map = cameras ? fitting_channels(one.map, file.path) : one.map;
         if (!map.set)
             map = channel_map(file.settings.value(key));
         if (!map.set) {
             if (SoundPtr sound = editor->sounds().get(file.path))
-                shown.append({std::move(sound), {1, 2}});
+                one.shown.append({std::move(sound), {1, 2}});
             same = file.info.endsWith(QLatin1String("mono"));
             return;
         }
-        same = map.sides[0] == map.sides[1];
+        same = whole.set ? whole.sides[0] == whole.sides[1] : map.sides[0] == map.sides[1];
         QMap<QString, std::array<int, 2>> pairs;
         for (int side = 0; side < 2; ++side)
             for (const ChannelRef &ref : std::as_const(map.sides[side]))
                 pairs[AudioCache::pairOf(file.path, ref.stream, ref.channel)][std::size_t(side)] |= 1 << (ref.channel % 2);
         for (auto it = pairs.cbegin(); it != pairs.cend(); ++it)
             if (SoundPtr sound = editor->sounds().get(it.key()))
-                shown.append({std::move(sound), {(*it)[0], (*it)[1]}});
+                one.shown.append({std::move(sound), {(*it)[0], (*it)[1]}});
     };
     if (!cameras && !item.path.isEmpty())
-        show(item, true);
+        show(sources.front(), item);
     const double per = double(kSampleRate) / kPeakFrames; /* peaks in a second */
     /* The left above, the right below, where there is room for both. */
     const bool two = box.height() >= 20;
@@ -854,39 +872,41 @@ void TimelineItem::paintWave(QPainter &p, const Clip &clip, const MediaItem &ite
     bool divided = false;
     QVarLengthArray<QLineF, 4096> lines;
     for (double x = std::floor(box.left()) + 0.5; x < box.right(); x += 1) {
-        double seconds = clip.mediaTime(frameAt(x), s.rate), speed = clip.speed;
-        if (cameras) {
-            /* The sound that is heard there. */
-            const AngleAt there = angle_at(editor->project(), item, angle, seconds, false);
-            if (there.media != of) {
-                of = there.media;
-                shown.clear();
-                if (of && of->kind == MediaKind::File && !of->path.isEmpty())
-                    show(*of, false);
-            }
-            seconds = there.time;
-            speed *= there.speed;
-        }
-        const double step = s.rate.seconds(1) / m_zoom * speed * per;
-        double at = seconds * per;
-        if (clip.reverse)
-            at -= step;
-        const std::int64_t from = std::int64_t(std::floor(at)), to = std::max(from + 1, std::int64_t(std::ceil(at + step)));
-        if (to <= 0 || shown.isEmpty())
-            continue;
         int low[2] = {}, high[2] = {};
         bool any = false;
-        /* At most so many of them: enough for the eye when far out. */
-        const std::int64_t skip = std::max<std::int64_t>(1, (to - from) / 24);
-        for (const Shown &one : std::as_const(shown)) {
-            int l[2] = {}, h[2] = {};
-            any = one.sound->range(from, to, skip, l, h) || any;
-            for (int side = 0; side < 2; ++side)
-                for (int c = 0; c < 2; ++c)
-                    if (one.heard[side] & (1 << c)) {
-                        low[side] = std::min(low[side], l[c]);
-                        high[side] = std::max(high[side], h[c]);
-                    }
+        for (From &one : sources) {
+            double seconds = clip.mediaTime(frameAt(x), s.rate), speed = clip.speed;
+            if (cameras) {
+                /* The sound that is heard there. */
+                const AngleAt there = angle_at(editor->project(), item, one.angle, seconds, false);
+                if (there.media != one.of) {
+                    one.of = there.media;
+                    one.shown.clear();
+                    if (one.of && one.of->kind == MediaKind::File && !one.of->path.isEmpty())
+                        show(one, *one.of);
+                }
+                seconds = there.time;
+                speed *= there.speed;
+            }
+            const double step = s.rate.seconds(1) / m_zoom * speed * per;
+            double at = seconds * per;
+            if (clip.reverse)
+                at -= step;
+            const std::int64_t from = std::int64_t(std::floor(at)), to = std::max(from + 1, std::int64_t(std::ceil(at + step)));
+            if (to <= 0)
+                continue;
+            /* At most so many of them: enough for the eye when far out. */
+            const std::int64_t skip = std::max<std::int64_t>(1, (to - from) / 24);
+            for (const Shown &part : std::as_const(one.shown)) {
+                int l[2] = {}, h[2] = {};
+                any = part.sound->range(from, to, skip, l, h) || any;
+                for (int side = 0; side < 2; ++side)
+                    for (int c = 0; c < 2; ++c)
+                        if (part.heard[side] & (1 << c)) {
+                            low[side] = std::min(low[side], l[c]);
+                            high[side] = std::max(high[side], h[c]);
+                        }
+            }
         }
         if (!any)
             continue;

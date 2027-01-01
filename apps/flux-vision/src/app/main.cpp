@@ -9,6 +9,7 @@
 #include "core/plugins.h"
 
 #include "flux-brand-card.h"
+#include "flux-window-screen.h"
 
 #include <QAbstractNativeEventFilter>
 #include <QApplication>
@@ -216,6 +217,7 @@ int main(int argc, char *argv[])
 
     auto splash = std::make_unique<flux::brand::SplashScreen>(card_spec());
     splash->setPumpEvents(true);
+    splash->move(flux::window_screen::to_open_on(AppSettings::instance()->value(QStringLiteral("windowScreen")).toMap())->geometry().center() - splash->rect().center());
     splash->show();
     splash->setProgress(10, QCoreApplication::translate("main", "Starting the renderer…"));
 
@@ -254,6 +256,11 @@ int main(int argc, char *argv[])
         QObject::connect(window, &QQuickWindow::frameSwapped, splash.get(), [&splash] { splash->close(); },
                          Qt::SingleShotConnection);
         window->setGraphicsDevice(QQuickGraphicsDevice::fromDeviceAndContext(context->device(), context->interfaceQueue()));
+        /* On the display it was on. */
+        flux::window_screen::place(window, flux::window_screen::to_open_on(AppSettings::instance()->value(QStringLiteral("windowScreen")).toMap()));
+        flux::window_screen::follow(window, [](const QVariantMap &screen) {
+            AppSettings::instance()->setValue(QStringLiteral("windowScreen"), screen);
+        });
         const QVariant maximized = AppSettings::instance()->value(QStringLiteral("startMaximized"));
         if (!maximized.isValid() || maximized.toBool())
             window->showMaximized();

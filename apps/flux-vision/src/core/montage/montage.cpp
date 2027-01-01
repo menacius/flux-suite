@@ -39,20 +39,53 @@ std::vector<Pick> plan_cameras(const CameraPlan &plan, double length, const std:
             return;
         out.push_back({at, angle});
     };
+    const auto is = [](const std::vector<int> &list, int angle) { return std::find(list.begin(), list.end(), angle) != list.end(); };
+    /* Whether a camera stands, from just before a time to a little after. */
+    const auto calm = [&](int angle, double at) {
+        if (std::size_t(angle) >= plan.moving.size())
+            return true;
+        const std::vector<bool> &moving = plan.moving[std::size_t(angle)];
+        for (std::size_t i = std::size_t(std::max(0.0, at - 0.25) / kLookStep); i < moving.size() && double(i) * kLookStep < at + 1.0; ++i)
+            if (moving[i])
+                return false;
+        return true;
+    };
+    /* How welcome it is for its size: another than what is on, those asked
+     * for, and with strong music the close ones. */
+    float mood = 0.7f;
+    const auto size = [&](int angle, int now) {
+        const bool close = is(plan.close, angle), wide = is(plan.wide, angle);
+        if (!close && !wide)
+            return 1.0;
+        double value = plan.favour > 0 ? (close ? 2.5 : 0.3) : plan.favour < 0 ? (wide ? 2.5 : 0.3) : wide ? 0.8 : 1.0;
+        if (!plan.favour && now >= 0 && is(close ? plan.close : plan.wide, now))
+            value *= 0.5;
+        if (mood > 0.85f || mood < 0.5f)
+            value *= (mood > 0.85f) == close ? 1.5 : 0.7;
+        return value;
+    };
     /* Of several, the one not seen for longest, with a little chance. */
     const auto pick = [&](const std::vector<int> &from, int now, double at) {
         int best = -1;
         double most = -1;
         for (const int angle : from) {
-            if (angle < 0 || angle >= plan.angles || angle == now)
+            if (angle < 0 || angle >= plan.angles || angle == now || !calm(angle, at))
                 continue;
-            const double value = std::min(120.0, at - shown[std::size_t(angle)]) * (0.6 + 0.8 * chance.next()) + 0.01;
+            const double value = std::min(120.0, at - shown[std::size_t(angle)]) * (0.6 + 0.8 * chance.next()) * size(angle, now) + 0.01;
             if (value > most) {
                 most = value;
                 best = angle;
             }
         }
         return best;
+    };
+    /* The first of them that stands, at a time or later; -1: none until then. */
+    const auto find = [&](const std::vector<int> &from, int now, double &at, double until) {
+        int to = pick(from, now, at);
+        for (double t = at; to < 0 && !plan.moving.empty() && (t += kLookStep / 2) <= until;)
+            if ((to = pick(from, now, t)) >= 0)
+                at = t;
+        return to;
     };
     std::vector<int> all;
     for (int i = 0; i < plan.angles; ++i)
@@ -61,6 +94,9 @@ std::vector<Pick> plan_cameras(const CameraPlan &plan, double length, const std:
     if (plan.by != CameraPlan::By::Speaker) {
         double at = 0;
         int now = plan.wide.empty() ? 0 : std::clamp(plan.wide.front(), 0, plan.angles - 1);
+        if (!calm(now, 0))
+            if (const int other = pick(all, now, 0); other >= 0)
+                now = other;
         cut(0, now);
         shown[std::size_t(now)] = 0;
         std::size_t beat = 0;
@@ -86,7 +122,11 @@ std::vector<Pick> plan_cameras(const CameraPlan &plan, double length, const std:
                     break;
                 next = beats.times[to];
                 if (next - at > longest)
-                    next = beats.times[beat];
+                    next = beats.times[to = beat];
+                mood = power;
+                /* A beat later, when every other camera moves. */
+                while (to + 1 < beats.times.size() && std::none_of(all.begin(), all.end(), [&](int i) { return i != now && calm(i, next); }))
+                    next = beats.times[++to];
             } else {
                 next = at + shortest + (longest - shortest) * (0.25 + 0.6 * chance.next());
                 /* A quieter moment near there. */
@@ -100,10 +140,16 @@ std::vector<Pick> plan_cameras(const CameraPlan &plan, double length, const std:
                     }
                 }
                 next = where;
+                if (plan.by == CameraPlan::By::Still && std::size_t(now) < plan.moving.size()) {
+                    const std::vector<bool> &moving = plan.moving[std::size_t(now)];
+                    for (std::size_t i = std::size_t((at + shortest) / kLookStep); i < moving.size() && double(i) * kLookStep < next; ++i)
+                        if (moving[i])
+                            next = std::max(at + shortest, double(i) * kLookStep);
+                }
             }
             if (next > length - shortest * 0.75)
                 break;
-            const int to = pick(all, now, next);
+            const int to = find(all, now, next, length - shortest * 0.75);
             if (to < 0)
                 break;
             shown[std::size_t(now)] = next;
@@ -180,17 +226,24 @@ std::vector<Pick> plan_cameras(const CameraPlan &plan, double length, const std:
         double at = t == 0 ? 0 : std::max(turn.start - plan.lead, 0.0);
         if (now < 0) {
             const int first = pick(mine, -1, 0);
-            go(0, first >= 0 ? first : 0);
+            const int other = first >= 0 ? first : pick(all, -1, 0);
+            go(0, other >= 0 ? other : mine.empty() ? 0 : std::clamp(mine.front(), 0, plan.angles - 1));
         } else if (!shows(mine, now)) {
             /* Not before the picture that is on has had its time. */
             at = std::max(at, since + shortest);
             if (at < turn.end - 0.5 && at < length - 0.5)
-                go(at, pick(mine, now, at));
+            {
+                int to = find(mine, now, at, std::min(turn.end, length) - shortest);
+                /* Theirs all move: everybody, rather than the one before. */
+                if (to < 0 && !plan.moving.empty() && !shows(wide, now))
+                    to = find(wide, now, at, std::min(turn.end, length) - shortest);
+                go(at, to);
+            }
         }
         /* A long one is broken up: the one who listens, everybody, or the
          * same from elsewhere; then back. */
         while (true) {
-            const double next = since + longest * (0.7 + 0.3 * chance.next());
+            double next = since + longest * (0.7 + 0.3 * chance.next());
             if (next + shortest > turn.end || next + shortest > length)
                 break;
             std::vector<int> others;
@@ -206,18 +259,21 @@ std::vector<Pick> plan_cameras(const CameraPlan &plan, double length, const std:
                             if (int(s) != turn.who)
                                 others.insert(others.end(), plan.shows[s].begin(), plan.shows[s].end());
                 }
-                const int to = pick(others, now, next);
+                const int to = find(others, now, next, std::min(turn.end, length) - shortest);
                 if (to < 0)
                     break;
                 go(next, to);
                 if (!shows(mine, to)) {
                     /* Only a look. */
-                    const double back = next + shortest * (1.0 + 0.4 * chance.next());
+                    double back = next + shortest * (1.0 + 0.4 * chance.next());
                     if (back < turn.end - 0.5)
-                        go(back, pick(mine, now, back));
+                    {
+                        const int again = find(mine, now, back, std::min(turn.end, length) - 0.5);
+                        go(back, again);
+                    }
                 }
             } else {
-                const int to = pick(mine, now, next);
+                const int to = find(mine, now, next, std::min(turn.end, length) - shortest);
                 if (to < 0)
                     break;
                 go(next, to);

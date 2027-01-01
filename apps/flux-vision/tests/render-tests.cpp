@@ -12,6 +12,7 @@
 #include <QColor>
 #include <QDir>
 #include <QElapsedTimer>
+#include <cstdio>
 #include <QGuiApplication>
 #include <QProcess>
 #include <QTemporaryDir>
@@ -587,6 +588,54 @@ TEST(cuts_found)
         CHECK_NEAR(cuts[0], 2, 0.001);
         CHECK_NEAR(cuts[1], 5, 0.001);
     }
+}
+
+TEST(cameras_that_move)
+{
+    /* A wall with something on it, seen by a camera that stands, goes along it
+     * (quickly or very slowly), zooms, or stands with somebody walking by. */
+    const QString wall = "nullsrc=s=960x540:r=25,trim=end_frame=1,geq=lum='128+50*sin(X/23)*cos(Y/17)+35*sin((X+2*Y)/41)+25*cos(X/9)*sin(Y/11)':cb=128:cr=128,"
+                         "loop=-1:1,setpts=N/25/TB";
+    const auto film = [&](const char *name, const QString &move) {
+        return make(name, {"-f", "lavfi", "-i", wall, "-f", "lavfi", "-i", "color=white:s=130x260:r=25", "-filter_complex", move, "-t", "6", "-c:v", "mpeg4", "-q:v", "3"});
+    };
+    const auto count = [](const std::vector<bool> &moves) { return int(std::count(moves.begin(), moves.end(), true)); };
+    const std::vector<bool> stands = camera_moves(film("stands.mp4", "[0]crop=640:360:100:90,noise=alls=6:allf=t"), 0, 5.4, {});
+    CHECK_EQ(int(stands.size()), 11);
+    CHECK_EQ(count(stands), 0);
+    CHECK_EQ(count(camera_moves(film("walks.mp4", "[0]crop=640:360:100:90[a];[a][1]overlay=x='t*100':y=100"), 0, 5.4, {})), 0);
+    const std::vector<bool> pan = camera_moves(film("pan.mp4", "[0]crop=640:360:'clip((t-2)*60,0,120)':90"), 0, 5.4, {});
+    for (std::size_t i = 0; i < pan.size(); ++i)
+        if (i != 3 && i != 8 && i != 9) /* as near as its key pictures are */
+            CHECK_EQ(bool(pan[i]), i >= 4 && i < 8);
+    CHECK(count(camera_moves(film("slow.mp4", "[0]crop=640:360:'t*10':90"), 0, 5.4, {})) >= 10);
+    CHECK(count(camera_moves(film("fast.mp4", "[0]crop=640:360:'160+160*sin(t*3)':90"), 0, 5.4, {})) >= 9);
+    CHECK(count(camera_moves(film("zoom.mp4", "[0]scale=w='960*(1+t*0.05)':h='540*(1+t*0.05)':eval=frame,crop=640:360"), 0, 5.4, {})) >= 10);
+}
+
+/* FLUX_TEST_MOVES="file|from|to": how long a real file takes, and how often the
+ * quick way and the thorough one agree (with "|both"). */
+TEST(cameras_that_move_in_a_real_file)
+{
+    const QStringList of = qEnvironmentVariable("FLUX_TEST_MOVES").split('|');
+    if (of.size() < 3)
+        return;
+    QElapsedTimer timer;
+    timer.start();
+    const std::vector<bool> quick = camera_moves(of[0], of[1].toDouble(), of[2].toDouble(), {});
+    std::printf("quick %lld ms, %d of %d move\n", timer.restart(), int(std::count(quick.begin(), quick.end(), true)), int(quick.size()));
+    if (of.size() < 4)
+        return;
+    const std::vector<bool> all = camera_moves(of[0], of[1].toDouble(), of[2].toDouble(), {}, true);
+    int missed = 0, more = 0;
+    for (std::size_t i = 0; i < all.size(); ++i)
+        missed += all[i] && !quick[i], more += !all[i] && quick[i];
+    for (const auto *one : {&quick, &all}) {
+        for (const bool moves : *one)
+            std::putchar(moves ? '#' : '.');
+        std::putchar('\n');
+    }
+    std::printf("every %lld ms, %d move; missed %d, more %d\n", timer.elapsed(), int(std::count(all.begin(), all.end(), true)), missed, more);
 }
 
 TEST(interest_follows_what_moves)
