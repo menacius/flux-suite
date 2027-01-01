@@ -33,6 +33,8 @@ add_library(flux-vision-core STATIC
     src/core/audio/audio-cache.cpp
     src/core/audio/audio-cache.h
     src/core/audio/audio-mix.cpp
+    src/core/audio/vst-rack.cpp
+    src/core/audio/vst-rack.h
     src/core/audio/audio-mix.h
     src/core/model/project.cpp
     src/core/model/project.h
@@ -50,12 +52,22 @@ add_library(flux-vision-core STATIC
     src/core/media/ffmpeg.h
     src/core/media/probe.cpp
     src/core/media/probe.h
+    src/core/media/look.cpp
+    src/core/media/look.h
+    src/core/media/proxy.cpp
+    src/core/media/proxy.h
+    src/core/model/exchange.cpp
+    src/core/model/exchange.h
+    src/core/audio/loudness.cpp
+    src/core/audio/loudness.h
     src/core/media/frame-reader.cpp
     src/core/media/frame-reader.h
     src/core/render/frame-source.cpp
     src/core/render/frame-source.h
     src/core/render/renderer.cpp
     src/core/render/renderer.h
+    src/core/render/text-picture.cpp
+    src/core/render/text-picture.h
     src/core/render/transition-shaders.h
     src/core/render/transitions.cpp
     src/core/render/transitions.h
@@ -120,6 +132,11 @@ function(flux_vision_share from to)
     file(READ "${FLUX_VISION_SHARED_FROM}/${from}" text)
     string(REPLACE "Flux.Broadcaster" "Flux.Vision" text "${text}")
     string(REPLACE "\"../engine/" "\"engine/" text "${text}")
+    # Writing on the accent is dark here; on red it stays white.
+    string(REPLACE "Qt.colorEqual(tone, Theme.accent) || Qt.colorEqual(tone, Theme.live) ? Theme.onAccent"
+        "Qt.colorEqual(tone, Theme.live) ? \"#ffffff\" : Qt.colorEqual(tone, Theme.accent) ? Theme.onAccent" text "${text}")
+    string(REPLACE "textColor: Theme.onAccent" "textColor: dialog.destructive ? \"#ffffff\" : Theme.onAccent" text "${text}")
+    string(REPLACE "FLUX_BROADCASTER_LAYOUTS" "FLUX_VISION_LAYOUTS" text "${text}")
     # Only when it is another: the build looks at the time of the file.
     set(old "")
     if(EXISTS "${FLUX_VISION_SHARED}/${to}")
@@ -130,8 +147,26 @@ function(flux_vision_share from to)
     endif()
 endfunction()
 
+# The themes, with the colour of this program's own icon in place of the
+# Broadcaster's blue: one pair for dark, one for light. Writing on it is dark.
+# The warnings go towards yellow, so as not to look like it.
+function(flux_vision_theme name)
+    set(from "${FLUX_VISION_SHARED_FROM}/resources/themes/${name}.json")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${from}")
+    file(READ "${from}" text)
+    while(ARGN)
+        list(POP_FRONT ARGN key value)
+        string(JSON text SET "${text}" colors ${key} "\"${value}\"")
+    endwhile()
+    file(CONFIGURE OUTPUT "${FLUX_VISION_SHARED}/themes/${name}.json" CONTENT "${text}" @ONLY)
+endfunction()
+flux_vision_theme(dark accent "#f09a35" accentHover "#ffb454" accentPressed "#d9780f" accentText "#ffc67d" accentBright "#ffb454"
+    selection "#553712" onAccent "#1b1204" warning "#e3d04e")
+flux_vision_theme(light accent "#e88a22" accentHover "#d9780f" accentPressed "#bd660a" accentText "#9c5204" accentBright "#d9780f"
+    selection "#fbe2c2" onAccent "#1b1204" warning "#857200")
+
 set(FLUX_VISION_SHARED_SOURCES)
-foreach(name IN ITEMS theme-manager app-settings language screen-picker vst3-catalog filter-catalog)
+foreach(name IN ITEMS theme-manager app-settings language screen-picker vst3-catalog filter-catalog layout-store)
     foreach(suffix IN ITEMS cpp h)
         flux_vision_share("src/ui/${name}.${suffix}" "${name}.${suffix}")
         list(APPEND FLUX_VISION_SHARED_SOURCES "${FLUX_VISION_SHARED}/${name}.${suffix}")
@@ -141,7 +176,8 @@ set(FLUX_VISION_QML)
 foreach(name IN ITEMS Theme FluxIcon FluxButton Panel PairHandle FluxSlider FluxRangeSlider FluxWindow FluxMenu FluxMenuItem
         FluxMenuSeparator FluxDialog FluxSwitch SelectableRow IconToggle NumberField Relief WindowFooter SettingRow
         SettingChoice FormTabs FormHeading FormHint FormCheck FormLabel FormNumberBox FormChoice FormField
-        FluxColorPicker FluxColorPopup ScreenPickerOverlay)
+        FluxColorPicker FluxColorPopup ScreenPickerOverlay
+        DockManager DockArea DockStack DockBadge DockWindow TabGroup LayoutMenu ViewButton)
     flux_vision_share("qml/${name}.qml" "qml/${name}.qml")
     list(APPEND FLUX_VISION_QML "${FLUX_VISION_SHARED}/qml/${name}.qml")
 endforeach()
@@ -151,7 +187,8 @@ foreach(file IN LISTS FLUX_VISION_QML)
     get_filename_component(name "${file}" NAME)
     set_source_files_properties("${file}" PROPERTIES QT_RESOURCE_ALIAS "${name}")
 endforeach()
-set_source_files_properties("${FLUX_VISION_SHARED}/qml/Theme.qml" "${CMAKE_CURRENT_SOURCE_DIR}/qml/TimelineHelper.qml" PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties("${FLUX_VISION_SHARED}/qml/Theme.qml" "${CMAKE_CURRENT_SOURCE_DIR}/qml/TimelineHelper.qml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/qml/Commands.qml" PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_executable(flux-vision WIN32
     resources/flux-vision.rc
@@ -178,6 +215,7 @@ qt_add_qml_module(flux-vision
         src/app/audio-out.cpp
         src/app/audio-out.h
         src/app/catalog.cpp
+        src/app/channel-wave.h
         src/app/catalog.h
         src/app/editor.cpp
         src/app/editor.h
@@ -186,8 +224,16 @@ qt_add_qml_module(flux-vision
         src/app/editor-edit.cpp
         src/app/editor-export.cpp
         src/app/editor-media.cpp
+        src/app/editor-more.cpp
+        src/app/editor-attributes.cpp
+        src/app/editor-caption.cpp
+        src/app/editor-vst.cpp
+        src/app/looking.cpp
+        src/app/looking.h
         src/app/monitor-item.cpp
         src/app/monitor-item.h
+        src/app/recorder.cpp
+        src/app/recorder.h
         src/app/player.cpp
         src/app/player.h
         src/app/thumb-item.h
@@ -209,8 +255,8 @@ file(GLOB FLUX_VISION_SET_PICTURES CONFIGURE_DEPENDS "${FLUX_VISION_SHARED_FROM}
 qt_add_resources(flux-vision "flux_vision_set_pictures" PREFIX "/virtual-sets"
     BASE "${FLUX_VISION_SHARED_FROM}/resources/virtual-sets" FILES ${FLUX_VISION_SET_PICTURES})
 qt_add_resources(flux-vision "flux_vision_themes" PREFIX "/themes"
-    BASE "${FLUX_VISION_SHARED_FROM}/resources/themes"
-    FILES "${FLUX_VISION_SHARED_FROM}/resources/themes/dark.json" "${FLUX_VISION_SHARED_FROM}/resources/themes/light.json")
+    BASE "${FLUX_VISION_SHARED}/themes"
+    FILES "${FLUX_VISION_SHARED}/themes/dark.json" "${FLUX_VISION_SHARED}/themes/light.json")
 qt_add_resources(flux-vision "flux_vision_shaders" PREFIX "/" BASE "${FLUX_VISION_SHARED_FROM}"
     FILES "${FLUX_VISION_SHARED_FROM}/shaders/monitor.vert.qsb" "${FLUX_VISION_SHARED_FROM}/shaders/monitor.frag.qsb"
           "${FLUX_VISION_SHARED_FROM}/shaders/icon.frag.qsb")

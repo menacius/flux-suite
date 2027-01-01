@@ -50,8 +50,8 @@ FluxDialog {
         }
         SettingRow { label: qsTr("Music"); SettingChoice { Layout.fillWidth: true; iconName: "volume"; value: dialog.music; options: [{ id: "", label: qsTr("None") }].concat(dialog.sounds.map(s => ({ id: s.id, label: s.name }))); onChosen: (id) => dialog.music = id } }
         FluxSwitch { visible: dialog.music !== ""; text: qsTr("As long as the music"); checked: dialog.whole; onToggled: (on) => dialog.whole = on }
-        SettingRow { visible: !dialog.whole || dialog.music === ""; label: qsTr("Length"); FormNumberBox { value: dialog.length; from: 3; to: 7200; onCommitted: (v) => dialog.length = v } Label { text: qsTr("seconds") } Item { Layout.fillWidth: true } }
-        SettingRow { label: qsTr("Pace"); Label { text: qsTr("Slow") } FluxSlider { Layout.fillWidth: true; from: 0; to: 1; value: dialog.fast; onMoved: dialog.fast = value } Label { text: qsTr("Fast") } }
+        SettingRow { visible: !dialog.whole || dialog.music === ""; label: qsTr("Length"); FormNumberBox { value: dialog.length; from: 3; to: 7200; onCommitted: (v) => dialog.length = v } VisionLabel { text: qsTr("seconds") } Item { Layout.fillWidth: true } }
+        SettingRow { label: qsTr("Pace"); VisionLabel { text: qsTr("Slow") } FluxSlider { Layout.fillWidth: true; from: 0; to: 1; value: dialog.fast; onMoved: dialog.fast = value } VisionLabel { text: qsTr("Fast") } }
         FluxSwitch { text: qsTr("Keep the clips' own sound, low"); checked: dialog.own; onToggled: (on) => dialog.own = on }
         FluxSwitch { text: qsTr("Dissolve between shots"); checked: dialog.dissolves; onToggled: (on) => dialog.dissolves = on }
     }

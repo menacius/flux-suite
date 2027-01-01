@@ -36,6 +36,41 @@ QStringList media_patterns()
 
 bool is_still_suffix(const QString &suffix) { return kStill.contains(suffix.toLower()); }
 
+QList<SoundStream> sound_streams(const QString &path)
+{
+    QList<SoundStream> list;
+    FormatPtr format = open_input(path, nullptr);
+    if (!format)
+        return list;
+    const int main = av_find_best_stream(format.get(), AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+    for (unsigned i = 0; i < format->nb_streams; ++i) {
+        const AVStream *stream = format->streams[i];
+        if (stream->codecpar->codec_type != AVMEDIA_TYPE_AUDIO)
+            continue;
+        SoundStream sound;
+        const AVChannelLayout &layout = stream->codecpar->ch_layout;
+        sound.channels = layout.nb_channels;
+        sound.main = int(i) == main;
+        const auto tag = [&](const char *name) {
+            const AVDictionaryEntry *entry = av_dict_get(stream->metadata, name, nullptr, 0);
+            return entry ? QString::fromUtf8(entry->value) : QString();
+        };
+        sound.title = tag("title");
+        sound.language = tag("language");
+        if (sound.language == QLatin1String("und"))
+            sound.language.clear();
+        for (int c = 0; c < layout.nb_channels; ++c) {
+            char name[32] = {};
+            const AVChannel channel = av_channel_layout_channel_from_index(&layout, unsigned(c));
+            if (channel == AV_CHAN_NONE || av_channel_name(name, sizeof name, channel) < 0)
+                name[0] = 0;
+            sound.names << QString::fromLatin1(name);
+        }
+        list << sound;
+    }
+    return list;
+}
+
 bool probe_media(const QString &path, MediaItem &item, QString *error)
 {
     const QFileInfo file(path);

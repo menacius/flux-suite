@@ -66,6 +66,7 @@ struct Shot {
     bool exact = true;      /* waits for every picture */
     bool playing = false;
     bool backwards = false;
+    bool proxies = false;   /* the small copies of the files that have one */
     bool alpha = false;     /* premultiplied over nothing instead of over black */
 };
 
@@ -96,6 +97,8 @@ public:
 
     /* Opens what comes within the next moments of playing. */
     void prepareAhead(const Shot &shot);
+    /* Nothing is asked for now: textures of sizes that are gone go too. */
+    void rest();
     /* What a file could not give, in a word; for the monitor. */
     QStringList problems() const { return m_problems; }
 
@@ -115,6 +118,12 @@ private:
         double time = 0;
         std::uint64_t used = 0;
     };
+    /* A scene read back for Flux Motion, and the last it gave. */
+    struct Given {
+        Readback readback;
+        FramePtr frame;
+        std::uint64_t used = 0;
+    };
     struct SetState {
         qint64 frame = -1;
         int settled = 0;
@@ -125,6 +134,7 @@ private:
     std::pair<broadcaster::engine::SourceId, T *> source(const QString &key, const Make &make);
     FrameReader *reader(const QString &path, double time, bool playing);
     FramePtr still(const QString &path);
+    FramePtr words(const QString &text, const QMap<QString, QString> &look, int width, int height);
     void retire();
 
     void buildShot(Build &build);
@@ -162,7 +172,8 @@ private:
     std::map<broadcaster::engine::SourceId, broadcaster::engine::Source *> m_byId;
     std::vector<Reader> m_readers;
     std::map<QString, SetState> m_sets;
-    QHash<QString, FramePtr> m_stills;
+    std::map<broadcaster::engine::SceneId, Given> m_given;
+    QHash<QString, FramePtr> m_stills, m_words;
     /* Sources gone, until the GPU has finished with their textures. */
     std::vector<std::pair<std::uint64_t, std::shared_ptr<broadcaster::engine::Source>>> m_graveyard;
     std::uint64_t m_draw = 0;

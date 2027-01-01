@@ -8,8 +8,17 @@ Item {
     property var entry: ({})
     property var panel: null
     property bool tile: true
+    property bool thumbs: true   // a row with its picture
     readonly property bool chosen: panel !== null && panel.chosen.includes(entry.id)
-    readonly property bool pictured: entry.kind !== "bin" && !!entry.video && entry.kind !== "adjustment" && entry.kind !== "sequence"
+    readonly property bool pictured: entry.kind !== "bin" && !!entry.video && entry.kind !== "adjustment"
+    /* The mouse on the picture: where in it. */
+    readonly property var scrubber: tile ? tilePicture.item : rowPicture.item
+    readonly property real over: {
+        if (!mouse.containsMouse || mouse.pressed || !scrubber) return -1
+        const p = scrubber.mapFromItem(mouse, mouse.mouseX, mouse.mouseY)
+        return p.x >= 0 && p.x <= scrubber.width && p.y >= 0 && p.y <= scrubber.height ? p.x / scrubber.width : -1
+    }
+    onOverChanged: if (panel) panel.scrubbed(entry, scrubber && scrubber.scrubbing ? scrubber.at : -1)
 
     Rectangle {
         id: card
@@ -29,10 +38,10 @@ Item {
                 radius: Theme.r(3)
                 color: Theme.gutter
                 clip: true
-                Loader { anchors.fill: parent; active: cell.tile && cell.pictured; sourceComponent: Thumb { media: cell.entry.id || ""; seconds: Math.min(2, (cell.entry.seconds || 0) / 3) } }
+                Loader { id: tilePicture; anchors.fill: parent; active: cell.tile && cell.pictured; sourceComponent: ScrubThumb { entry: cell.entry; over: cell.over } }
                 FluxIcon { visible: !cell.pictured; anchors.centerIn: parent; name: cell.panel ? cell.panel.icon(cell.entry) : ""; size: 30; color: Theme.muted }
                 Rectangle {
-                    visible: !!cell.entry.duration
+                    visible: !!cell.entry.duration && cell.over < 0
                     anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 3
                     width: time.implicitWidth + 8; height: 15; radius: Theme.r(3)
                     color: "#b0000000"
@@ -45,7 +54,7 @@ Item {
                 width: parent.width
                 spacing: 5
                 FluxIcon { id: small; name: cell.panel ? cell.panel.icon(cell.entry) : ""; size: 14; color: cell.entry.missing ? Theme.live : cell.entry.label ? TimelineHelper.color(cell.entry.label) : Theme.muted; anchors.verticalCenter: parent.verticalCenter }
-                Label { width: parent.width - 20; text: cell.entry.name || ""; color: cell.entry.missing ? Theme.live : cell.chosen ? Theme.bright : Theme.text }
+                VisionLabel { width: parent.width - 20; text: cell.entry.name || ""; color: cell.entry.missing ? Theme.live : cell.chosen ? Theme.bright : Theme.text }
             }
         }
         RowLayout {
@@ -54,12 +63,42 @@ Item {
             anchors.leftMargin: 8
             anchors.rightMargin: 8
             spacing: 8
-            Loader { active: !cell.tile && cell.pictured; visible: active; Layout.preferredWidth: 44; Layout.preferredHeight: 26; sourceComponent: Thumb { media: cell.entry.id || ""; seconds: Math.min(2, (cell.entry.seconds || 0) / 3) } }
-            FluxIcon { visible: !cell.pictured; Layout.preferredWidth: 44; name: cell.panel ? cell.panel.icon(cell.entry) : ""; size: 16; color: Theme.muted }
+            Rectangle {
+                visible: !cell.tile && cell.thumbs
+                Layout.preferredHeight: cell.height - 8
+                Layout.preferredWidth: Math.round((cell.height - 8) * 16 / 9)
+                color: Theme.gutter
+                radius: Theme.r(3)
+                clip: true
+                Loader { id: rowPicture; anchors.fill: parent; active: !cell.tile && cell.thumbs && cell.pictured; sourceComponent: ScrubThumb { entry: cell.entry; over: cell.over } }
+                FluxIcon { visible: !cell.pictured; anchors.centerIn: parent; name: cell.panel ? cell.panel.icon(cell.entry) : ""; size: 18; color: Theme.muted }
+            }
+            FluxIcon { visible: !cell.thumbs; name: cell.panel ? cell.panel.icon(cell.entry) : ""; size: 16; color: Theme.muted }
             Rectangle { visible: !!cell.entry.label; width: 8; height: 8; radius: 4; color: cell.entry.label ? TimelineHelper.color(cell.entry.label) : "transparent" }
-            Label { Layout.fillWidth: true; Layout.preferredWidth: 200; text: cell.entry.name || ""; color: cell.entry.missing ? Theme.live : cell.chosen ? Theme.bright : Theme.text }
-            Label { Layout.fillWidth: true; Layout.preferredWidth: 140; text: cell.entry.kind === "bin" ? qsTr("%n item(s)", "", cell.entry.count) : cell.entry.info || ""; color: Theme.muted; font.pixelSize: Theme.smallFontSize }
-            Label { text: cell.entry.duration || ""; color: Theme.muted; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize }
+            /* The name and what it is: one under the other beside a picture, else in a line. */
+            Item {
+                id: words
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                VisionLabel {
+                    id: nameWords
+                    width: cell.thumbs ? parent.width : parent.width * 0.58
+                    y: cell.thumbs && infoWords.text !== "" ? parent.height / 2 - height : (parent.height - height) / 2
+                    text: cell.entry.name || ""
+                    color: cell.entry.missing ? Theme.live : cell.chosen ? Theme.bright : Theme.text
+                }
+                VisionLabel {
+                    id: infoWords
+                    x: cell.thumbs ? 0 : nameWords.width + 8
+                    width: parent.width - x
+                    y: cell.thumbs ? parent.height / 2 + 2 : (parent.height - height) / 2
+                    text: cell.entry.kind === "bin" ? qsTr("%n item(s)", "", cell.entry.count) : cell.entry.info || ""
+                    color: Theme.muted
+                    font.pixelSize: Theme.smallFontSize
+                }
+            }
+            FluxIcon { visible: !!cell.entry.proxy; name: "database"; size: 13; color: Theme.muted }
+            VisionLabel { Layout.minimumWidth: implicitWidth; text: cell.entry.duration || ""; color: Theme.muted; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize }
         }
     }
     Item { id: ghost }
@@ -86,7 +125,7 @@ Item {
                 cell.panel.choose(cell.entry, event.modifiers)
         }
         onDoubleClicked: cell.panel.openEntry(cell.entry)
-        ToolTip.visible: containsMouse && !pressed
+        ToolTip.visible: containsMouse && !pressed && cell.over < 0
         ToolTip.delay: 900
         ToolTip.text: [cell.entry.name, cell.entry.info, cell.entry.missing ? qsTr("The file is missing: %1").arg(cell.entry.path) : ""].filter(t => t).join("\n")
     }

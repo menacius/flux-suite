@@ -1,5 +1,7 @@
 #include "editor.h"
 
+#include "core/audio/vst-rack.h"
+
 #include "app-settings.h"
 #include "catalog.h"
 #include "workspace.h"
@@ -31,9 +33,21 @@ constexpr int kUndoSteps = 200;
 Editor::Editor(std::shared_ptr<broadcaster::engine::D3D12Context> context)
 {
     s_instance = this;
+    VstRack::instance().open();
     const QString cache = Workspace::cachePath();
     m_sounds = std::make_shared<AudioCache>(cache);
     m_sounds->clean(60);
+    /* Moved in the settings: what is in the folder before is of no use. */
+    AppSettings *settings = AppSettings::instance();
+    QStringList left = settings->value(QStringLiteral("cacheFoldersLeft")).toStringList();
+    left.append(settings->value(QStringLiteral("cacheFolderUsed")).toString());
+    for (const QString &before : std::as_const(left))
+        if (!before.isEmpty() && before != cache)
+            AudioCache::empty(before);
+    settings->setValue(QStringLiteral("cacheFoldersLeft"), QStringList());
+    settings->setValue(QStringLiteral("cacheFolderUsed"), cache);
+    m_cacheFolder = cache;
+    m_sounds->setLimit(qint64(cacheLimit()) << 30, true);
     m_sounds->setReady([this](const QString &) {
         QMetaObject::invokeMethod(this, [this] { emit drawn(); }, Qt::QueuedConnection);
     });
@@ -94,6 +108,12 @@ Editor::Editor(std::shared_ptr<broadcaster::engine::D3D12Context> context)
     m_ticker.setInterval(15);
     m_ticker.setTimerType(Qt::PreciseTimer);
     connect(&m_ticker, &QTimer::timeout, this, &Editor::tick);
+    m_watch.setInterval(200);
+    connect(&m_watch, &QTimer::timeout, this, &Editor::watchActivity);
+    m_watch.start();
+    m_settled.setSingleShot(true);
+    m_settled.setInterval(700);
+    connect(&m_settled, &QTimer::timeout, this, &Editor::dropStale);
     m_autosave.setSingleShot(true);
     m_autosave.setInterval(20000);
     connect(&m_autosave, &QTimer::timeout, this, &Editor::autosave);
@@ -103,12 +123,14 @@ Editor::Editor(std::shared_ptr<broadcaster::engine::D3D12Context> context)
 
 Editor::~Editor()
 {
+    VstRack::instance().halt();
     for (auto &[task, thread] : m_work) {
         task->stop = true;
         if (thread.joinable())
             thread.join();
     }
     m_player.reset();
+    VstRack::instance().shut();
     m_motion->setArrived({});
     m_sounds->setReady({});
     /* Closed as it should be: there is nothing to bring back. */
@@ -152,6 +174,7 @@ void Editor::setProject(Project project, const QString &path, bool modified)
 {
     m_player->pause();
     m_player->clearStills();
+    m_sounds->release();
     m_project = std::move(project);
     plugins::resolve(m_project);
     m_path = path;
@@ -162,14 +185,24 @@ void Editor::setProject(Project project, const QString &path, bool modified)
     m_dragging = false;
     m_selection.clear();
     m_transition = 0;
+    m_caption = 0;
+    m_reference = {};
+    emit referenceChanged();
+    emit captionChanged();
     m_thumbnails.clear();
     m_thumbnailsAsked.clear();
+    m_thumbnailBytes = 0;
+    m_settled.stop();
+    m_staled.clear();
+    m_scrubbing.clear();
+    m_scrub.reset();
     m_source.clear();
     m_player->setSource({});
     m_position = 0;
     m_places.clear();
     m_before.clear();
     m_player->setProject(m_project);
+    VstRack::instance().follow(m_project);
     updatePreview();
     m_player->seek(Player::Program, 0);
     watchTitles();
@@ -218,6 +251,7 @@ bool Editor::openPath(const QString &path)
 
 bool Editor::save()
 {
+    keepPlugins();
     if (m_path.isEmpty()) {
         emit askedToSave();
         return false;
@@ -293,15 +327,25 @@ void Editor::autosave()
 
 /* ---- changes ---- */
 
+/* Once, when a slider has come to rest: each of them is a whole sequence to draw. */
+void Editor::dropStale()
+{
+    for (const QString &id : std::exchange(m_staled, {})) {
+        const QString of = id + QLatin1Char(' ');
+        m_thumbnails.removeIf([&](auto it) { return it.key().startsWith(of); });
+        m_thumbnailsAsked.removeIf([&](auto it) { return it.key().startsWith(of); });
+        emit pictureStale(id);
+    }
+}
+
 void Editor::touch()
 {
     /* The pictures of what holds this sequence are of how it was. */
     if (const Sequence *s = active())
         for (const MediaItem &item : std::as_const(m_project.media))
             if (!item.sequence.isEmpty() && (item.sequence == s->id || m_project.nests(s->id, item.sequence))) {
-                const QString of = item.id + QLatin1Char(' ');
-                m_thumbnails.removeIf([&](auto it) { return it.key().startsWith(of); });
-                m_thumbnailsAsked.removeIf([&](const QString &key) { return key.startsWith(of); });
+                m_staled.insert(item.id);
+                m_settled.start();
             }
     if (!m_modified) {
         m_modified = true;
@@ -317,11 +361,12 @@ void Editor::changed(const Project &before)
     const Sequence *was = before.active(), *is = active();
     const bool media = !(before.media == m_project.media) || before.bins != m_project.bins ||
                        before.sequences.size() != m_project.sequences.size() || before.current != m_project.current ||
-                       (was && is && was->name != is->name);
+                       (was && is && (was->name != is->name || (!m_dragging && was->length() != is->length())));
     const bool sequence = !was != !is || (was && is && !(*was == *is));
     if (!media && !sequence && before == m_project)
         return;
     m_player->setProject(m_project);
+    VstRack::instance().follow(m_project);
     if (sequence) {
         if (was && is && (was->width != is->width || was->height != is->height || was->id != is->id))
             updatePreview();
@@ -495,6 +540,29 @@ const Clip *Editor::primary(const Track **track) const
     return best;
 }
 
+/* Of a picture with its sound, the half the panel is at. */
+const Clip *Editor::shownClip(const Track **track) const
+{
+    if (m_soundSide && active())
+        for (const int row : active()->rows(false))
+            for (const Clip &clip : active()->tracks[row].clips)
+                if (m_selection.contains(clip.id)) {
+                    if (track)
+                        *track = &active()->tracks[row];
+                    return &clip;
+                }
+    return primary(track);
+}
+
+void Editor::showSide(bool sound)
+{
+    if (m_soundSide == sound)
+        return;
+    m_soundSide = sound;
+    m_merge.clear();
+    updateForm();
+}
+
 const Transition *Editor::chosenTransition(const Track **track) const
 {
     const Sequence *sequence = active();
@@ -575,7 +643,7 @@ QVariantMap Editor::clip() const
                 {QStringLiteral("name"), kind ? kind->name : x->kind},
                 {QStringLiteral("video"), track->video}};
     }
-    const Clip *c = primary(&track);
+    const Clip *c = shownClip(&track);
     const Sequence *s = active();
     if (!c)
         return {};
@@ -585,6 +653,11 @@ QVariantMap Editor::clip() const
             {QStringLiteral("media"), c->media},
             {QStringLiteral("kind"), item ? QLatin1String(media_kind_id(item->kind)) : QLatin1String()},
             {QStringLiteral("video"), track->video},
+            {QStringLiteral("picture"), [this] {
+                 const Track *on = nullptr;
+                 return primary(&on) && on->video;
+             }()},
+            {QStringLiteral("sound"), !soundClips().isEmpty()},
             {QStringLiteral("enabled"), c->enabled},
             {QStringLiteral("speed"), c->speed * 100},
             {QStringLiteral("reverse"), c->reverse},

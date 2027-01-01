@@ -97,6 +97,7 @@ struct FrameReader::Decoder {
     double zero = 0;     /* the file's first moment, in stream seconds */
     double length = 0.04; /* of a picture, when nothing says */
     bool draining = false, hardware = false;
+    double passing = -1e9; /* what nothing is made from is left out up to there */
 
     bool open(const QString &path, bool wantHardware, QString &error)
     {
@@ -127,7 +128,7 @@ struct FrameReader::Decoder {
         const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(AVPixelFormat(s->codecpar->format));
         const bool plain = desc && desc->log2_chroma_w == 1 && desc->log2_chroma_h == 1;
         hardware = false;
-        if (wantHardware && plain && s->codecpar->width >= 1280 &&
+        if (wantHardware && plain && std::max(s->codecpar->width, s->codecpar->height) >= 1280 &&
             (decoder->id == AV_CODEC_ID_H264 || decoder->id == AV_CODEC_ID_HEVC || decoder->id == AV_CODEC_ID_VP9 ||
              decoder->id == AV_CODEC_ID_AV1)) {
             /* The native AV1 decoder is hardware only; the default is dav1d. */
@@ -197,8 +198,12 @@ struct FrameReader::Decoder {
                 continue;
             }
             int sent = 0;
-            if (packet->stream_index == stream)
+            if (packet->stream_index == stream) {
+                const double at = packet->pts == AV_NOPTS_VALUE
+                                      ? 1e9 : double(packet->pts) * av_q2d(format->streams[stream]->time_base) - zero;
+                codec->skip_frame = at < passing ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
                 sent = avcodec_send_packet(codec.get(), packet.get());
+            }
             av_packet_unref(packet.get());
             /* A damaged piece is passed over; a file of nothing else is not. */
             if (sent < 0 && sent != AVERROR(EAGAIN) && ++bad > 200)
@@ -327,13 +332,22 @@ const FrameReader::Cached *FrameReader::find(double time) const
     return nullptr;
 }
 
-FramePtr FrameReader::frame(double time, bool wait, bool backwards)
+/* With the mutex held. A jump (a small picture, a scrub) wants that place only;
+ * the next one near it is playing, stepping or an export. */
+void FrameReader::aim(double time, bool backwards)
 {
-    std::unique_lock lock(m_mutex);
+    if (const double by = std::abs(time - m_target); by > 1e-6)
+        m_follow = m_asked && by < 0.3;
     m_target = time;
     m_backwards = backwards;
     m_asked = true;
     m_wake.notify_all();
+}
+
+FramePtr FrameReader::frame(double time, bool wait, bool backwards)
+{
+    std::unique_lock lock(m_mutex);
+    aim(time, backwards);
     if (const Cached *c = find(time))
         return c->frame;
     if (wait) {
@@ -357,10 +371,7 @@ bool FrameReader::ready(double time)
 void FrameReader::prepare(double time, bool backwards)
 {
     std::lock_guard lock(m_mutex);
-    m_target = time;
-    m_backwards = backwards;
-    m_asked = true;
-    m_wake.notify_all();
+    aim(time, backwards);
 }
 
 /* With the mutex held: the pictures furthest from where it is read go. */
@@ -407,7 +418,7 @@ void FrameReader::run()
     while (!m_quit) {
         const double target = m_target;
         const bool covered = find(target) != nullptr;
-        const std::size_t ahead = std::max<std::size_t>(2, m_keep / 2);
+        const std::size_t ahead = m_follow ? std::max<std::size_t>(2, m_keep / 2) : 2;
         std::size_t have = 0;
         for (const Cached &c : m_cache)
             have += c.frame->time > target;
@@ -446,6 +457,7 @@ void FrameReader::run()
         bool ended = false, failed = false;
         if (seek) {
             pending.reset();
+            decoder.passing = goal - decoder.length * double(m_keep) - 0.5;
             double back = 0;
             for (int attempt = 0; attempt < 8; ++attempt) {
                 decoder.seek(goal - back);

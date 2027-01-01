@@ -30,7 +30,7 @@ struct Rate {
 
 /* ---- values that move ---- */
 
-enum class Ease { Linear, Hold, Smooth };
+enum class Ease { Linear, Hold, Smooth, Start, End }; /* Start, End: slow there only */
 
 struct Key {
     double time = 0; /* seconds of the media */
@@ -64,7 +64,7 @@ struct Effect {
 
 /* ---- media ---- */
 
-enum class MediaKind { File, Image, Color, Bars, Adjustment, Sequence, Multicam, Title, VirtualSet };
+enum class MediaKind { File, Image, Color, Bars, Adjustment, Sequence, Multicam, Title, VirtualSet, Text };
 const char *media_kind_id(MediaKind kind);
 MediaKind media_kind_from_id(const QString &id);
 
@@ -131,7 +131,8 @@ struct Clip {
     QMap<QString, Param> params;
     QList<Effect> effects;
     /* "blend"; Title: "text.<layer>", "camera", "place.<layer>"; VirtualSet:
-     * its source's settings, places as "place.<id>" (a track's id). */
+     * its source's settings, places as "place.<id>" (a track's id). Text:
+     * "text" and how it looks (render/text-picture.h). */
     QMap<QString, QString> settings;
 
     qint64 end() const { return start + length; }
@@ -144,6 +145,23 @@ struct Clip {
     bool operator==(const Clip &) const = default;
 };
 double clip_param_default(const QString &name);
+
+/* Which of a file's channels are heard on the left and on the right: the
+ * setting "channels" of a media item, and of a clip in its place. Written
+ * "0.0+0.1;1.0", each channel as its sound stream and its number there; those
+ * of a side are heard together, at their mean. What is not a file has the two
+ * channels 0.0 and 0.1. Not set: as the file's main sound is. */
+struct ChannelRef {
+    int stream = 0, channel = 0;
+    bool operator==(const ChannelRef &) const = default;
+};
+struct ChannelMap {
+    bool set = false;
+    QList<ChannelRef> sides[2];
+    bool operator==(const ChannelMap &) const = default;
+};
+ChannelMap channel_map(const QString &text);
+QString channel_text(const ChannelMap &map);
 
 /* When a graphic of Flux Motion has to be gone, in seconds of its own clock: the
  * clip's end, or where that was before the clip was cut in two. */
@@ -191,6 +209,15 @@ struct Track {
     bool operator==(const Track &) const = default;
 };
 
+/* Words said at a time; over everything when the sequence shows them. */
+struct Caption {
+    qint64 id = 0;
+    qint64 start = 0, length = 0;
+    QString text;
+    qint64 end() const { return start + length; }
+    bool operator==(const Caption &) const = default;
+};
+
 struct Sequence {
     QString id;
     QString name;
@@ -201,7 +228,11 @@ struct Sequence {
     qint64 in = -1, out = -1;
     double volume = 0; /* the master's, dB */
     QList<Effect> effects; /* the master's */
+    QList<Caption> captions; /* in order, none over another */
+    QMap<QString, QString> captionLook; /* render/text-picture.h */
+    bool captionsShown = true;
 
+    const Caption *captionAt(qint64 frame) const;
     qint64 length() const;
     const Track *track(qint64 id) const;
     Track *track(qint64 id);

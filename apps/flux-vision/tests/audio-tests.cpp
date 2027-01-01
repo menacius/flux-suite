@@ -1,13 +1,18 @@
 #include "check.h"
 
 #include "core/audio/audio-cache.h"
+#include "core/audio/loudness.h"
 #include "core/audio/audio-mix.h"
 #include "core/model/edit.h"
 #include "core/model/multicam.h"
 #include "core/montage/montage.h"
 
+#include "engine/media/vst3-host.h"
+
 #include <QCoreApplication>
 #include <QDataStream>
+#include <QDateTime>
+#include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
 
@@ -19,7 +24,7 @@ namespace {
 QTemporaryDir *g_folder = nullptr;
 
 /* A float WAV of what `value` says for each sample and channel. */
-QString wav(const QString &name, int seconds, const std::function<float(int, int)> &value, int rate = 48000)
+QString wav(const QString &name, int seconds, const std::function<float(int, int)> &value, int rate = 48000, int channels = 2)
 {
     const QString path = g_folder->filePath(name);
     QFile file(path);
@@ -28,15 +33,16 @@ QString wav(const QString &name, int seconds, const std::function<float(int, int
     QDataStream out(&file);
     out.setByteOrder(QDataStream::LittleEndian);
     out.setFloatingPointPrecision(QDataStream::SinglePrecision);
-    const quint32 frames = quint32(seconds * rate), bytes = frames * 8;
+    const quint32 frames = quint32(seconds * rate), bytes = frames * quint32(channels) * 4;
     out.writeRawData("RIFF", 4);
     out << quint32(36 + bytes);
     out.writeRawData("WAVEfmt ", 8);
-    out << quint32(16) << quint16(3) << quint16(2) << quint32(rate) << quint32(rate * 8) << quint16(8) << quint16(32);
+    out << quint32(16) << quint16(3) << quint16(channels) << quint32(rate) << quint32(rate * channels * 4) << quint16(channels * 4) << quint16(32);
     out.writeRawData("data", 4);
     out << bytes;
     for (quint32 i = 0; i < frames; ++i)
-        out << value(int(i), 0) << value(int(i), 1);
+        for (int c = 0; c < channels; ++c)
+            out << value(int(i), c);
     return path;
 }
 /* Left says which sample it is; right is the same, negative. */
@@ -111,6 +117,158 @@ TEST(cache_keeps_every_sample)
         wav("slow.wav", 4, [](int i, int) { return float(std::sin(i * 6.2831853 * 440 / 44100)); }, 44100));
     CHECK_NEAR(double(slow->frames()), 4 * 48000, 600);
     CHECK_NEAR(slow->data()[2 * 96000], std::sin(2 * 6.2831853 * 440), 0.02);
+}
+
+TEST(channels_are_chosen)
+{
+    CHECK(!channel_map({}).set);
+    CHECK_EQ(channel_text(channel_map("0.0+0.1;1.3")), QString("0.0+0.1;1.3"));
+    CHECK_EQ(channel_text(channel_map("0.0;")), QString("0.0;"));
+    Mix m;
+    /* Each of four channels has a level of its own. */
+    const QString four = wav("four.wav", 4, [](int, int c) { return 0.1f * float(c + 1); }, 48000, 4);
+    Clip *clip = m.put(0, four, 0, 50);
+    const auto heard = [&](const char *map) {
+        clip->settings["channels"] = map;
+        const std::vector<float> out = m.get(9600, 100);
+        return std::pair<double, double>{out[100], out[101]};
+    };
+    auto [a, b] = heard("0.2;0.3");
+    CHECK_NEAR(a, 0.3, 1e-4);
+    CHECK_NEAR(b, 0.4, 1e-4);
+    std::tie(a, b) = heard("0.0+0.3;0.1");
+    CHECK_NEAR(a, 0.25, 1e-4);
+    CHECK_NEAR(b, 0.2, 1e-4);
+    std::tie(a, b) = heard(";0.1");
+    CHECK_EQ(a, 0);
+    std::tie(a, b) = heard("1.0;0.9");
+    CHECK_EQ(a, 0);
+    CHECK_EQ(b, 0);
+    /* The media's choice, until the clip has its own. */
+    clip->settings.remove("channels");
+    m.project.item(four)->settings["channels"] = "0.3;0.3";
+    CHECK_NEAR(m.get(9600, 10)[0], 0.4, 1e-4);
+    /* Two channels are those kept for the file already: no second copy. */
+    const QString two = ramp();
+    const SoundPtr whole = m.cache->wait(two), pair = m.cache->wait(AudioCache::pairOf(two, 0, 1));
+    CHECK(whole && pair);
+    if (whole && pair)
+        CHECK_NEAR(pair->data()[2001], whole->data()[2001], 1e-9);
+    const int kept = int(QDir(g_folder->filePath("cache")).entryList({"*.fvsnd"}).size());
+    m.cache->release();
+    m.cache->wait(AudioCache::pairOf(two, 0, 0));
+    CHECK_EQ(int(QDir(g_folder->filePath("cache")).entryList({"*.fvsnd"}).size()), kept);
+    /* A sequence in a sequence has a left and a right. */
+    clip->settings["channels"] = "0.0;0.1";
+    MediaItem nest;
+    nest.id = "nest";
+    nest.kind = MediaKind::Sequence;
+    nest.audio = true;
+    nest.sequence = m.project.current;
+    m.project.media.append(nest);
+    std::vector<float> out(20);
+    m.project.item("nest")->settings["channels"] = "0.1;0.0";
+    m.mixer.mixMedia(m.project, "nest", 0.5, 10, out.data(), true);
+    CHECK_NEAR(out[0], 0.2, 1e-4);
+    CHECK_NEAR(out[1], 0.1, 1e-4);
+    CHECK_EQ(m.cache->reading().left, 0);
+}
+
+TEST(a_plugin_is_given_every_block_once)
+{
+    /* In the place of a VST3 plugin: what it is given, and for which effect. */
+    namespace media = flux::broadcaster::media;
+    struct Listener final : media::Vst3Plugin {
+        std::vector<std::uint32_t> blocks;
+        void process(float *samples, std::uint32_t frames, const float *) override
+        {
+            blocks.push_back(frames);
+            for (std::uint32_t i = 0; i < frames * 2; ++i)
+                samples[i] *= 0.5f;
+        }
+        void useSidechain(bool) override {}
+    };
+    auto listener = std::make_shared<Listener>();
+    std::vector<std::pair<std::string, std::uint64_t>> asked;
+    media::vst3_set_finder([&](const std::string &owner, std::uint64_t effect, const std::string &, const std::string &,
+                               const std::string &) -> std::shared_ptr<media::Vst3Plugin> {
+        asked.emplace_back(owner, effect);
+        return listener;
+    });
+    Mix m;
+    const QString path = wav("plugin.wav", 2, [](int, int) { return 0.5f; });
+    MediaItem item;
+    item.id = QStringLiteral("plugged");
+    item.path = path;
+    item.audio = true;
+    item.duration = 2;
+    m.project.media.append(item);
+    Clip clip;
+    clip.id = 901;
+    clip.media = item.id;
+    clip.length = 50;
+    Effect effect;
+    effect.id = 77;
+    effect.kind = QStringLiteral("vst3:00");
+    effect.text[QStringLiteral("path")] = QStringLiteral("none.vst3");
+    clip.effects.append(effect);
+    Track track;
+    track.id = 900;
+    track.video = false;
+    track.clips.append(clip);
+    Sequence s;
+    s.id = QStringLiteral("with a plugin");
+    s.rate = Rate::of(25);
+    s.tracks.append(track);
+    m.project.sequences.append(s);
+    std::vector<float> out(5000 * 2);
+    {
+        AudioMix mix(m.cache);
+        mix.mix(m.project, s.id, 0, 5000, out.data(), true);
+    }
+    media::vst3_set_finder({});
+    CHECK_EQ(int(asked.size()), 1);
+    CHECK(!asked.empty() && asked[0].first == "clip 901" && asked[0].second == 77);
+    std::uint32_t sum = 0;
+    for (const std::uint32_t frames : listener->blocks) {
+        CHECK(frames <= 1024);
+        sum += frames;
+    }
+    CHECK_EQ(int(sum), 5000);
+    CHECK_NEAR(out[0], 0.25, 1e-3);
+    CHECK_NEAR(out[9999], 0.25, 1e-3);
+}
+
+TEST(a_sound_is_heard_while_it_is_read)
+{
+    Mix m;
+    /* Long enough to be caught on the way. */
+    const QString path = wav("long.wav", 900, [](int i, int c) { return float(i % 1000) / (c ? -2000.0f : 2000.0f); });
+    SoundPtr early;
+    while (!early)
+        early = m.cache->get(path, true);
+    CHECK(early->growing());
+    float out[200];
+    early->read(5000, 100, out);
+    bool right = true;
+    for (int i = 0; i < 100; ++i)
+        right = right && std::abs(out[i * 2] - float((5000 + i) % 1000) / 2000.0f) < 1e-5 && std::abs(out[i * 2 + 1] + out[i * 2]) < 1e-5;
+    CHECK(right);
+    int low[2] = {}, high[2] = {};
+    CHECK(early->range(0, 20, 1, low, high));
+    CHECK(high[0] > 16000 && high[1] == 0 && low[1] < -16000);
+    /* The same one has all of it when it is whole, from the folder it is in then. */
+    const SoundPtr whole = m.cache->wait(path);
+    CHECK(whole && !whole->growing());
+    early->read(899 * 48000 + 500, 1, out);
+    CHECK_NEAR(out[0], 0.25, 1e-5);
+    CHECK(QDir(g_folder->filePath("cache")).entryList({"*.part*"}).isEmpty());
+    const QString other = g_folder->filePath("other");
+    m.cache->setFolder(other);
+    CHECK(m.cache->wait(wav("else.wav", 1, [](int, int) { return 0.5f; })) != nullptr);
+    CHECK_EQ(int(QDir(other).entryList({"*.fvsnd"}).size()), 1);
+    early->read(0, 1, out);
+    CHECK_NEAR(out[0], 0, 1e-5);
 }
 
 TEST(samples_are_where_they_belong)
@@ -497,6 +655,86 @@ TEST(multicam_timeline_sound)
     two->volume = 0;
     two->clips[0].start += 5;
     CHECK_NEAR(m.get(96000, 480)[0], was[0] - 9600 / 480000.0, 1e-6);
+}
+
+TEST(cache_limit)
+{
+    const QString folder = g_folder->filePath("limited");
+    QStringList sources;
+    for (int n = 0; n < 4; ++n)
+        sources << wav(qPrintable(QStringLiteral("limit%1.wav").arg(n)), 10, [n](int, int) { return 0.1f * float(n + 1); });
+    const auto age = [&](const QString &file, int hours) {
+        QFile f(file);
+        CHECK(f.open(QIODevice::ReadWrite));
+        CHECK(f.setFileTime(QDateTime::currentDateTime().addSecs(-3600 * hours), QFileDevice::FileModificationTime));
+    };
+    const auto kept = [&] { return QDir(folder).entryList({"*.fvsnd"}, QDir::Files); };
+    AudioCache cache(folder);
+    QStringList names; /* in the order they were made */
+    for (int n = 0; n < 3; ++n) {
+        CHECK(cache.wait(sources[n]) != nullptr);
+        for (const QString &name : kept())
+            if (!names.contains(name))
+                names << name;
+    }
+    CHECK_EQ(int(names.size()), 3);
+    const qint64 one = cache.size() / 3;
+    CHECK(one > 10 * 48000 * 8);
+
+    /* In use: they stay, whatever the limit, and can still be read. */
+    cache.setLimit(one);
+    CHECK_EQ(int(kept().size()), 3);
+    float out[2];
+    cache.wait(sources[0])->read(1000, 1, out);
+    CHECK_NEAR(out[0], 0.1, 1e-3);
+
+    /* Another project: the one used longest ago goes, and only it. */
+    cache.release();
+    age(folder + "/" + names[0], 3);
+    age(folder + "/" + names[1], 2);
+    age(folder + "/" + names[2], 1);
+    cache.setLimit(one * 2 + 100);
+    CHECK(!kept().contains(names[0]) && kept().size() == 2);
+    /* Used again, it is not the oldest any more; a new one pushes the other out. */
+    CHECK(cache.wait(sources[1]) != nullptr);
+    CHECK(QFileInfo(folder + "/" + names[1]).lastModified().secsTo(QDateTime::currentDateTime()) < 60);
+    cache.release();
+    CHECK(cache.wait(sources[3]) != nullptr);
+    CHECK(kept().contains(names[1]) && !kept().contains(names[2]) && kept().size() == 2);
+    /* One that went is made again. */
+    CHECK(cache.wait(sources[0]) != nullptr);
+
+    /* Only its own files, also in a folder it leaves. */
+    cache.release();
+    for (const char *name : {"holiday.wav", "mine.fvsnd", "title-song.wav"}) {
+        QFile other(folder + "/" + name);
+        CHECK(other.open(QIODevice::WriteOnly) && other.write("x") == 1);
+    }
+    cache.setLimit(0);
+    cache.clear();
+    CHECK_EQ(cache.size(), qint64(0));
+    CHECK(cache.wait(sources[2]) != nullptr);
+    cache.release();
+    AudioCache::empty(folder);
+    CHECK_EQ(int(QDir(folder).entryList(QDir::Files).size()), 3);
+}
+
+TEST(loudness_as_broadcasters_count)
+{
+    /* EBU Tech 3341: a 1 kHz sine at -23 dBFS on both sides is -23 LUFS. */
+    const auto sine = [](double db, double seconds) {
+        std::vector<float> out(std::size_t(seconds * kSampleRate) * 2);
+        for (std::size_t i = 0; i < out.size() / 2; ++i)
+            out[i * 2] = out[i * 2 + 1] = float(std::pow(10, db / 20) * std::sin(2 * 3.14159265358979 * 1000 * double(i) / kSampleRate));
+        return out;
+    };
+    std::vector<float> tone = sine(-23, 10);
+    CHECK_NEAR(loudness_of(tone.data(), tone.size() / 2), -23.0, 0.1);
+    CHECK_NEAR(peak_of(tone.data(), tone.size() / 2), -23.0, 0.05);
+    /* Silence after it does not count. */
+    tone.resize(tone.size() * 2);
+    CHECK_NEAR(loudness_of(tone.data(), tone.size() / 2), -23.0, 0.2);
+    CHECK(loudness_of(std::vector<float>(96000).data(), 48000) < -70);
 }
 
 int main(int argc, char **argv)

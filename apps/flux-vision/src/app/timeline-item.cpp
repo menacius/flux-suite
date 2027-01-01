@@ -5,18 +5,21 @@
 #include <QCursor>
 #include <QGuiApplication>
 #include <QMimeData>
+#include <QMimeDatabase>
 #include <QPainter>
 #include <QPainterPath>
 #include <QStyleHints>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace flux::vision {
 
 namespace {
 
-constexpr double kEdge = 7, kVideoRow = 56, kAudioRow = 48, kSplit = 8, kTitle = 16;
+constexpr double kEdge = 7, kVideoRow = 56, kAudioRow = 60, kSplit = 8, kTitle = 16;
+constexpr int kRuler = 28, kCaptions = 24;
 constexpr double kLoud = 15, kQuiet = -40; /* the volume line's range, dB */
 
 QColor token(const char *name) { return QColor(ThemeManager::instance()->tokens().value(QLatin1String(name)).toString()); }
@@ -81,6 +84,7 @@ TimelineItem::TimelineItem(QQuickItem *parent) : QQuickPaintedItem(parent)
     });
     connect(editor, &Editor::mediaChanged, this, repaint);
     connect(editor, &Editor::selectionChanged, this, repaint);
+    connect(editor, &Editor::captionChanged, this, repaint);
     connect(editor, &Editor::drawn, this, repaint);
     connect(editor, &Editor::toolChanged, this, repaint);
     connect(ThemeManager::instance(), &ThemeManager::changed, this, repaint);
@@ -117,6 +121,12 @@ TimelineItem::TimelineItem(QQuickItem *parent) : QQuickPaintedItem(parent)
 }
 
 /* ---- where things are ---- */
+
+int TimelineItem::rulerHeight() const
+{
+    const Sequence *s = Editor::instance()->active();
+    return kRuler + (s && !s->captions.isEmpty() ? kCaptions : 0);
+}
 
 void TimelineItem::layout()
 {
@@ -246,13 +256,23 @@ TimelineItem::Hit TimelineItem::hitAt(QPointF at) const
     const Sequence *s = Editor::instance()->active();
     if (!s)
         return hit;
-    if (at.y() < rulerHeight()) {
+    if (at.y() < kRuler) {
         hit.part = Part::Ruler;
         for (const Marker &marker : s->markers)
-            if (std::abs(xOf(double(marker.frame)) - at.x()) < 6 && at.y() > rulerHeight() - 14) {
+            if (std::abs(xOf(double(marker.frame)) - at.x()) < 6 && at.y() > kRuler - 14) {
                 hit.part = Part::Marker;
                 hit.id = marker.id;
             }
+        return hit;
+    }
+    if (at.y() < rulerHeight()) {
+        for (const Caption &caption : s->captions) {
+            const double a = xOf(double(caption.start)), b = xOf(double(caption.end())), reach = std::min(kEdge, (b - a) / 3);
+            if (at.x() < a || at.x() >= b)
+                continue;
+            hit.id = caption.id;
+            hit.part = at.x() < a + reach ? Part::CaptionStart : at.x() > b - reach ? Part::CaptionEnd : Part::Caption;
+        }
         return hit;
     }
     const double y = at.y() - rulerHeight() + m_top;
@@ -366,16 +386,37 @@ void TimelineItem::paint(QPainter *painter)
     }
 
     if (m_dropping && (!m_dropMedia.isEmpty() || !m_dropWhat.isEmpty())) {
-        for (const Row &row : std::as_const(m_rows)) {
-            if (row.id != m_dropTrack)
-                continue;
-            QColor accent = token("accent");
+        const QColor accent = token("accent");
+        QColor fill = accent;
+        fill.setAlpha(90);
+        const auto mark = [&](double y, double height, qint64 start, qint64 end, const QString &name) {
+            const double a = xOf(double(start));
+            const QRectF place(a, y + 1, end > start ? std::max(6.0, double(end - start) * m_zoom) : 6.0, height - 2);
             p.setPen(QPen(accent, 1.5));
-            accent.setAlpha(60);
-            p.setBrush(accent);
-            const double a = xOf(double(m_dropFrame));
-            const double length = m_dropWhat.isEmpty() ? std::max(6.0, double(s->rate.frames(m_dropLength)) * m_zoom) : 6;
-            p.drawRect(QRectF(a, row.y + 1, length, row.height - 2));
+            p.setBrush(fill);
+            p.drawRect(place);
+            p.setPen(token("bright"));
+            p.drawText(place.adjusted(6, 0, -4, 0).intersected(QRectF(0, place.y(), width(), place.height())), Qt::AlignVCenter | Qt::TextSingleLine, name);
+        };
+        if (!m_dropWhat.isEmpty())
+            for (const Row &row : std::as_const(m_rows))
+                if (row.id == m_dropTrack)
+                    mark(row.y, row.height, m_dropFrame, m_dropFrame, {});
+        /* Where its picture and its sound go. */
+        double below = m_height;
+        QMap<qint64, double> added;
+        for (const Editor::Falling &part : std::as_const(m_falling)) {
+            const auto row = std::find_if(m_rows.cbegin(), m_rows.cend(), [&](const Row &r) { return r.id == part.track; });
+            if (row != m_rows.cend()) {
+                mark(row->y, row->height, part.start, part.end, part.name);
+                continue;
+            }
+            /* On a track that is made for it. */
+            if (!added.contains(part.track)) {
+                added[part.track] = part.video ? 0 : below;
+                below += part.video ? 0 : kAudioRow;
+            }
+            mark(added[part.track], part.video ? 20 : kAudioRow, part.start, part.end, Editor::tr("New track: %1").arg(part.name));
         }
     }
     if (m_doing == Doing::Marquee && m_started) {
@@ -394,12 +435,38 @@ void TimelineItem::paint(QPainter *painter)
         p.drawLine(QPointF(x, rulerHeight()), QPointF(x, height()));
     }
     paintRuler(p, *s);
+    if (!s->captions.isEmpty())
+        paintCaptions(p, *s);
+}
+
+void TimelineItem::paintCaptions(QPainter &p, const Sequence &s)
+{
+    p.fillRect(QRectF(0, kRuler, width(), kCaptions), token("window"));
+    p.fillRect(QRectF(0, kRuler + kCaptions - 1, width(), 1), token("border"));
+    QFont font(ThemeManager::instance()->tokens().value(QStringLiteral("fontFamily")).toString());
+    font.setPixelSize(ThemeManager::instance()->tokens().value(QStringLiteral("smallFontSize")).toInt());
+    p.setFont(font);
+    const qint64 chosen = Editor::instance()->caption();
+    for (const Caption &caption : s.captions) {
+        const double a = std::max(-4.0, xOf(double(caption.start))), b = std::min(width() + 4, xOf(double(caption.end())));
+        if (b <= a)
+            continue;
+        const QRectF box(a + 0.5, kRuler + 2.5, std::max(1.5, b - a - 1), kCaptions - 6);
+        p.setPen(QPen(caption.id == chosen ? token("bright") : QColor(0, 0, 0, 120), caption.id == chosen ? 2 : 1));
+        p.setBrush(QColor(s.captionsShown ? QStringLiteral("#a8742c") : QStringLiteral("#6b6155")));
+        p.drawRoundedRect(box, 3, 3);
+        if (box.width() > 16) {
+            p.setPen(QColor(255, 255, 255, 235));
+            p.drawText(box.adjusted(5, 0, -3, 0), Qt::AlignLeft | Qt::AlignVCenter,
+                       p.fontMetrics().elidedText(QString(caption.text).replace(QLatin1Char('\n'), QLatin1Char(' ')), Qt::ElideRight, int(box.width()) - 8));
+        }
+    }
 }
 
 void TimelineItem::paintRuler(QPainter &p, const Sequence &s)
 {
     const QColor muted = token("muted"), border = token("border"), strong = token("borderStrong");
-    const double h = rulerHeight();
+    const double h = kRuler;
     p.fillRect(QRectF(0, 0, width(), h), token("raised"));
     if (s.in >= 0 || s.out >= 0) {
         QColor accent = token("accent");
@@ -511,6 +578,8 @@ void TimelineItem::paintClip(QPainter &p, const Track &track, const Row &row, co
         QString name = clip.name.isEmpty() && item ? item->name : clip.name;
         if (!item)
             name = QCoreApplication::translate("Timeline", "Missing");
+        if (item && item->kind == MediaKind::Text && clip.name.isEmpty())
+            name = clip.settings.value(QStringLiteral("text")).simplified();
         if (item && item->kind == MediaKind::Multicam && track.video)
             name = QStringLiteral("[%1] %2").arg(clip.angle + 1).arg(item->angles.value(clip.angle).name);
         if (std::abs(clip.speed - 1) > 1e-4 || clip.reverse)
@@ -544,7 +613,7 @@ void TimelineItem::paintFilm(QPainter &p, const Clip &clip, const MediaItem &ite
 {
     Editor *editor = Editor::instance();
     const Sequence &s = *editor->active();
-    if (item.kind == MediaKind::Adjustment)
+    if (item.kind == MediaKind::Adjustment || item.kind == MediaKind::Text)
         return;
     const bool sized = item.width > 0 && item.height > 0;
     const double aspect = sized ? double(item.width) / item.height : double(s.width) / s.height;
@@ -597,9 +666,44 @@ void TimelineItem::paintWave(QPainter &p, const Clip &clip, const MediaItem &ite
         return;
     const int angle = angle_of(clip, false);
     const MediaItem *of = &item;
-    SoundPtr sound = cameras || item.path.isEmpty() ? nullptr : editor->sounds().get(item.path);
+    /* What is drawn: the file's sound, or the channels that are heard of it. */
+    struct Shown {
+        SoundPtr sound;
+        int heard[2] = {1, 2}; /* on the left and on the right: its channels, as bits */
+    };
+    /* Left and right are the same: one of them says it all. */
+    bool same = false;
+    QVarLengthArray<Shown, 4> shown;
+    const auto show = [&](const MediaItem &file, bool own) {
+        shown.clear();
+        const QString key = QStringLiteral("channels");
+        ChannelMap map = own ? channel_map(clip.settings.value(key)) : ChannelMap{};
+        if (!map.set)
+            map = channel_map(file.settings.value(key));
+        if (!map.set) {
+            if (SoundPtr sound = editor->sounds().get(file.path))
+                shown.append({std::move(sound), {1, 2}});
+            same = file.info.endsWith(QLatin1String("mono"));
+            return;
+        }
+        same = map.sides[0] == map.sides[1];
+        QMap<QString, std::array<int, 2>> pairs;
+        for (int side = 0; side < 2; ++side)
+            for (const ChannelRef &ref : std::as_const(map.sides[side]))
+                pairs[AudioCache::pairOf(file.path, ref.stream, ref.channel)][std::size_t(side)] |= 1 << (ref.channel % 2);
+        for (auto it = pairs.cbegin(); it != pairs.cend(); ++it)
+            if (SoundPtr sound = editor->sounds().get(it.key()))
+                shown.append({std::move(sound), {(*it)[0], (*it)[1]}});
+    };
+    if (!cameras && !item.path.isEmpty())
+        show(item, true);
     const double per = double(kSampleRate) / kPeakFrames; /* peaks in a second */
-    const double middle = box.center().y(), half = box.height() / 2 - 1;
+    /* The left above, the right below, where there is room for both. */
+    const bool two = box.height() >= 20;
+    const auto draw = [&](double x, double middle, double half, int low, int high, QVarLengthArray<QLineF, 4096> &lines) {
+        lines.append(QLineF(x, middle - half * high / 32767.0, x, middle - half * low / 32767.0 + 0.6));
+    };
+    bool divided = false;
     QVarLengthArray<QLineF, 4096> lines;
     for (double x = std::floor(box.left()) + 0.5; x < box.right(); x += 1) {
         double seconds = clip.mediaTime(frameAt(x), s.rate), speed = clip.speed;
@@ -608,35 +712,63 @@ void TimelineItem::paintWave(QPainter &p, const Clip &clip, const MediaItem &ite
             const AngleAt there = angle_at(editor->project(), item, angle, seconds, false);
             if (there.media != of) {
                 of = there.media;
-                sound = of && of->kind == MediaKind::File && !of->path.isEmpty() ? editor->sounds().get(of->path) : nullptr;
+                shown.clear();
+                if (of && of->kind == MediaKind::File && !of->path.isEmpty())
+                    show(*of, false);
             }
             seconds = there.time;
             speed *= there.speed;
         }
-        if (!sound || !sound->peaks())
-            continue;
-        const Sound::Peak *peaks = sound->peaks();
-        const std::int64_t count = sound->peakCount();
         const double step = s.rate.seconds(1) / m_zoom * speed * per;
         double at = seconds * per;
         if (clip.reverse)
             at -= step;
         const std::int64_t from = std::int64_t(std::floor(at)), to = std::max(from + 1, std::int64_t(std::ceil(at + step)));
-        if (to <= 0 || from >= count)
+        if (to <= 0 || shown.isEmpty())
             continue;
-        int low = 0, high = 0;
+        int low[2] = {}, high[2] = {};
+        bool any = false;
         /* At most so many of them: enough for the eye when far out. */
         const std::int64_t skip = std::max<std::int64_t>(1, (to - from) / 24);
-        for (std::int64_t i = std::max<std::int64_t>(0, from); i < std::min(count, to); i += skip) {
-            low = std::min({low, int(peaks[i].low[0]), int(peaks[i].low[1])});
-            high = std::max({high, int(peaks[i].high[0]), int(peaks[i].high[1])});
+        for (const Shown &one : std::as_const(shown)) {
+            int l[2] = {}, h[2] = {};
+            any = one.sound->range(from, to, skip, l, h) || any;
+            for (int side = 0; side < 2; ++side)
+                for (int c = 0; c < 2; ++c)
+                    if (one.heard[side] & (1 << c)) {
+                        low[side] = std::min(low[side], l[c]);
+                        high[side] = std::max(high[side], h[c]);
+                    }
         }
-        lines.append(QLineF(x, middle - half * high / 32767.0, x, middle - half * low / 32767.0 + 0.6));
+        if (!any)
+            continue;
+        if (two && !same) {
+            divided = true;
+            const double quarter = box.height() / 4;
+            draw(x, box.top() + quarter, quarter - 1, low[0], high[0], lines);
+            draw(x, box.top() + quarter * 3, quarter - 1, low[1], high[1], lines);
+        } else {
+            draw(x, box.center().y(), box.height() / 2 - 1, std::min(low[0], low[1]), std::max(high[0], high[1]), lines);
+        }
     }
     p.setRenderHint(QPainter::Antialiasing, false);
+    if (divided)
+        p.fillRect(QRectF(box.left(), std::floor(box.center().y()), box.width(), 1), QColor(0, 0, 0, 90));
     p.setPen(QColor(255, 255, 255, 120));
     p.drawLines(lines.constData(), int(lines.size()));
     p.setRenderHint(QPainter::Antialiasing, true);
+    if (divided && box.width() > 60) {
+        QFont tiny = p.font();
+        tiny.setPixelSize(ThemeManager::instance()->tokens().value(QStringLiteral("tinyFontSize")).toInt());
+        const QFont was = p.font();
+        p.setFont(tiny);
+        p.setPen(QColor(255, 255, 255, 190));
+        /* L and R, in what is seen of it. */
+        const double x = std::max(box.left(), 0.0) + 4;
+        p.drawText(QRectF(x, box.top(), 20, box.height() / 2), Qt::AlignTop, Editor::tr("L", "the left channel"));
+        p.drawText(QRectF(x, box.center().y(), 20, box.height() / 2), Qt::AlignTop, Editor::tr("R", "the right channel"));
+        p.setFont(was);
+    }
 }
 
 /* ---- the pointer ---- */
@@ -707,11 +839,11 @@ void TimelineItem::setCursorFor(const Hit &hit, Qt::KeyboardModifiers modifiers)
         shape = Qt::ArrowCursor;
     else if (hit.part == Part::Marker)
         shape = Qt::PointingHandCursor;
-    else if (tool == QLatin1String("razor"))
-        shape = hit.id ? Qt::SplitVCursor : Qt::ForbiddenCursor;
-    else if (tool == QLatin1String("slip") || tool == QLatin1String("slide"))
-        shape = hit.id ? Qt::SizeHorCursor : Qt::ForbiddenCursor;
-    else if (tool == QLatin1String("track"))
+    else if (hit.part == Part::Caption)
+        shape = Qt::ArrowCursor;
+    else if (hit.part == Part::CaptionStart || hit.part == Part::CaptionEnd)
+        shape = Qt::SizeHorCursor;
+    else if (tool == QLatin1String("track") || tool == QLatin1String("trackback"))
         shape = Qt::PointingHandCursor;
     else if (hit.part == Part::TransitionStart || hit.part == Part::TransitionEnd)
         shape = Qt::SizeHorCursor;
@@ -751,9 +883,16 @@ void TimelineItem::mousePressEvent(QMouseEvent *event)
         m_topFrom = m_top;
         return;
     }
+    if (const Sequence *all = editor->active(); all && (hit.part == Part::Body || hit.part == Part::Start || hit.part == Part::End || hit.part == Part::Volume))
+        for (const Track &track : all->tracks)
+            if (track.find(hit.id))
+                editor->showSide(!track.video);
     if (event->button() == Qt::RightButton) {
         const bool clip = hit.part == Part::Body || hit.part == Part::Start || hit.part == Part::End || hit.part == Part::Volume;
         const bool transition = hit.part == Part::Transition || hit.part == Part::TransitionStart || hit.part == Part::TransitionEnd;
+        const bool captionHit = hit.part == Part::Caption || hit.part == Part::CaptionStart || hit.part == Part::CaptionEnd;
+        if (captionHit)
+            editor->selectCaption(hit.id);
         if (clip && !editor->selection().contains(hit.id))
             editor->select(editor->together({hit.id}));
         else if (transition)
@@ -761,9 +900,10 @@ void TimelineItem::mousePressEvent(QMouseEvent *event)
         emit menuRequested(clip ? QStringLiteral("clip")
                            : transition ? QStringLiteral("transition")
                            : hit.part == Part::Marker ? QStringLiteral("marker")
+                           : captionHit ? QStringLiteral("caption")
                            : hit.part == Part::Ruler ? QStringLiteral("ruler")
                                                      : QStringLiteral("empty"),
-                           clip || transition || hit.part == Part::Marker ? hit.id : hit.row >= 0 ? m_rows[hit.row].id : 0,
+                           clip || transition || captionHit || hit.part == Part::Marker ? hit.id : hit.row >= 0 ? m_rows[hit.row].id : 0,
                            m_pressed.x(), m_pressed.y());
         return;
     }
@@ -784,12 +924,21 @@ void TimelineItem::mousePressEvent(QMouseEvent *event)
             }
         return;
     }
+    if (m_pressed.y() < rulerHeight()) {
+        editor->selectCaption(hit.id);
+        for (const Caption &caption : s->captions)
+            if (caption.id == hit.id) {
+                m_from = hit.part == Part::CaptionEnd ? caption.end() : caption.start;
+                m_doing = Doing::CaptionMove;
+            }
+        return;
+    }
     const bool locked = hit.row >= 0 && s->tracks[m_rows[hit.row].track].locked;
-    if (tool == QLatin1String("track")) {
+    if (const bool back = tool == QLatin1String("trackback"); back || tool == QLatin1String("track")) {
         edit::Ids all;
         for (const Track &track : s->tracks)
             for (const Clip &clip : track.clips)
-                if (!track.locked && clip.end() > hit.frame &&
+                if (!track.locked && (back ? clip.start <= hit.frame : clip.end() > hit.frame) &&
                     (!(modifiers & Qt::ShiftModifier) || (hit.row >= 0 && track.id == m_rows[hit.row].id)))
                     all.insert(clip.id);
         editor->select(all);
@@ -1072,6 +1221,16 @@ void TimelineItem::update(QPointF at, Qt::KeyboardModifiers modifiers)
         say(editor->timecodeOf(to), at);
         break;
     }
+    case Doing::CaptionMove: {
+        if (!editor->dragging())
+            editor->beginDrag(Editor::tr("Caption"));
+        const qint64 to = std::max<qint64>(0, snap(m_from + qint64(std::lround(frameAt(at.x()) - frameAt(m_pressed.x()))), {}));
+        const QString edge = m_grabbed.part == Part::CaptionStart ? QStringLiteral("start")
+                             : m_grabbed.part == Part::CaptionEnd ? QStringLiteral("end") : QStringLiteral("move");
+        editor->drag([&](Project &, Sequence &s) { Editor::timeCaption(s, m_grabbed.id, edge, to); });
+        say(editor->timecodeOf(to), at);
+        break;
+    }
     case Doing::Edge:
         break;
     }
@@ -1116,6 +1275,11 @@ void TimelineItem::mouseDoubleClickEvent(QMouseEvent *event)
         emit markerOpened(hit.id);
         return;
     }
+    if (hit.part == Part::Caption || hit.part == Part::CaptionStart || hit.part == Part::CaptionEnd) {
+        finish(false);
+        emit captionOpened(hit.id);
+        return;
+    }
     /* Its second press began to move the clip. */
     m_doing = Doing::Nothing;
     if (hit.part == Part::Body || hit.part == Part::Volume)
@@ -1147,22 +1311,25 @@ void TimelineItem::dragEnterEvent(QDragEnterEvent *event)
     Editor *editor = Editor::instance();
     m_dropMedia.clear();
     m_dropWhat.clear();
-    m_dropLength = 5;
+    m_dropFiles.clear();
     if (data->hasFormat(QStringLiteral("application/x-flux-media"))) {
         m_dropMedia = QString::fromUtf8(data->data(QStringLiteral("application/x-flux-media"))).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-        double length = 0;
-        for (const QString &id : std::as_const(m_dropMedia))
-            if (const MediaItem *item = editor->project().item(id)) {
-                const double from = std::max(0.0, item->in), whole = editor->project().durationOf(*item);
-                length += item->out > from ? item->out - from : whole > 0 ? whole - from : 5;
-            }
-        m_dropLength = length;
     } else if (data->hasFormat(QStringLiteral("application/x-flux-effect"))) {
         /* "video|audio effect|transition <id>" */
         m_dropWhat = QString::fromUtf8(data->data(QStringLiteral("application/x-flux-effect")));
         m_dropAudio = m_dropWhat.startsWith(QLatin1String("audio"));
     } else if (data->hasUrls()) {
         m_dropMedia = {QString()};
+        /* What is in them is not known yet: by their names, and as five seconds. */
+        static const QMimeDatabase types;
+        for (const QUrl &url : data->urls()) {
+            MediaItem item;
+            const QString type = types.mimeTypeForFile(url.toLocalFile(), QMimeDatabase::MatchExtension).name();
+            item.audio = type.startsWith(QLatin1String("audio/")) || type.startsWith(QLatin1String("video/"));
+            item.video = !type.startsWith(QLatin1String("audio/"));
+            item.name = url.fileName();
+            m_dropFiles.append(item);
+        }
     } else {
         event->ignore();
         return;
@@ -1177,6 +1344,7 @@ void TimelineItem::dragMoveEvent(QDragMoveEvent *event)
     const Sequence *s = Editor::instance()->active();
     const Hit hit = hitAt(at);
     m_dropTrack = 0;
+    m_falling.clear();
     if (!m_dropWhat.isEmpty()) {
         if (hit.row >= 0 && m_rows[hit.row].video != m_dropAudio) {
             const Track &track = s->tracks[m_rows[hit.row].track];
@@ -1196,7 +1364,13 @@ void TimelineItem::dragMoveEvent(QDragMoveEvent *event)
             m_dropTrack = (at.y() < rulerHeight() + m_split - m_top ? m_rows.first() : m_rows.last()).id;
         event->setDropAction(Qt::CopyAction);
         event->accept();
-        say(event->modifiers() & Qt::ControlModifier ? Editor::tr("Insert") : Editor::tr("Overwrite"), at);
+        const bool insert = event->modifiers() & Qt::ControlModifier;
+        m_falling = Editor::instance()->falling(m_dropMedia, m_dropFiles, m_dropTrack, m_dropFrame, insert);
+        QStringList where;
+        for (const Editor::Falling &part : std::as_const(m_falling))
+            if (!where.contains(part.name))
+                where.append(part.name);
+        say((insert ? Editor::tr("Insert") : Editor::tr("Overwrite")) + (where.isEmpty() ? QString() : QStringLiteral(": ") + where.mid(0, 6).join(QStringLiteral(" + "))), at);
     }
     QQuickPaintedItem::update();
 }
@@ -1204,6 +1378,7 @@ void TimelineItem::dragMoveEvent(QDragMoveEvent *event)
 void TimelineItem::dragLeaveEvent(QDragLeaveEvent *)
 {
     m_dropping = false;
+    m_falling.clear();
     m_snapped = -1;
     say({}, {});
     QQuickPaintedItem::update();

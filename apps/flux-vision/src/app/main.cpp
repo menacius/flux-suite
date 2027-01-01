@@ -233,6 +233,9 @@ int main(int argc, char *argv[])
     flux::vision::plugins::load(flux::vision::plugins::folders(),
                                 AppSettings::instance()->value(QStringLiteral("pluginsDisabled")).toMap().keys());
 
+    /* The docks' layouts beside the settings. */
+    if (!qEnvironmentVariableIsSet("FLUX_VISION_LAYOUTS"))
+        qputenv("FLUX_VISION_LAYOUTS", (Workspace::dataRootPath() + QStringLiteral("/layouts.json")).toUtf8());
     int result = 0;
     {
         flux::vision::Editor editor(context);
@@ -298,7 +301,7 @@ int main(int argc, char *argv[])
                         const QString letter = k.key() < 128 && !(k.keyboardModifiers() & ~Qt::ShiftModifier) ? QString(QChar(int(k.key()))).toLower() : QString();
                         for (const auto type : {QEvent::KeyPress, QEvent::KeyRelease})
                             QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(window, type, k.key(), k.keyboardModifiers(), letter);
-                    } else if (at[0].startsWith(QLatin1String("drop:")) || at[0].startsWith(QLatin1String("ctrldrop:"))) {
+                    } else if (at[0].startsWith(QLatin1String("drop:")) || at[0].startsWith(QLatin1String("ctrldrop:")) || at[0].startsWith(QLatin1String("over:"))) {
                         /* "drop:<kind>:<data, %20 for spaces> x y": let go there after a drag from a panel. */
                         const QString data = QUrl::fromPercentEncoding(at[0].section(QLatin1Char(':'), 2).toUtf8());
                         QMimeData mime;
@@ -309,9 +312,13 @@ int main(int argc, char *argv[])
                         const auto mods = at[0].startsWith(QLatin1Char('c')) ? Qt::ControlModifier : Qt::NoModifier;
                         const QPointF p(at[1].toDouble() / window->devicePixelRatio(), at[2].toDouble() / window->devicePixelRatio());
                         QDragEnterEvent enter(p.toPoint(), Qt::CopyAction, &mime, Qt::LeftButton, mods);
+                        QDragLeaveEvent before; /* one held until now */
+                        QCoreApplication::sendEvent(window, &before);
                         QCoreApplication::sendEvent(window, &enter);
                         QDragMoveEvent move(p.toPoint(), Qt::CopyAction, &mime, Qt::LeftButton, mods);
                         QCoreApplication::sendEvent(window, &move);
+                        if (at[0].startsWith(QLatin1String("over:")))
+                            continue; /* held there */
                         QDropEvent drop(p, Qt::CopyAction, &mime, Qt::LeftButton, mods);
                         QCoreApplication::sendEvent(window, &drop);
                     } else if (at[0] == QLatin1String("move")) {

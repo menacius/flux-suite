@@ -8,9 +8,10 @@ FocusScope {
     id: root
     property bool handles: true
     property bool guides: false
+    property bool compare: false // with the picture that was kept
+    property real wipe: 0.5
     readonly property var sequence: Editor.sequence
     readonly property real length: Math.max(1, sequence.length || 1)
-    signal autoCamerasRequested()
 
     ColumnLayout {
         anchors.fill: parent
@@ -55,14 +56,14 @@ FocusScope {
                             Rectangle {
                                 x: 6; anchors.bottom: parent.bottom; anchors.bottomMargin: 6
                                 width: Math.min(name.implicitWidth + 12, parent.width - 12); height: 18; radius: Theme.r(3); color: "#a0000000"
-                                Label { id: name; anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 8); color: "white"; font.pixelSize: Theme.smallFontSize; text: (cell.index + 1) + "  " + (cameras.info.angles ? cameras.info.angles[cell.index] : "") }
+                                VisionLabel { id: name; anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 8); color: "white"; font.pixelSize: Theme.smallFontSize; text: (cell.index + 1) + "  " + (cameras.info.angles ? cameras.info.angles[cell.index] : "") }
                             }
                             HoverHandler { id: cellHover }
                             TapHandler { onTapped: Editor.switchAngle(cell.index) }
                         }
                     }
                 }
-                Label {
+                VisionLabel {
                     visible: cameras.count === 0
                     anchors.centerIn: parent
                     width: parent.width - 30
@@ -88,6 +89,14 @@ FocusScope {
                     color: "black"
                     MonitorView { anchors.fill: parent; show: MonitorView.Program }
                     Item {
+                        visible: root.compare && Editor.hasReference
+                        width: Math.round(parent.width * root.wipe)
+                        height: parent.height
+                        clip: true
+                        ReferenceView { width: picture.width; height: picture.height }
+                        Rectangle { x: 8; y: 8; width: kept.implicitWidth + 12; height: 18; radius: Theme.r(3); color: "#a0000000"; VisionLabel { id: kept; anchors.centerIn: parent; color: "white"; font.pixelSize: Theme.smallFontSize; text: qsTr("Kept") } }
+                    }
+                    Item {
                         visible: root.guides
                         anchors.fill: parent
                         Rectangle { anchors.fill: parent; anchors.margins: parent.width * 0.05; anchors.topMargin: parent.height * 0.05; anchors.bottomMargin: parent.height * 0.05; color: "transparent"; border.color: "#a0ffffff" }
@@ -98,6 +107,21 @@ FocusScope {
                 }
                 MouseArea { anchors.fill: parent; onPressed: root.forceActiveFocus() }
                 ClipHandles { visible: root.handles; x: picture.x; y: picture.y; width: picture.width; height: picture.height }
+                Rectangle {
+                    visible: root.compare && Editor.hasReference
+                    x: picture.x + Math.round(picture.width * root.wipe) - 1
+                    y: picture.y
+                    width: 2; height: picture.height
+                    color: Theme.accentBright
+                    Rectangle { anchors.centerIn: parent; width: 14; height: 30; radius: Theme.r(4); color: Theme.accent; border.color: Theme.bright }
+                    MouseArea {
+                        anchors.fill: parent
+                        anchors.margins: -8
+                        cursorShape: Qt.SizeHorCursor
+                        preventStealing: true
+                        onPositionChanged: (mouse) => root.wipe = Math.max(0, Math.min(1, (mapToItem(frame, mouse.x, 0).x - picture.x) / picture.width))
+                    }
+                }
             }
         }
         TimeBar {
@@ -112,18 +136,13 @@ FocusScope {
             Layout.margins: 6
             Layout.topMargin: 0
             spacing: 0
-            FormField {
-                id: timeField
+            TimecodeField {
                 Layout.preferredWidth: 104
-                implicitHeight: 26
                 text: Editor.positionText
-                color: Theme.accentBright
-                font.family: Theme.monoFamily
-                font.pixelSize: Theme.fontSize + 1
-                background: Rectangle { color: timeField.activeFocus ? Theme.input : "transparent"; border.color: timeField.activeFocus ? Theme.accent : "transparent"; radius: Theme.r(4) }
-                onActiveFocusChanged: if (activeFocus) selectAll()
-                onAccepted: { Editor.goTo(text); focus = false }
-                onEditingFinished: text = Qt.binding(() => Editor.positionText)
+                frameNow: () => Editor.position
+                onDragStarted: if (Editor.playing) Editor.stop()
+                onScrubbed: (frame) => Editor.seek(frame, true)
+                onTyped: (text) => Editor.goTo(text)
             }
             FormChoice {
                 Layout.preferredWidth: 88
@@ -136,23 +155,30 @@ FocusScope {
                 ToolTip.delay: 600
                 ToolTip.text: qsTr("The preview's resolution. The export is always full.")
             }
+            Rectangle {
+                visible: Editor.recording
+                Layout.preferredWidth: 78; Layout.preferredHeight: 22
+                radius: Theme.r(4)
+                color: Theme.input
+                clip: true
+                property real level: 0
+                id: voice
+                Timer { running: Editor.recording; interval: 60; repeat: true; onTriggered: voice.level = Editor.recordLevel() }
+                Rectangle { height: parent.height; width: parent.width * Math.pow(voice.level, 0.4); color: Theme.live; opacity: 0.55 }
+                VisionLabel { anchors.centerIn: parent; text: qsTr("Recording"); color: Theme.bright; font.pixelSize: Theme.smallFontSize }
+                TapHandler { onTapped: Editor.record() }
+            }
             Item { Layout.fillWidth: true }
-            TransportButton { iconName: "mark-in"; tip: qsTr("Mark in"); keys: "I"; onClicked: Editor.mark("in") }
-            TransportButton { iconName: "mark-out"; tip: qsTr("Mark out"); keys: "O"; onClicked: Editor.mark("out") }
-            TransportButton { iconName: "to-start"; tip: qsTr("Previous cut"); keys: "↑"; onClicked: Editor.goEdit(-1) }
-            TransportButton { iconName: "previous"; tip: qsTr("A frame back"); keys: "←"; onClicked: Editor.step(-1) }
-            TransportButton { iconName: Editor.playing ? "pause" : "play"; tip: qsTr("Play"); keys: qsTr("Space"); onClicked: Editor.togglePlay() }
-            TransportButton { iconName: "next"; tip: qsTr("A frame on"); keys: "→"; onClicked: Editor.step(1) }
-            TransportButton { iconName: "to-end"; tip: qsTr("Next cut"); keys: "↓"; onClicked: Editor.goEdit(1) }
+            TransportButton { iconName: "mark-in"; tip: qsTr("Mark in"); keys: Commands.shown.markIn; onClicked: Editor.mark("in") }
+            TransportButton { iconName: "mark-out"; tip: qsTr("Mark out"); keys: Commands.shown.markOut; onClicked: Editor.mark("out") }
+            TransportButton { iconName: "to-start"; tip: qsTr("Previous cut"); keys: Commands.shown.previousCut; onClicked: Editor.goEdit(-1) }
+            TransportButton { iconName: "previous"; tip: qsTr("A frame back"); keys: Commands.shown.back; onClicked: Editor.step(-1) }
+            TransportButton { iconName: Editor.playing ? "pause" : "play"; tip: qsTr("Play"); keys: Commands.shown.play; onClicked: Editor.togglePlay() }
+            TransportButton { iconName: "next"; tip: qsTr("A frame on"); keys: Commands.shown.on; onClicked: Editor.step(1) }
+            TransportButton { iconName: "to-end"; tip: qsTr("Next cut"); keys: Commands.shown.nextCut; onClicked: Editor.goEdit(1) }
             TransportButton { iconName: "repeat"; tip: qsTr("Play again and again"); checked: Editor.loop; onClicked: { Editor.loop = !Editor.loop } }
             Item { Layout.fillWidth: true }
-            IconButton { iconName: "multiview"; tip: qsTr("Cameras of the multicam clip"); keys: "Shift+0"; checked: Editor.multicamView; onClicked: Editor.multicamView = !Editor.multicamView }
-            IconButton { iconName: "arrows-shuffle"; tip: qsTr("Automatic cameras…"); onClicked: root.autoCamerasRequested() }
-            IconButton { iconName: "fit"; tip: qsTr("Handles on the chosen clip"); checked: root.handles; onClicked: root.handles = !root.handles }
-            IconButton { iconName: "stretch"; tip: qsTr("Safe areas"); checked: root.guides; onClicked: root.guides = !root.guides }
-            IconButton { id: photo; iconName: "photo"; tip: qsTr("Save this picture…"); keys: "Ctrl+Shift+E"; onClicked: root.saveFrameRequested() }
             Text { Layout.preferredWidth: 90; horizontalAlignment: Text.AlignRight; text: root.sequence.lengthText || ""; color: Theme.muted; font.family: Theme.monoFamily; font.pixelSize: Theme.fontSize }
         }
     }
-    signal saveFrameRequested()
 }

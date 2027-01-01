@@ -6,6 +6,20 @@
 
 #include <algorithm>
 
+namespace flux::broadcaster::media {
+
+static Vst3Finder g_finder;
+
+void vst3_set_finder(Vst3Finder finder) { g_finder = std::move(finder); }
+
+std::shared_ptr<Vst3Plugin> vst3_find(const std::string &owner, std::uint64_t uid, const std::string &path,
+                                      const std::string &classId, const std::string &state)
+{
+    return g_finder ? g_finder(owner, uid, path, classId, state) : vst3_acquire(owner, uid, path, classId, state);
+}
+
+} // namespace flux::broadcaster::media
+
 #ifndef FLUX_HAVE_VST3
 
 namespace flux::broadcaster::media {
@@ -18,6 +32,9 @@ std::shared_ptr<Vst3Plugin> vst3_acquire(const std::string &, std::uint64_t, con
 }
 void vst3_next_block() {}
 void vst3_collect() {}
+bool vst3_editor_open(const std::string &, std::uint64_t) { return false; }
+std::string vst3_state(const std::string &, std::uint64_t) { return {}; }
+void vst3_set_state(const std::string &, std::uint64_t, const std::string &) {}
 bool vst3_open_editor(const std::string &, std::uint64_t, void *, const std::string &) { return false; }
 std::vector<Vst3Change> vst3_take_changes() { return {}; }
 void vst3_share_state(const std::string &, std::uint64_t, const std::string &) {}
@@ -302,6 +319,7 @@ public:
         return text;
     }
 
+    bool editorOpen() const { return m_window != nullptr; }
     bool takeDirty() { return m_dirty.exchange(false); }
 
     bool openEditor(void *parent, const std::string &title)
@@ -462,6 +480,16 @@ private:
             self->closeEditor();
             return 0;
         }
+        if (self && message == WM_DESTROY && self->m_window == window) {
+            /* Gone with the window it was over, not by closeEditor(). */
+            self->m_window = nullptr;
+            if (self->m_view) {
+                self->m_view->setFrame(nullptr);
+                self->m_view->removed();
+                self->m_view = nullptr;
+            }
+            self->m_dirty = true;
+        }
         if (self && message == WM_SIZE && !self->m_sizing && self->m_view && wide != SIZE_MINIMIZED) {
             ViewRect size(0, 0, LOWORD(param), HIWORD(param));
             self->m_view->onSize(&size);
@@ -546,6 +574,24 @@ bool vst3_open_editor(const std::string &owner, std::uint64_t uid, void *parent,
 {
     const auto found = g_plugins.find({owner, uid});
     return found != g_plugins.end() && found->second.plugin && found->second.plugin->openEditor(parent, title);
+}
+
+bool vst3_editor_open(const std::string &owner, std::uint64_t uid)
+{
+    const auto found = g_plugins.find({owner, uid});
+    return found != g_plugins.end() && found->second.plugin && found->second.plugin->editorOpen();
+}
+
+std::string vst3_state(const std::string &owner, std::uint64_t uid)
+{
+    const auto found = g_plugins.find({owner, uid});
+    return found != g_plugins.end() && found->second.plugin ? found->second.plugin->state() : std::string();
+}
+
+void vst3_set_state(const std::string &owner, std::uint64_t uid, const std::string &state)
+{
+    if (const auto found = g_plugins.find({owner, uid}); found != g_plugins.end() && found->second.plugin)
+        found->second.plugin->restore(state);
 }
 
 std::vector<Vst3Change> vst3_take_changes()

@@ -83,6 +83,6 @@ Item {
             LetterToggle { letter: "S"; on: !!strip.track.solo; tone: Theme.warning; tip: qsTr("Solo"); onClicked: Editor.setTrack(strip.track.id, "solo", !strip.track.solo) }
         }
         Item { visible: strip.master; Layout.preferredHeight: 20; Layout.fillWidth: true }
-        Label { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; text: strip.track.name || "" }
+        VisionLabel { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; text: strip.track.name || "" }
     }
 }

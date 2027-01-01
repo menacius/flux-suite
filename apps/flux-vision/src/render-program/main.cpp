@@ -183,7 +183,7 @@ int audio(const Project &project, const Sequence &sequence, qint64 startMs, qint
 
 int main(int argc, char **argv)
 {
-    qputenv("QT_QPA_PLATFORM", "minimal");
+    qputenv("QT_QPA_PLATFORM", "minimal:enable_fonts"); /* text clips and captions need them */
     /* The program's names: its settings, plugins and cache are used. */
     QGuiApplication::setApplicationName(QStringLiteral("Flux Vision"));
     QGuiApplication::setOrganizationName(QStringLiteral("Flux Suite"));

@@ -1284,6 +1284,7 @@ ApplicationWindow {
         ready: window.appReady
         shortcutCommands: window.interfaceCommands
         shortcutKeys: hotkeyActions.byId
+        shortcutsPaused: Hotkeys.capturing
         onShortcutUndoRedo: (again, focusItem) => window.undoRedo(again, focusItem)
         pluginDocks: EngineController.pluginDocks.concat(window.webDocks)
         dockBadges: EngineController.pluginDockBadges

@@ -36,6 +36,17 @@ Item {
     property var shortcutKeys: ({})
     signal shortcutUndoRedo(bool again, Item focusItem)
 
+    /* Another program's docks instead of the Broadcaster's (Flux Vision):
+     * { names, icons, fill, layout, beside }, as dockNames, dockIcons,
+     * fillOrder and defaultLayout() are; beside: the dock that a new one
+     * starts next to, in a layout saved before it was there. */
+    property var ownDocks: null
+    property string programName: "Flux Broadcaster"
+    /* A combination is being chosen: the docks' windows leave the keys alone. */
+    property bool shortcutsPaused: false
+    /* A window of docks was made, and is not shown yet. */
+    signal windowMade(var win)
+
     /* The plugins' docks ({key, title, icon}), beside our own. */
     property var pluginDocks: []
     /* key -> [badge, alternate] (FluxBadge values), for the tabs. */
@@ -71,25 +82,27 @@ Item {
     }
     function splitOf(area) { return areas[area] || (dockWindows[area] ? dockWindows[area].split : null) }
     function inWindow(id) { const f = find(id); return f !== null && areaNames.indexOf(f.area) < 0 }
-    readonly property var dockNames: withPlugins({
+    readonly property var dockNames: ownDocks ? ownDocks.names : withPlugins({
         scenes: qsTr("Scenes"), sources: qsTr("Sources"), properties: qsTr("Properties"),
         performance: qsTr("Performance stats"), mixer: qsTr("Audio mixer"), titles: qsTr("Graphics"),
         outputs: qsTr("Outputs"), masks: qsTr("Cameras & Masks"), cues: qsTr("Live Text Cues"),
         keyer: qsTr("Downstream Keyer"), teleprompter: qsTr("Teleprompter"), transitions: qsTr("Scene Transitions"), media: qsTr("Media Controls")
     }, "title")
-    readonly property var dockIcons: withPlugins({
+    readonly property var dockIcons: ownDocks ? ownDocks.icons : withPlugins({
         scenes: "scene", sources: "source-display", properties: "settings", performance: "encode",
         mixer: "volume", titles: "source-title", outputs: "output", masks: "source-camera",
         cues: "playlist", keyer: "stack-2", teleprompter: "teleprompter", transitions: "transition", media: "play"
     }, "icon")
     /* The dock that takes the spare room of its area, in this order. */
-    readonly property var fillOrder: ["sources", "properties", "outputs", "cues", "titles", "mixer", "scenes", "performance"]
+    readonly property var fillOrder: ownDocks ? ownDocks.fill : ["sources", "properties", "outputs", "cues", "titles", "mixer", "scenes", "performance"]
 
     /* The dock ids of an area's entries (names or groups). */
     function idsOf(entries) {
         return entries.reduce((all, e) => all.concat(typeof e === "string" ? e : e.docks), [])
     }
     function defaultLayout() {
+        if (ownDocks)
+            return copy(ownDocks.layout)
         const group = (ids, more) => Object.assign({ docks: ids, current: ids[0], tabs: "both", tabPosition: "top",
                                                      stacked: false }, more || {})
         /* A plugin's dock starts as a tab beside Graphics. */
@@ -239,7 +252,7 @@ Item {
                         }
                         return null
                     }
-                    const beside = id === "transitions" ? holding("scenes") : id === "masks" ? holding("performance") : id === "media" ? holding("sources") : id === "keyer" || id === "teleprompter" || id.startsWith("plugin:") || id.startsWith("web:") ? holding("titles") : null
+                    const beside = ownDocks ? holding(ownDocks.beside[id]) : id === "transitions" ? holding("scenes") : id === "masks" ? holding("performance") : id === "media" ? holding("sources") : id === "keyer" || id === "teleprompter" || id.startsWith("plugin:") || id.startsWith("web:") ? holding("titles") : null
                     const above = id === "cues" ? holding("titles") : null
                     if (beside) beside.groups[beside.at].docks.push(id)
                     else if (above) {
@@ -449,8 +462,10 @@ Item {
     /* A window for each of the layout's, kept while it stays. */
     function syncWindows() {
         const next = {}
-        for (const w of layout.windows)
+        for (const w of layout.windows) {
             next[w.id] = dockWindows[w.id] || windowComponent.createObject(null, { manager: manager, area: w.id })
+            if (!dockWindows[w.id]) windowMade(next[w.id])
+        }
         for (const area in dockWindows)
             if (!next[area]) { dockWindows[area].hide(); dockWindows[area].destroy() }
         dockWindows = next
@@ -672,6 +687,21 @@ Item {
         layout = next
         ++revision
         store()
+    }
+    /* The dock in front of the tabs it is among, without a rebuild. */
+    function bring(id) {
+        const f = find(id)
+        if (!f) return
+        if (isHidden(id)) { setHidden(id, false); return }
+        const split = splitOf(f.area)
+        for (let i = 0; split && i < split.count; ++i) {
+            const item = split.itemAt(i)
+            const slots = []
+            if (item.isStack) { for (let k = 0; k < item.count; ++k) slots.push(item.itemAt(k)) }
+            else slots.push(item)
+            for (const slot of slots)
+                if (slot.group.docks.indexOf(id) >= 0 && slot.current !== id) slot.select(id)
+        }
     }
     function setGroupOption(area, groupIndex, key, value) {
         change(next => {

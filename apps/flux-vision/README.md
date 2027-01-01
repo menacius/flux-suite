@@ -34,6 +34,21 @@ opens it as a timeline of its own:
 
 With the cameras shown (Shift+0), a click on one there chooses its clip.
 
+## Docks and keys
+
+The docks are Flux Broadcaster's own (`DockManager.qml` and the files around it):
+drag a tab to move, stack, tab or float it, keep layouts under **Layout**, lock them.
+Captions, markers, history and scopes start hidden. Every command's keys are
+under Settings > Keys.
+
+## Captions, text and other programs
+
+- **Text** is a clip drawn here; captions are a band of the sequence above its
+  tracks, read from and written to SRT and VTT, and drawn in the export.
+- A sequence goes to other editors as Final Cut Pro 7 XML or an EDL: cuts, levels
+  and places, not effects.
+- **Proxies** are smaller copies for editing; the export always uses the originals.
+
 ## Plugins
 
 A plugin is a folder with a `plugin.json` in `plugins` of the data folder

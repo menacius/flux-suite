@@ -69,6 +69,26 @@ void shift_markers(Sequence &sequence, qint64 from, qint64 by)
     for (Marker &marker : sequence.markers)
         if (marker.frame >= from)
             marker.frame = std::max(by < 0 ? from + by : 0, marker.frame + by);
+    for (Caption &caption : sequence.captions)
+        if (caption.start >= from)
+            caption.start = std::max<qint64>(0, caption.start + by);
+}
+
+/* The words of a time that is taken away. */
+void take_captions(Sequence &sequence, qint64 from, qint64 to)
+{
+    for (Caption &caption : sequence.captions) {
+        const qint64 end = caption.end();
+        if (end <= from || caption.start >= to)
+            continue;
+        if (caption.start < from) {
+            caption.length = end > to ? end - to + from - caption.start : from - caption.start;
+        } else {
+            caption.start = to;
+            caption.length = std::max<qint64>(0, end - to);
+        }
+    }
+    sequence.captions.removeIf([](const Caption &caption) { return caption.length < 1; });
 }
 
 } // namespace
@@ -189,6 +209,7 @@ void extract(Project &project, Sequence &sequence, qint64 from, qint64 to)
         clear(project, sequence, track, from, to);
         shift(track, to, from - to);
     }
+    take_captions(sequence, from, to);
     shift_markers(sequence, to, from - to);
     settle(sequence);
 }
@@ -717,6 +738,18 @@ void name_tracks(Sequence &sequence)
         if (usual.match(track.name).hasMatch())
             track.name = QLatin1Char(track.video ? 'V' : 'A') + QString::number(n);
     }
+}
+
+qint64 free_row_after(Project &project, Sequence &sequence, qint64 track, qint64 start, qint64 end)
+{
+    bool after = false;
+    for (const Track &row : std::as_const(sequence.tracks)) {
+        if (after && !row.video && !row.locked &&
+            std::none_of(row.clips.begin(), row.clips.end(), [&](const Clip &c) { return c.start < end && c.end() > start; }))
+            return row.id;
+        after = after || row.id == track;
+    }
+    return add_track(project, sequence, false);
 }
 
 qint64 add_track(Project &project, Sequence &sequence, bool video)

@@ -151,6 +151,7 @@ void Player::play(Monitor monitor, double speed, double begin, double end, bool 
         m_end = end;
         m_loop = loop;
         m_dropped = 0;
+        m_drawTime = 0;
     }
     {
         std::lock_guard lock(m_soundMutex);
@@ -326,6 +327,26 @@ void Player::still(Shot shot, std::function<void(QImage)> done, bool soon)
     m_wake.notify_all();
 }
 
+void Player::setLook(std::function<void(QImage)> look)
+{
+    std::lock_guard lock(m_mutex);
+    m_look = std::move(look);
+    if (m_look)
+        m_views[Program].dirty = true;
+    m_wake.notify_all();
+}
+
+void Player::setProxies(bool on)
+{
+    std::lock_guard lock(m_mutex);
+    if (m_proxies == on)
+        return;
+    m_proxies = on;
+    for (View &view : m_views)
+        view.dirty = true;
+    m_wake.notify_all();
+}
+
 void Player::clearStills()
 {
     std::deque<Job> dropped;
@@ -358,17 +379,17 @@ std::array<ComPtr<ID3D12Resource>, Player::kSlots> Player::textures(Monitor moni
     return m_rings[monitor].textures;
 }
 
-void Player::endReads(ID3D12CommandQueue *queue)
+void Player::endReads(Monitor monitor, ID3D12CommandQueue *queue)
 {
     std::lock_guard lock(m_mutex);
     bool any = false;
-    for (Ring &ring : m_rings)
-        for (int i = 0; i < kSlots; ++i)
-            if (ring.held[std::size_t(i)]) {
-                any = true;
-                ring.held[std::size_t(i)] = false;
-                ring.read[std::size_t(i)] = m_readValue + 1;
-            }
+    Ring &ring = m_rings[monitor];
+    for (int i = 0; i < kSlots; ++i)
+        if (ring.held[std::size_t(i)]) {
+            any = true;
+            ring.held[std::size_t(i)] = false;
+            ring.read[std::size_t(i)] = m_readValue + 1;
+        }
     if (any)
         queue->Signal(m_readFence.Get(), ++m_readValue);
 }
@@ -389,6 +410,7 @@ bool Player::shotOf(Monitor monitor, double seconds, bool exact, Shot &shot)
     shot.seconds = seconds;
     shot.exact = exact;
     shot.playing = !exact;
+    shot.proxies = m_proxies;
     shot.backwards = !exact && m_speed < 0;
     if (monitor == Program) {
         const flux::vision::Sequence *sequence = m_project.sequence(view.id);
@@ -446,7 +468,21 @@ void Player::drawTo(Monitor monitor, const Shot &shot)
         if (slot < 0)
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    const std::uint64_t fence = m_renderer->draw(shot, {texture.Get(), nullptr});
+    std::function<void(QImage)> look;
+    if (monitor == Program) {
+        std::lock_guard lock(m_mutex);
+        if (m_look && (shot.exact || now_seconds() - m_lastLook > 0.08)) {
+            look = m_look;
+            m_lastLook = now_seconds();
+        }
+    }
+    Renderer::Readback readback;
+    const std::uint64_t fence = m_renderer->draw(shot, {texture.Get(), look ? &readback : nullptr});
+    if (look) {
+        QImage image(shot.width, shot.height, QImage::Format_RGBX8888);
+        if (m_renderer->collect(readback, image.bits(), std::size_t(image.bytesPerLine()), false))
+            look(std::move(image));
+    }
     {
         std::lock_guard lock(m_mutex);
         Ring &ring = m_rings[monitor];
@@ -455,6 +491,7 @@ void Player::drawTo(Monitor monitor, const Shot &shot)
         if (monitor == Program)
             m_problems = m_renderer->problems();
     }
+    ++m_drawn;
     emit shown(monitor);
 }
 
@@ -462,9 +499,11 @@ void Player::run()
 {
     SetThreadDescription(GetCurrentThread(), L"Flux Vision pictures");
     qint64 last = -1;
+    bool rested = true;
     std::unique_lock lock(m_mutex);
     while (!m_quit) {
         if (m_playing) {
+            rested = false;
             const Monitor monitor = m_playingMonitor;
             const double at = positionLocked();
             const bool over = !m_loop && ((m_speed > 0 && at >= m_end - 1e-6) || (m_speed < 0 && at <= m_begin + 1e-6));
@@ -496,12 +535,15 @@ void Player::run()
             const bool cameras = monitor == Program && m_views[Cameras].on &&
                                  shotOf(Cameras, m_camerasFollow ? (at - m_camerasOffset) * m_camerasRate : 0, false, grid);
             lock.unlock();
+            const double begun = now_seconds();
             if (draw) {
                 drawTo(monitor, shot);
                 m_renderer->prepareAhead(shot);
             }
             if (cameras)
                 drawTo(Cameras, grid);
+            const double took = (now_seconds() - begun) * 1000;
+            m_drawTime = m_drawTime > 0 ? m_drawTime * 0.9 + took * 0.1 : took;
             lock.lock();
             continue;
         }
@@ -511,6 +553,7 @@ void Player::run()
             if (m_views[std::size_t(i)].dirty)
                 dirty = i;
         if (dirty >= 0) {
+            rested = false;
             View &view = m_views[std::size_t(dirty)];
             view.dirty = false;
             Shot shot;
@@ -531,12 +574,21 @@ void Player::run()
         if (!m_jobs.empty() && idle > 0.25) {
             Job job = std::move(m_jobs.front());
             m_jobs.pop_front();
+            rested = false;
             lock.unlock();
             job.done(m_renderer->image(job.shot));
             lock.lock();
             continue;
         }
-        if (m_jobs.empty())
+        if (m_jobs.empty() && !rested) {
+            /* Nothing for a moment: what is not needed any more goes. */
+            if (m_wake.wait_for(lock, std::chrono::milliseconds(800)) == std::cv_status::timeout) {
+                rested = true;
+                lock.unlock();
+                m_renderer->rest();
+                lock.lock();
+            }
+        } else if (m_jobs.empty())
             m_wake.wait(lock);
         else
             m_wake.wait_for(lock, std::chrono::milliseconds(60));

@@ -1,11 +1,13 @@
 #include "check.h"
 
 #include "core/model/edit.h"
+#include "core/model/exchange.h"
 #include "core/model/multicam.h"
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QTemporaryDir>
+#include <QXmlStreamReader>
 
 #include <random>
 
@@ -617,6 +619,110 @@ TEST(random_edits_leave_it_whole)
             }
         }
     }
+}
+
+TEST(captions_go_along)
+{
+    Fixture f;
+    f.put(f.v(0), 0, 500);
+    const auto words = [&](std::initializer_list<std::pair<int, int>> times) {
+        f.q().captions.clear();
+        for (const auto &[start, length] : times)
+            f.q().captions.append(Caption{f.project.newId(), start, length, "x"});
+    };
+    words({{0, 50}, {80, 60}, {150, 20}, {190, 60}, {300, 50}});
+    extract(f.project, f.q(), 100, 200);
+    /* Before; its end cut; gone; its start cut; moved. */
+    const QList<Caption> &c = f.q().captions;
+    CHECK_EQ(c.size(), 4);
+    CHECK_EQ(c[0].end(), 50);
+    CHECK_EQ(c[1].start, 80);
+    CHECK_EQ(c[1].end(), 100);
+    CHECK_EQ(c[2].start, 100);
+    CHECK_EQ(c[2].end(), 150);
+    CHECK_EQ(c[3].start, 200);
+    words({{50, 100}});
+    extract(f.project, f.q(), 80, 100);
+    CHECK_EQ(f.q().captions[0].start, 50);
+    CHECK_EQ(f.q().captions[0].length, 80);
+    CHECK(f.q().captionAt(129) != nullptr);
+    CHECK(f.q().captionAt(130) == nullptr);
+}
+
+TEST(captions_and_eases_are_kept)
+{
+    Fixture f;
+    const qint64 id = f.put(f.v(0), 0, 50);
+    Clip *clip = f.q().clip(id);
+    clip->speed = 1e-6; /* a frozen picture */
+    Param &across = clip->params["x"];
+    across.addKey(0, 0, Ease::Start);
+    across.addKey(1, 100, Ease::End);
+    across.addKey(2, 200, Ease::Linear);
+    CHECK_NEAR(across.at(0.5), 25, 1e-6);
+    CHECK_NEAR(across.at(1.5), 175, 1e-6);
+    clip->settings["text"] = "Γεια\nσου";
+    f.q().captions.append(Caption{f.project.newId(), 5, 20, "Ένα\nδύο"});
+    f.q().captionLook["size"] = "60";
+    f.q().captionsShown = false;
+    QTemporaryDir folder;
+    QString error;
+    CHECK(save_project(folder.filePath("p.fxvp"), f.project, &error));
+    Project back;
+    CHECK(load_project(folder.filePath("p.fxvp"), back, &error));
+    CHECK(back == f.project);
+}
+
+TEST(subtitles_read_and_written)
+{
+    const Rate rate{25, 1};
+    const QList<Caption> read = read_captions("\ufeff1\r\n00:00:01,000 --> 00:00:03,000\r\n<i>One</i>\r\ntwo\r\n\r\n"
+                                              "2\r\n00:00:02,500 --> 00:00:04,000\r\nThree\r\n", rate);
+    CHECK_EQ(read.size(), 2);
+    CHECK_EQ(read[0].text, QString("One\ntwo"));
+    CHECK_EQ(read[0].start, 25);
+    CHECK_EQ(read[0].end(), read[1].start); /* not over one another */
+    CHECK_EQ(read_captions("WEBVTT\n\n00:01.000 --> 00:02.000 align:start\nHi\n", rate).size(), 1);
+    Fixture f;
+    f.q().captions = read;
+    for (const QString &text : {write_srt(f.q()), write_vtt(f.q())}) {
+        const QList<Caption> again = read_captions(text, rate);
+        CHECK(again == read);
+    }
+}
+
+TEST(what_other_programs_open)
+{
+    Fixture f;
+    f.project.media[0].path = "C:/Βίντεο & <x>/a b.mp4";
+    f.put(f.v(0), 0, 100, 2, "a", false, 77);
+    f.put(f.a(0), 0, 100, 2, "a", false, 77);
+    const qint64 fast = f.put(f.v(0), 100, 50, 10);
+    set_speed(f.project, f.q(), {fast}, 2, true, false);
+    add_transition(f.project, f.q(), f.v(0), 100, "dissolve", 20, 0, 40);
+    MediaItem title;
+    title.id = "t";
+    title.kind = MediaKind::Title;
+    title.video = true;
+    f.project.media.append(title);
+    f.put(f.v(1), 10, 20, 0, "t");
+    int skipped = 0;
+    const QByteArray xml = write_xml(f.project, f.q(), &skipped);
+    CHECK_EQ(skipped, 1);
+    QXmlStreamReader reader(xml);
+    int clips = 0, links = 0, transitions = 0;
+    while (!reader.atEnd())
+        if (reader.readNext() == QXmlStreamReader::StartElement) {
+            clips += reader.name() == QLatin1String("clipitem");
+            links += reader.name() == QLatin1String("linkclipref");
+            transitions += reader.name() == QLatin1String("transitionitem");
+        }
+    CHECK(!reader.hasError());
+    CHECK_EQ(clips, 3);
+    CHECK_EQ(links, 4);
+    CHECK_EQ(transitions, 1);
+    const QString edl = write_edl(f.project, f.q(), f.v(0));
+    CHECK(edl.contains("001  AX       V     C        00:00:02:00 00:00:06:00 00:00:00:00 00:00:04:00"));
 }
 
 int main(int argc, char **argv)

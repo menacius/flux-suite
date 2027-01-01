@@ -20,7 +20,10 @@ ApplicationWindow {
 
     property var levels: ({})
     property bool leaving: false
-    readonly property bool onSource: upperLeft.current === 0 && sourcePanel.activeFocus
+    readonly property bool onSource: sourcePanel.activeFocus
+    readonly property var timeline: timelinePanel.view
+    property bool shown: false
+    onFrameSwapped: shown = true
 
     /* ---- what the menus and the keys ask for ---- */
 
@@ -28,13 +31,49 @@ ApplicationWindow {
     function sequenceSettings() { sequenceDialog.show(false) }
     function openProject() { leave(() => openDialog.open()) }
     function saveAs(then) { saveDialog.then = then || null; saveDialog.open() }
-    function importFiles() { lowerLeft.current = 0; projectPanel.importFiles() }
+    function importFiles() { dockManager.bring("project"); projectPanel.importFiles() }
     function saveFrame() { frameDialog.open() }
     function openSettings(page) { settingsWindow.openAt(page) }
     function autoCameras() { autoCamerasDialog.show() }
     function montage(media) { montageDialog.show(media) }
     function silence() { silenceDialog.open() }
     function speed() { speedDialog.show() }
+    function gain() { gainDialog.open() }
+    function channels(media) { channelsDialog.show(media) }
+    function pasteAttributes() { Editor.copied.section ? Editor.pasteSection() : pasteDialog.show() }
+    function duck() { duckDialog.open() }
+    function shots() { shotsDialog.open() }
+    function reframe() { reframeDialog.open() }
+    function exportExchange() { exchangeDialog.open() }
+    function collect() { collectDialog.open() }
+    function importCaptions() { captionsIn.open() }
+    function exportCaptions() { captionsOut.open() }
+    function exportMarkers() { markersOut.open() }
+    function addCaption() { dockManager.bring("captions"); Editor.addCaption(); Qt.callLater(() => captionsPanel.edit(Editor.caption)) }
+    function keepReference() { Editor.keepReference(); programPanel.compare = true }
+    function compare() { programPanel.compare = !programPanel.compare }
+    function removeChosen() { if (projectPanel.listFocused) projectPanel.removeChosen(); else Editor.removeSelected(false) }
+    function selectAll() { if (projectPanel.listFocused) projectPanel.chooseAll(); else Editor.selectAll() }
+    /* On the picture the mouse goes through in the project, in the source, or in the sequence. */
+    function mark(what) {
+        const over = projectPanel.scrubAt
+        if (over) Editor.markMedia(over.id, what, over.seconds)
+        else if (onSource) Editor.markSource(what)
+        else Editor.mark(what)
+    }
+    function goMark(out) {
+        const of = onSource ? Editor.source : Editor.sequence
+        const at = out ? of.out : of.in
+        if (at === undefined || at < 0) return
+        if (onSource) Editor.seekSource(at); else Editor.seek(at)
+    }
+    /* Silent: until the meters have fallen, and then nothing is drawn again. */
+    property int quiet: 0
+    function readLevels() {
+        const now = Editor.meters()
+        quiet = Object.keys(now).length ? 0 : quiet + 1
+        if (quiet < 120) levels = now
+    }
     function ask(title, value, done) { nameDialog.show(title, value, done) }
     /* Before the project is left: what is not saved. */
     function leave(then) {
@@ -48,23 +87,37 @@ ApplicationWindow {
             leave(() => { leaving = true; window.close() })
             return
         }
-        AppSettings.setValue("layout", { upper: upper.height / Math.max(1, vertical.height), left: upperLeft.width / Math.max(1, upper.width), project: lowerLeft.width / Math.max(1, lower.width) })
+        dockManager.shutdown()
         settingsWindow.close()
         effectsWindow.close()
         /* A recovery copy that was not opened stays for the next time. */
         if (!recoverDialog.visible && !recoverDialog.kept)
             Editor.dropRecovered()
+        Qt.quit()
     }
-    Component.onCompleted: if (Editor.recovered() !== "") recoverDialog.open()
+    Component.onCompleted: {
+        Commands.app = window
+        for (const id in dockManager.docks)
+            connectDock(id)
+        dockManager.load()
+        if (Editor.recovered() !== "") recoverDialog.open()
+    }
+    function connectDock(id) {
+        const dock = dockManager.docks[id]
+        dock.closeRequested.connect(() => dockManager.setHidden(id, true))
+        dock.locked = Qt.binding(() => dockManager.locked)
+        dock.dragMoved.connect(p => dockManager.dragMoved(id, p, dock.Window.window))
+        dock.dragFinished.connect(p => dockManager.dragFinished(id, p, dock.Window.window))
+    }
 
     Connections {
         target: Editor
         function onMessage(text, problem) { toast.show(text, problem) }
         function onAskedToSave() { window.saveAs() }
-        function onShowMedia() { lowerLeft.current = 0 }
-        function onShowSource() { upperLeft.current = 0; sourcePanel.forceActiveFocus() }
+        function onShowMedia() { dockManager.bring("project") }
+        function onShowSource() { dockManager.bring("source"); sourcePanel.forceActiveFocus() }
     }
-    Timer { interval: 40; repeat: true; running: window.visible; onTriggered: window.levels = Editor.meters() }
+    Timer { interval: 40; repeat: true; running: window.visible; onTriggered: window.readLevels() }
 
     /* ---- the header ---- */
 
@@ -80,34 +133,10 @@ ApplicationWindow {
             spacing: 10
             Image { source: "qrc:/flux-vision-icon.svg"; sourceSize: Qt.size(28, 28); Layout.preferredWidth: 28; Layout.preferredHeight: 28 }
             Text { text: "Flux Vision"; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: Theme.titleFontSize; font.weight: Font.Bold }
-            MainMenu { app: window; Layout.leftMargin: 6 }
-            IconButton { iconName: "undo"; tip: Editor.undoText ? qsTr("Undo: %1").arg(Editor.undoText) : qsTr("Undo"); keys: "Ctrl+Z"; enabled: Editor.undoText !== ""; onClicked: Editor.undo() }
-            IconButton { iconName: "redo"; tip: Editor.redoText ? qsTr("Redo: %1").arg(Editor.redoText) : qsTr("Redo"); keys: "Ctrl+Shift+Z"; enabled: Editor.redoText !== ""; onClicked: Editor.redo() }
+            MainMenu { app: window; docks: dockManager; Layout.leftMargin: 6 }
+            IconButton { iconName: "undo"; tip: Editor.undoText ? qsTr("Undo: %1").arg(Editor.undoText) : qsTr("Undo"); keys: Commands.shown.undo; enabled: Editor.undoText !== ""; onClicked: Editor.undo() }
+            IconButton { iconName: "redo"; tip: Editor.redoText ? qsTr("Redo: %1").arg(Editor.redoText) : qsTr("Redo"); keys: Commands.shown.redo; enabled: Editor.redoText !== ""; onClicked: Editor.redo() }
             Item { Layout.fillWidth: true }
-            /* Work going on */
-            RowLayout {
-                visible: !!Editor.task.title
-                spacing: 8
-                Label { text: Editor.task.title || ""; color: Theme.muted; Layout.maximumWidth: 260 }
-                Rectangle {
-                    Layout.preferredWidth: 130; Layout.preferredHeight: 6
-                    radius: Theme.r(3)
-                    color: Theme.input
-                    clip: true
-                    Rectangle {
-                        id: bar
-                        readonly property real progress: Editor.task.progress !== undefined ? Editor.task.progress : -1
-                        property real at: 0
-                        width: progress < 0 ? 36 : parent.width * Math.min(1, progress)
-                        x: progress < 0 ? at * (parent.width - width) : 0
-                        height: parent.height
-                        radius: parent.radius
-                        color: Theme.accent
-                        SequentialAnimation on at { running: bar.progress < 0 && !!Editor.task.title; loops: Animation.Infinite; NumberAnimation { from: 0; to: 1; duration: 900 } NumberAnimation { from: 1; to: 0; duration: 900 } }
-                    }
-                }
-                IconToggle { name: "close"; onClicked: Editor.cancelTask() }
-            }
             Rectangle {
                 Layout.preferredWidth: Math.min(chip.implicitWidth + 24, 320)
                 Layout.preferredHeight: 34
@@ -127,43 +156,54 @@ ApplicationWindow {
                     Column {
                         anchors.verticalCenter: parent.verticalCenter
                         Text { text: Theme.capitals(qsTr("Project")); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.tinyFontSize + 1; font.capitalization: Font.AllUppercase; font.letterSpacing: 0.6 }
-                        Label { text: (Editor.projectName || qsTr("Untitled")) + (Editor.modified ? " *" : ""); color: Theme.bright; font.weight: Font.DemiBold; width: Math.min(implicitWidth, 240) }
+                        VisionLabel { text: (Editor.projectName || qsTr("Untitled")) + (Editor.modified ? " *" : ""); color: Theme.bright; font.weight: Font.DemiBold; width: Math.min(implicitWidth, 240) }
                     }
                 }
             }
             FluxButton { iconName: "encode"; text: qsTr("Export"); tone: Theme.accent; toneHover: Theme.accentHover; textColor: Theme.onAccent; focusPolicy: Qt.NoFocus; onClicked: Editor.exportSequence() }
-            IconButton { iconName: "settings"; tip: qsTr("Settings"); onClicked: window.openSettings("general") }
+            IconButton { iconName: "settings"; tip: qsTr("Settings"); keys: Commands.shown.settings; onClicked: window.openSettings("general") }
+            FluxButton {
+                id: layoutButton
+                text: qsTr("Layout")
+                iconName: "layout"
+                focusPolicy: Qt.NoFocus
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Docks, saved layouts and keys")
+                onClicked: {
+                    const p = layoutButton.mapToItem(layoutMenu.parent, 0, layoutButton.height + 4)
+                    layoutMenu.x = Math.min(p.x, layoutMenu.parent.width - layoutMenu.width - 8)
+                    layoutMenu.y = p.y
+                    layoutMenu.open()
+                }
+            }
         }
     }
 
-    /* ---- the panels ---- */
+    footer: StatusBar {}
 
-    readonly property var layout: AppSettings.values.layout || ({})
+    /* ---- the docks ---- */
+
+    /* As the Broadcaster's, with the same files: areas left and right of the
+     * program monitor, and one below for the whole width. The docks are made
+     * once, in dockHolder; DockManager puts them in the areas. */
     SplitView {
-        id: vertical
+        id: workspace
         anchors.fill: parent
         anchors.margins: 8
         orientation: Qt.Vertical
         handle: PanelHandle {}
+        onResizingChanged: if (!resizing) dockManager.sizesChanged()
         SplitView {
             id: upper
-            SplitView.preferredHeight: vertical.height * (window.layout.upper || 0.52)
+            SplitView.fillHeight: true
             SplitView.minimumHeight: 220
             handle: PanelHandle {}
-            TabPanel {
-                id: upperLeft
-                SplitView.preferredWidth: upper.width * (window.layout.left || 0.42)
-                SplitView.minimumWidth: 320
-                titles: [qsTr("Source"), qsTr("Clip"), qsTr("Audio mixer")]
-                SourcePanel { id: sourcePanel }
-                ClipPanel { onColorRequested: (anchor, value, title, done) => colorPopup.choose(anchor, value, done, false, title) }
-                MixerPanel { levels: window.levels; onEffectsRequested: (track, name) => effectsWindow.openAt(track, name) }
-            }
-            TabPanel {
+            onResizingChanged: if (!resizing) dockManager.sizesChanged()
+            DockArea { id: leftArea; orientation: Qt.Vertical; SplitView.minimumWidth: 240; onResizingChanged: if (!resizing) dockManager.sizesChanged() }
+            Panel {
                 SplitView.fillWidth: true
                 SplitView.minimumWidth: 420
-                titles: [Editor.sequence.name ? qsTr("Program: %1").arg(Editor.sequence.name) : qsTr("Program")]
-                actions: Label {
+                title: Editor.sequence.name ? qsTr("Program: %1").arg(Editor.sequence.name) : qsTr("Program")
+                actions: VisionLabel {
                     visible: Editor.problems.length > 0
                     height: 24
                     verticalAlignment: Text.AlignVCenter
@@ -173,47 +213,146 @@ ApplicationWindow {
                     ToolTip.visible: problemHover.hovered
                     ToolTip.text: Editor.problems.join("\n")
                 }
-                ProgramPanel { id: programPanel; onAutoCamerasRequested: window.autoCameras(); onSaveFrameRequested: window.saveFrame() }
+                toolbar: [
+                    IconButton { iconName: "multiview"; tip: qsTr("Cameras of the multicam clip"); keys: Commands.shown.multicamView; checked: Editor.multicamView; onClicked: Editor.multicamView = !Editor.multicamView },
+                    IconButton { iconName: "arrows-shuffle"; tip: qsTr("Automatic cameras…"); onClicked: window.autoCameras() },
+                    IconButton { iconName: "fit"; tip: qsTr("Handles on the chosen clip"); checked: programPanel.handles; onClicked: programPanel.handles = !programPanel.handles },
+                    IconButton { iconName: "stretch"; tip: qsTr("Safe areas"); checked: programPanel.guides; onClicked: programPanel.guides = !programPanel.guides },
+                    IconButton { iconName: "center-h"; tip: Editor.hasReference ? qsTr("Compare with the kept picture") : qsTr("Keep this picture to compare"); checked: programPanel.compare && Editor.hasReference; onClicked: Editor.hasReference ? window.compare() : window.keepReference() },
+                    IconButton { iconName: "photo"; tip: qsTr("Save this picture…"); keys: Commands.shown.saveFrame; onClicked: window.saveFrame() }
+                ]
+                ProgramPanel { id: programPanel; anchors.fill: parent; }
+            }
+            DockArea { id: rightArea; orientation: Qt.Vertical; SplitView.minimumWidth: 240; onResizingChanged: if (!resizing) dockManager.sizesChanged() }
+        }
+        DockArea { id: bottomArea; orientation: Qt.Horizontal; SplitView.minimumHeight: 160; onResizingChanged: if (!resizing) dockManager.sizesChanged() }
+    }
+    Item {
+        id: dockHolder
+        visible: false
+        Panel { id: sourceDock; dockId: "source"; title: qsTr("Source"); SourcePanel { id: sourcePanel; anchors.fill: parent; onChannelsRequested: window.channels([Editor.source.id]) } }
+        Panel { id: clipDock; dockId: "clip"; title: qsTr("Clip"); ClipPanel { anchors.fill: parent; onChannelsRequested: window.channels([]); onPasteRequested: window.pasteAttributes(); onColorRequested: (anchor, value, title, done) => colorPopup.choose(anchor, value, done, false, title) } }
+        Panel { id: mixerDock; dockId: "mixer"; title: qsTr("Audio mixer"); MixerPanel { anchors.fill: parent; levels: window.levels; onEffectsRequested: (track, name) => effectsWindow.openAt(track, name) } }
+        Panel {
+            id: projectDock; dockId: "project"; title: qsTr("Project")
+            toolbar: [
+                IconButton { iconName: "remove"; tip: qsTr("Remove"); enabled: projectPanel.chosen.length > 0; onClicked: projectPanel.removeChosen() },
+                ViewButton { id: projectView; setting: "projectList" },
+                IconButton { iconName: "file-import"; tip: qsTr("Import"); keys: Commands.shown.import; onClicked: projectPanel.importFiles() },
+                IconButton { id: newButton; iconName: "add"; tip: qsTr("New"); onClicked: projectPanel.openNew(newButton) }
+            ]
+            ProjectPanel {
+                id: projectPanel
+                anchors.fill: parent
+                viewMode: projectView.mode; viewSize: projectView.size
+                onMulticamRequested: (media) => multicamDialog.show(media)
+                onMontageRequested: (media) => montageDialog.show(media)
+                onChannelsRequested: (media) => window.channels(media)
+                onNameRequested: (title, value, done) => window.ask(title, value, done)
+                onNewSequenceRequested: window.newSequence()
+                onColorRequested: (anchor, value, done) => colorPopup.choose(anchor, value, done, false, qsTr("Colour"))
             }
         }
-        SplitView {
-            id: lower
-            SplitView.fillHeight: true
-            SplitView.minimumHeight: 200
-            handle: PanelHandle {}
-            TabPanel {
-                id: lowerLeft
-                SplitView.preferredWidth: lower.width * (window.layout.project || 0.27)
-                SplitView.minimumWidth: 280
-                titles: [qsTr("Project"), qsTr("Graphics"), qsTr("Effects")]
-                ProjectPanel {
-                    id: projectPanel
-                    onMulticamRequested: (media) => multicamDialog.show(media)
-                    onMontageRequested: (media) => montageDialog.show(media)
-                    onNameRequested: (title, value, done) => nameDialog.show(title, value, done)
-                    onNewSequenceRequested: window.newSequence()
-                    onColorRequested: (anchor, value, done) => colorPopup.choose(anchor, value, done, false, qsTr("Colour"))
-                }
-                GraphicsPanel {}
-                EffectsPanel {}
-            }
+        Panel { id: graphicsDock; dockId: "graphics"; title: qsTr("Graphics"); 
+            toolbar: [
+                ViewButton { id: graphicsView; setting: "graphicsList" },
+                IconButton { visible: graphicsPanel.page < 2; iconName: "refresh"; tip: qsTr("Read them again"); enabled: !Editor.templatesLoading; onClicked: Editor.loadTemplates() }
+            ]
+            GraphicsPanel { id: graphicsPanel; anchors.fill: parent; viewMode: graphicsView.mode; viewSize: graphicsView.size }
+        }
+        Panel { id: effectsDock; dockId: "effects"; title: qsTr("Effects"); EffectsPanel { anchors.fill: parent } }
+        Panel {
+            id: captionsDock; dockId: "captions"; title: qsTr("Captions")
+            toolbar: [
+                IconButton { iconName: "palette"; tip: qsTr("How they look"); checked: captionsPanel.styling; onClicked: captionsPanel.styling = !captionsPanel.styling },
+                IconButton { iconName: "visible"; tip: qsTr("Show the captions"); checked: Editor.captionsShown; onClicked: Editor.captionsShown = !Editor.captionsShown },
+                IconButton { iconName: "file-import"; tip: qsTr("Import subtitles…"); onClicked: window.importCaptions() },
+                IconButton { iconName: "file-export"; tip: qsTr("Export subtitles…"); enabled: Editor.captions.length > 0; onClicked: window.exportCaptions() },
+                IconButton { iconName: "scissors"; tip: qsTr("Split the caption at the playhead"); onClicked: Editor.splitCaption() },
+                IconButton { iconName: "add"; tip: qsTr("Add a caption"); keys: Commands.shown.addCaption; onClicked: window.addCaption() }
+            ]
+            CaptionsPanel { id: captionsPanel; anchors.fill: parent; onColorRequested: (anchor, value, title, done) => colorPopup.choose(anchor, value, done, false, title) }
+        }
+        Panel {
+            id: markersDock; dockId: "markers"; title: qsTr("Markers")
+            toolbar: [
+                IconButton { iconName: "copy"; tip: qsTr("Copy as YouTube chapters"); onClicked: Editor.copyChapters() },
+                IconButton { iconName: "file-export"; tip: qsTr("Export the markers…"); onClicked: window.exportMarkers() },
+                IconButton { iconName: "add"; tip: qsTr("Add a marker"); keys: Commands.shown.addMarker; onClicked: Editor.addMarker() }
+            ]
+            MarkersPanel { anchors.fill: parent; onMarkerRequested: (marker) => markerDialog.show(marker) }
+        }
+        Panel { id: historyDock; dockId: "history"; title: qsTr("History"); HistoryPanel { anchors.fill: parent } }
+        Panel { id: scopesDock; dockId: "scopes"; title: qsTr("Scopes"); ScopesPanel { anchors.fill: parent } }
+        Panel {
+            id: timelineDock; dockId: "timeline"; title: qsTr("Timeline")
+            toolbar: [
+                IconButton { iconName: "magnet"; tip: qsTr("Snap"); keys: Commands.shown.snap; checked: Editor.snapping; onClicked: Editor.snapping = !Editor.snapping },
+                IconButton { iconName: "link"; tip: qsTr("Choose linked picture and sound together"); keys: Commands.shown.linking; checked: Editor.linking; onClicked: Editor.linking = !Editor.linking },
+                IconButton { iconName: "text"; tip: qsTr("Add text"); keys: Commands.shown.addText; onClicked: Editor.addText() },
+                IconButton { iconName: "record"; tip: Editor.recording ? qsTr("Stop recording") : qsTr("Record a voice over"); keys: Commands.shown.record; checked: Editor.recording; onClicked: Editor.record() },
+                IconButton { iconName: "star"; tip: qsTr("Add a marker"); keys: Commands.shown.addMarker; onClicked: Editor.addMarker() },
+                IconButton { iconName: "settings"; tip: qsTr("Sequence settings…"); onClicked: window.sequenceSettings() }
+            ]
             TimelinePanel {
                 id: timelinePanel
-                SplitView.fillWidth: true
-                SplitView.minimumWidth: 480
+                anchors.fill: parent
                 levels: window.levels
-                onClipMenuRequested: clipMenu.popup()
+                onClipMenuRequested: clipMenu.popup(timelinePanel)
                 onMarkerRequested: (marker) => markerDialog.show(marker)
                 onSequenceSettingsRequested: window.sequenceSettings()
-                onNameRequested: (title, value, done) => nameDialog.show(title, value, done)
+                onCaptionRequested: (id) => { dockManager.bring("captions"); Editor.caption = id; Qt.callLater(() => captionsPanel.edit(id)) }
+                onNameRequested: (title, value, done) => window.ask(title, value, done)
             }
         }
     }
+    DockManager {
+        id: dockManager
+        programName: "Flux Vision"
+        ownDocks: ({
+            names: { source: qsTr("Source"), clip: qsTr("Clip"), mixer: qsTr("Audio mixer"), project: qsTr("Project"),
+                     graphics: qsTr("Graphics"), effects: qsTr("Effects"), timeline: qsTr("Timeline"),
+                     captions: qsTr("Captions"), markers: qsTr("Markers"), history: qsTr("History"), scopes: qsTr("Scopes") },
+            icons: { source: "source-media", clip: "settings", mixer: "volume", project: "folder",
+                     graphics: "source-title", effects: "filter", timeline: "playlist",
+                     captions: "teleprompter", markers: "star", history: "clock", scopes: "scopes" },
+            fill: ["timeline", "source", "clip", "project", "graphics", "effects", "mixer", "captions", "markers", "history", "scopes"],
+            beside: { captions: "project", markers: "effects", history: "effects", scopes: "clip" },
+            layout: {
+                areas: { left: [window.tabs(["source", "clip", "mixer", "scopes"])], right: [],
+                         bottom: [window.tabs(["project", "graphics", "effects", "captions", "markers", "history"]), window.tabs(["timeline"])] },
+                hidden: ["captions", "markers", "history", "scopes"], windows: [],
+                sizes: { left: 640, right: 380, bottom: 420, cross: {}, docks: { project: 430, timeline: 1100 } }
+            }
+        })
+        docks: ({ source: sourceDock, clip: clipDock, mixer: mixerDock, project: projectDock, graphics: graphicsDock,
+                  effects: effectsDock, timeline: timelineDock,
+                  captions: captionsDock, markers: markersDock, history: historyDock, scopes: scopesDock })
+        areas: ({ left: leftArea, right: rightArea, bottom: bottomArea })
+        centre: workspace
+        workspace: upper
+        holder: dockHolder
+        mainWindow: window
+        ready: window.shown
+        shortcutCommands: Commands.list
+        shortcutKeys: Commands.byId
+        shortcutsPaused: Commands.capturing
+        onShortcutUndoRedo: (again) => again ? Editor.redo() : Editor.undo()
+        onWindowMade: (win) => Editor.shareDevice(win)
+    }
+    function tabs(ids) { return { docks: ids, current: ids[0], tabs: "both", tabPosition: "top", stacked: false } }
+    Binding { target: Commands; property: "chosen"; value: dockManager.hotkeyOverrides }
+    Connections { target: Commands; function onKeysChosen(id, keys) { dockManager.setHotkey(id, keys) } }
+    LayoutMenu { id: layoutMenu; manager: dockManager; studio: false; webDocks: false; onHotkeysRequested: window.openSettings("keys") }
 
-    /* A choice in the timeline shows its values, unless the mixer is wanted. */
+    /* A choice in the timeline shows its values, in place of the source. */
     Connections {
         target: Editor
-        function onSelectionChanged() { if (Editor.form.length > 0 && upperLeft.current === 0 && !Editor.sourcePlaying) upperLeft.current = 1 }
+        function onSelectionChanged() {
+            const group = dockManager.groupOf("clip")
+            if (Editor.form.length > 0 && !Editor.sourcePlaying && group && group.current === "source" && !dockManager.isHidden("clip"))
+                dockManager.bring("clip")
+        }
     }
 
     ClipMenu { id: clipMenu; app: window }
@@ -229,7 +368,7 @@ ApplicationWindow {
         z: 1000
         anchors.horizontalCenter: parent ? parent.horizontalCenter : undefined
         anchors.bottom: parent ? parent.bottom : undefined
-        anchors.bottomMargin: 24
+        anchors.bottomMargin: 40
         width: Math.min(words.implicitWidth + 32, 720)
         height: words.height + 20
         radius: Theme.radius
@@ -268,6 +407,18 @@ ApplicationWindow {
         nameFilters: [qsTr("Pictures (*.png *.jpg)")]
         onAccepted: Editor.saveFrame(selectedFile)
     }
+    FileDialog {
+        id: exchangeDialog
+        title: qsTr("Export for other programs")
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "xml"
+        nameFilters: [qsTr("Final Cut Pro 7 XML, for Premiere and Resolve (*.xml)"), qsTr("Edit list, first video track only (*.edl)")]
+        onAccepted: Editor.exportExchange(selectedFile)
+    }
+    FolderDialog { id: collectDialog; title: qsTr("Where to put the project's folder"); onAccepted: Editor.collect(selectedFolder) }
+    FileDialog { id: captionsIn; title: qsTr("Import subtitles"); nameFilters: [qsTr("Subtitles (*.srt *.vtt)")]; onAccepted: { dockManager.bring("captions"); Editor.importCaptions(selectedFile) } }
+    FileDialog { id: captionsOut; title: qsTr("Export subtitles"); fileMode: FileDialog.SaveFile; defaultSuffix: "srt"; nameFilters: ["SubRip (*.srt)", "WebVTT (*.vtt)"]; onAccepted: Editor.exportCaptions(selectedFile) }
+    FileDialog { id: markersOut; title: qsTr("Export the markers"); fileMode: FileDialog.SaveFile; defaultSuffix: "csv"; nameFilters: [qsTr("Tables (*.csv)")]; onAccepted: Editor.exportMarkers(selectedFile) }
     FluxDialog {
         id: unsavedDialog
         property var then: null
@@ -276,7 +427,7 @@ ApplicationWindow {
         width: 420
         contentItem: ColumnLayout {
             spacing: 12
-            Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: qsTr("Do you want to save the changes to “%1”?").arg(Editor.projectName || qsTr("Untitled")) }
+            VisionLabel { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: qsTr("Do you want to save the changes to “%1”?").arg(Editor.projectName || qsTr("Untitled")) }
             FluxButton { compact: true; iconName: "remove"; text: qsTr("Do not save"); onClicked: { unsavedDialog.close(); unsavedDialog.then() } }
         }
         onAccepted: {
@@ -293,7 +444,7 @@ ApplicationWindow {
         width: 440
         contentItem: ColumnLayout {
             spacing: 12
-            Label { id: recoverText; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+            VisionLabel { id: recoverText; Layout.fillWidth: true; wrapMode: Text.WordWrap }
             FluxButton { compact: true; iconName: "remove"; text: qsTr("Throw it away"); onClicked: { Editor.dropRecovered(); recoverDialog.close(); recoverDialog.kept = false } }
         }
         onAboutToShow: recoverText.text = qsTr("Flux Vision closed without saving. There is a copy from %1.").arg(Editor.recovered())
@@ -313,6 +464,12 @@ ApplicationWindow {
     MulticamDialog { id: multicamDialog }
     AutoCamerasDialog { id: autoCamerasDialog }
     SilenceDialog { id: silenceDialog }
+    GainDialog { id: gainDialog }
+    ChannelsDialog { id: channelsDialog }
+    PasteDialog { id: pasteDialog }
+    DuckDialog { id: duckDialog }
+    ShotsDialog { id: shotsDialog }
+    ReframeDialog { id: reframeDialog }
     MontageDialog { id: montageDialog }
     MarkerDialog { id: markerDialog }
     SettingsWindow { id: settingsWindow; transientParent: window }
@@ -320,74 +477,14 @@ ApplicationWindow {
 
     /* ---- keys ---- */
 
-    component Key: Shortcut { autoRepeat: false }
-    Key { sequence: "Ctrl+Alt+N"; onActivated: window.leave(() => Editor.newProject()) }
-    Key { sequence: "Ctrl+N"; onActivated: window.newSequence() }
-    Key { sequence: "Ctrl+O"; onActivated: window.openProject() }
-    Key { sequence: "Ctrl+S"; onActivated: Editor.save() }
-    Key { sequence: "Ctrl+Shift+S"; onActivated: window.saveAs() }
-    Key { sequence: "Ctrl+I"; onActivated: window.importFiles() }
-    Key { sequence: "Ctrl+M"; onActivated: Editor.exportSequence() }
-    Key { sequence: "Ctrl+Shift+E"; onActivated: window.saveFrame() }
-    Key { sequence: "F1"; onActivated: window.openSettings("keys") }
-    Shortcut { sequence: "Ctrl+Z"; onActivated: Editor.undo() }
-    Shortcut { sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]; onActivated: Editor.redo() }
-    Key { sequence: "Ctrl+X"; onActivated: Editor.copy(true) }
-    Key { sequence: "Ctrl+C"; onActivated: Editor.copy(false) }
-    Key { sequence: "Ctrl+V"; onActivated: Editor.paste(false) }
-    Key { sequence: "Ctrl+Shift+V"; onActivated: Editor.paste(true) }
-    Key { sequence: "Ctrl+Alt+V"; onActivated: Editor.pasteAttributes() }
-    Key { sequences: ["Delete", "Backspace"]; enabled: !projectPanel.listFocused; onActivated: Editor.removeSelected(false) }
-    Key { sequences: ["Shift+Delete", "Shift+Backspace"]; onActivated: Editor.removeSelected(true) }
-    Key { sequence: "Ctrl+A"; enabled: !projectPanel.listFocused; onActivated: Editor.selectAll() }
-    Key { sequence: "Ctrl+Shift+A"; onActivated: Editor.selectAll("none") }
-
-    Key { sequence: "Space"; onActivated: window.onSource ? Editor.toggleSource() : Editor.togglePlay() }
-    Key { sequence: "J"; onActivated: Editor.shuttle(-1) }
-    Key { sequence: "K"; onActivated: Editor.shuttle(0) }
-    Key { sequence: "L"; onActivated: Editor.shuttle(1) }
-    Key { sequence: "Shift+K"; onActivated: Editor.playAround() }
-    Key { sequence: "Ctrl+Shift+Space"; onActivated: Editor.playInOut() }
-    Shortcut { sequence: "Left"; onActivated: window.onSource ? Editor.stepSource(-1) : Editor.step(-1) }
-    Shortcut { sequence: "Right"; onActivated: window.onSource ? Editor.stepSource(1) : Editor.step(1) }
-    Shortcut { sequence: "Shift+Left"; onActivated: window.onSource ? Editor.stepSource(-5) : Editor.step(-5) }
-    Shortcut { sequence: "Shift+Right"; onActivated: window.onSource ? Editor.stepSource(5) : Editor.step(5) }
-    Shortcut { sequence: "Up"; onActivated: Editor.goEdit(-1) }
-    Shortcut { sequence: "Down"; onActivated: Editor.goEdit(1) }
-    Key { sequence: "Home"; onActivated: Editor.goStart() }
-    Key { sequence: "End"; onActivated: Editor.goEnd() }
-    Shortcut { sequence: "Alt+Left"; onActivated: Editor.nudge(-1) }
-    Shortcut { sequence: "Alt+Right"; onActivated: Editor.nudge(1) }
-    Shortcut { sequence: "Alt+Shift+Left"; onActivated: Editor.nudge(-5) }
-    Shortcut { sequence: "Alt+Shift+Right"; onActivated: Editor.nudge(5) }
-
-    Key { sequence: "I"; onActivated: window.onSource ? Editor.markSource("in") : Editor.mark("in") }
-    Key { sequence: "O"; onActivated: window.onSource ? Editor.markSource("out") : Editor.mark("out") }
-    Key { sequence: "X"; onActivated: Editor.mark("clip") }
-    Key { sequence: "Ctrl+Shift+X"; onActivated: window.onSource ? Editor.markSource("clear") : Editor.mark("clear") }
-    Key { sequence: ","; onActivated: Editor.putSource(true) }
-    Key { sequence: "."; onActivated: Editor.putSource(false) }
-    Key { sequence: ";"; onActivated: Editor.lift(false) }
-    Key { sequence: "'"; onActivated: Editor.lift(true) }
-    Key { sequence: "Ctrl+K"; onActivated: Editor.razorHere(false) }
-    Key { sequence: "Ctrl+Shift+K"; onActivated: Editor.razorHere(true) }
-    Key { sequence: "Q"; onActivated: Editor.trimHere(true, true) }
-    Key { sequence: "W"; onActivated: Editor.trimHere(false, true) }
-    Key { sequence: "Ctrl+D"; onActivated: Editor.addTransition("", false) }
-    Key { sequence: "Ctrl+Shift+D"; onActivated: Editor.addTransition("", true) }
-    Key { sequence: "Ctrl+R"; onActivated: window.speed() }
-    Key { sequence: "Ctrl+L"; onActivated: Editor.link(!Editor.clip.linked) }
-    Key { sequence: "Shift+E"; onActivated: Editor.toggleEnabled() }
-    Key { sequence: "Shift+F"; onActivated: Editor.showInProject() }
-    Key { sequence: "M"; onActivated: Editor.addMarker() }
-    Key { sequence: "Shift+M"; onActivated: Editor.goMarker(1) }
-    Key { sequence: "Ctrl+Shift+M"; onActivated: Editor.goMarker(-1) }
-    Key { sequence: "S"; onActivated: Editor.snapping = !Editor.snapping }
-    Key { sequence: "Shift+L"; onActivated: Editor.linking = !Editor.linking }
-    Key { sequence: "Shift+0"; onActivated: Editor.multicamView = !Editor.multicamView }
-    Shortcut { sequences: ["=", "+"]; onActivated: timelinePanel.view.zoomBy(1.4) }
-    Shortcut { sequence: "-"; onActivated: timelinePanel.view.zoomBy(1 / 1.4) }
-    Key { sequence: "\\"; onActivated: timelinePanel.view.fit() }
-    Instantiator { model: timelinePanel.tools; delegate: Shortcut { required property var modelData; sequence: modelData.keys; onActivated: Editor.tool = modelData.id } }
-    Instantiator { model: 9; delegate: Shortcut { required property int index; sequence: String(index + 1); onActivated: Editor.switchAngle(index) } }
+    Instantiator {
+        model: Commands.list
+        delegate: Shortcut {
+            required property var modelData
+            sequences: (Commands.byId[modelData.id] || {}).keys || []
+            autoRepeat: modelData.repeats
+            enabled: !Commands.capturing
+            onActivated: modelData.run()
+        }
+    }
 }

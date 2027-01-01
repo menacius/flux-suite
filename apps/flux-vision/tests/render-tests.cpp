@@ -1,6 +1,8 @@
 #include "check.h"
 
+#include "core/media/look.h"
 #include "core/media/probe.h"
+#include "core/media/proxy.h"
 #include "core/model/edit.h"
 #include "core/model/multicam.h"
 #include "core/render/renderer.h"
@@ -515,6 +517,97 @@ TEST(virtual_set_with_a_track_in_it)
     std::printf("  %d of %d points show the presenter; %lld ms\n", magenta, magenta + other, clock.elapsed());
     if (!qEnvironmentVariableIsEmpty("FLUX_VISION_TEST_PICTURES"))
         inside.save(QDir(qEnvironmentVariable("FLUX_VISION_TEST_PICTURES")).filePath("virtual-set.png"));
+}
+
+/* How much of a part of the picture is nearly white. */
+static int white(const QImage &image, const QRect &part)
+{
+    int count = 0;
+    for (int y = part.top(); y <= part.bottom(); ++y)
+        for (int x = part.left(); x <= part.right(); ++x)
+            count += qGray(image.pixel(x, y)) > 220;
+    return count;
+}
+
+TEST(text_and_captions)
+{
+    Scene_ s(640, 360);
+    s.put(0, s.color("#204060"), 0, 100);
+    MediaItem item;
+    item.id = "text";
+    item.kind = MediaKind::Text;
+    item.video = true;
+    s.project.media.append(item);
+    Clip *clip = s.put(1, "text", 10, 20);
+    clip->settings["text"] = "ΑΒΓ";
+    s.q().captions.append(Caption{900, 50, 20, "Υπότιτλος"});
+    const QRect middle(200, 130, 240, 100), bottom(160, 290, 320, 60);
+    CHECK_EQ(white(s.at(5), middle), 0);
+    QImage image = s.at(15);
+    CHECK(white(image, middle) > 400);
+    CHECK_PIXEL(image, 20, 20, "#204060");
+    CHECK_EQ(white(image, bottom), 0);
+    image = s.at(55);
+    CHECK_EQ(white(image, middle), 0);
+    CHECK(white(image, bottom) > 100);
+    CHECK_EQ(white(s.at(70), bottom), 0);
+    s.q().captionsShown = false;
+    CHECK_EQ(white(s.at(55), bottom), 0);
+}
+
+TEST(cuts_found)
+{
+    const QString path = make("shots.mp4", {"-f", "lavfi", "-i", "testsrc2=s=640x360:r=25:d=2", "-f", "lavfi", "-i", "mandelbrot=s=640x360:r=25",
+                                            "-f", "lavfi", "-i", "smptebars=s=640x360:r=25:d=2", "-filter_complex",
+                                            "[1]trim=duration=3,setpts=PTS-STARTPTS[m];[0][m][2]concat=n=3", "-t", "7", "-c:v", "mpeg4", "-q:v", "3"});
+    const std::vector<double> cuts = find_cuts(path, 0, 7, 25, 0.5, {});
+    CHECK_EQ(cuts.size(), 2);
+    if (cuts.size() == 2) {
+        CHECK_NEAR(cuts[0], 2, 0.001);
+        CHECK_NEAR(cuts[1], 5, 0.001);
+    }
+}
+
+TEST(interest_follows_what_moves)
+{
+    const QString path = make("moves.mp4", {"-f", "lavfi", "-i", "color=0x202020:s=640x360:r=25:d=4", "-f", "lavfi", "-i", "color=white:s=60x60:r=25:d=4",
+                                            "-filter_complex", "[0][1]overlay=x='40+t*120':y=150", "-c:v", "mpeg4", "-q:v", "3"});
+    const std::vector<Interest> seen = find_interest(path, 0, 4, {});
+    CHECK(seen.size() >= 15);
+    if (seen.size() >= 15) {
+        CHECK(seen[3].x < 0.4);
+        CHECK(seen[seen.size() - 3].x > 0.6);
+        CHECK_NEAR(seen[7].y, 0.5, 0.1);
+    }
+}
+
+TEST(proxy_in_place_of_a_file)
+{
+    Scene_ s(640, 360);
+    const QString path = make("bars.mp4", {"-f", "lavfi", "-i", "smptehdbars=s=1280x720:r=25:d=2", "-c:v", "mpeg4", "-q:v", "2",
+                                           "-colorspace", "bt709", "-color_range", "tv"});
+    s.put(0, s.file(path), 0, 50);
+    const QImage own = s.at(10);
+    const QString small_one = g_folder->filePath("bars.mov");
+    QString error;
+    CHECK(make_proxy(path, small_one, 360, 25, 2, {}, &error));
+    CHECK_EQ(error, QString());
+    MediaItem proxy;
+    CHECK(probe_media(small_one, proxy, &error));
+    CHECK_EQ(proxy.height, 360);
+    CHECK_NEAR(proxy.duration, 2, 0.05);
+    s.project.item(path)->settings["proxy"] = small_one;
+    Shot shot;
+    shot.project = s.project;
+    shot.id = s.project.current;
+    shot.frame = 10;
+    shot.width = 640;
+    shot.height = 360;
+    shot.proxies = true;
+    const QImage image = s.renderer.image(shot);
+    /* The same colours, within what JPEG loses. */
+    for (const int x : {30, 130, 230, 320, 410, 500, 610})
+        CHECK(close(image.pixel(x, 100), own.pixel(x, 100), 6));
 }
 
 int main(int argc, char **argv)

@@ -1,10 +1,15 @@
 #include "audio-mix.h"
 
 #include "../model/multicam.h"
+#include "vst-rack.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#include <thread>
+#include <utility>
 
 namespace flux::vision {
 
@@ -28,6 +33,22 @@ void pan_gains(double pan, float &left, float &right)
 
 } // namespace
 
+AudioMix::AudioMix(std::shared_ptr<AudioCache> cache, bool guest)
+    : m_name([guest] {
+          static std::atomic<int> count{0};
+          return guest ? "#" + std::to_string(++count) + " " : std::string();
+      }()),
+      m_cache(std::move(cache))
+{
+}
+
+AudioMix::~AudioMix()
+{
+    m_chains.clear();
+    if (!m_name.empty())
+        VstRack::instance().release(m_name);
+}
+
 float AudioMix::fade(const QString &kind, double t)
 {
     t = std::clamp(t, 0.0, 1.0);
@@ -44,8 +65,8 @@ void AudioMix::reset()
     m_stretches.clear();
 }
 
-void AudioMix::filter(const QString &key, const QList<Effect> &effects, double time, std::int64_t from, int frames,
-                      float *samples)
+void AudioMix::filter(const Run &run, const QString &key, const QList<Effect> &effects, double time, std::int64_t from,
+                      int frames, float *samples)
 {
     std::vector<AudioFilterSpec> specs;
     for (const Effect &effect : effects) {
@@ -57,6 +78,7 @@ void AudioMix::filter(const QString &key, const QList<Effect> &effects, double t
             spec.values[it.key().toStdString()] = it->at(time);
         for (auto it = effect.text.begin(); it != effect.text.end(); ++it)
             spec.text[it.key().toStdString()] = it.value().toStdString();
+        spec.values["_uid"] = double(effect.id);
         specs.push_back(std::move(spec));
     }
     if (std::none_of(specs.begin(), specs.end(), [](const AudioFilterSpec &s) { return s.enabled; })) {
@@ -64,16 +86,43 @@ void AudioMix::filter(const QString &key, const QList<Effect> &effects, double t
         return;
     }
     Chain &chain = m_chains[key];
+    const std::string owner = m_name + key.toStdString();
+    VstRack &rack = VstRack::instance();
+    const auto make = [&] {
+        chain.arrivals = rack.arrivals();
+        chain.chain = std::make_unique<AudioFilterChain>(specs, owner);
+        chain.waiting = false;
+        for (const AudioFilterSpec &spec : specs)
+            chain.waiting |= spec.enabled && spec.kind.starts_with("vst3:") &&
+                             rack.coming(owner, std::uint64_t(spec.values.at("_uid")));
+    };
+    /* A plugin it goes without is there now. */
+    if (chain.chain && chain.waiting && chain.arrivals != rack.arrivals())
+        make();
     if (!chain.chain || chain.next != from || !chain.chain->canUpdate(specs)) {
         if (!chain.chain || chain.next != from || !broadcaster::media::same_audio_filters(chain.specs, specs))
-            chain.chain = std::make_unique<AudioFilterChain>(specs, key.toStdString());
+            make();
+        /* Measured, it must be as it is heard; not for ever, as the one who
+         * makes it may be waiting for this. */
+        for (int i = 0; run.exact && chain.waiting && rack.opened() && i < 2000; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            if (chain.arrivals != rack.arrivals())
+                make();
+        }
     } else if (!broadcaster::media::same_audio_filters(chain.specs, specs)) {
         chain.chain->update(specs);
     }
     chain.specs = std::move(specs);
     chain.next = from + frames;
     chain.used = m_block;
-    chain.chain->process(samples, std::uint32_t(frames));
+    /* No filter is given more than a mixer's block, and a plugin has to know
+     * that each is another one. */
+    for (int done = 0; done < frames;) {
+        const int count = std::min(frames - done, int(broadcaster::media::kAudioBlock));
+        broadcaster::media::vst3_next_block();
+        chain.chain->process(samples + std::size_t(done) * 2, std::uint32_t(count));
+        done += count;
+    }
 }
 
 void AudioMix::media(const Run &run, const MediaItem &item, const Clip &clip, double from, double step, int frames,
@@ -83,6 +132,14 @@ void AudioMix::media(const Run &run, const MediaItem &item, const Clip &clip, do
     QString path;
     const Sequence *nested = nullptr;
     qint64 only = 0;
+    /* A file's own choice, or the clip's in its place; of anything else, what
+     * is done with its left and right. */
+    const QString named = QStringLiteral("channels");
+    ChannelMap map = channel_map(clip.settings.value(named)), after;
+    if (!map.set)
+        map = channel_map(item.settings.value(named));
+    if (item.kind != MediaKind::File)
+        after = std::exchange(map, {});
     switch (item.kind) {
     case MediaKind::File:
         if (item.audio)
@@ -99,8 +156,10 @@ void AudioMix::media(const Run &run, const MediaItem &item, const Clip &clip, do
             break;
         }
         const MediaItem *file = run.project.item(item.angles[angle].media);
-        if (file && file->audio)
+        if (file && file->audio) {
             path = file->path;
+            map = channel_map(file->settings.value(named));
+        }
         from -= item.angles[angle].offset * kSampleRate;
         break;
     }
@@ -114,14 +173,44 @@ void AudioMix::media(const Run &run, const MediaItem &item, const Clip &clip, do
     if (path.isEmpty() && !nested)
         return;
     SoundPtr sound;
-    if (!nested) {
-        sound = run.exact ? m_cache->wait(path) : m_cache->get(path);
+    /* Chosen channels: where each is, and how much of it goes to which side. */
+    struct Piece {
+        SoundPtr sound;
+        int channel = 0, side = 0;
+        float part = 1;
+    };
+    std::vector<Piece> pieces;
+    const bool chosen = !nested && map.set;
+    if (chosen) {
+        for (int side = 0; side < 2; ++side)
+            for (const ChannelRef &ref : std::as_const(map.sides[side])) {
+                const QString pair = AudioCache::pairOf(path, ref.stream, ref.channel);
+                if (SoundPtr of = run.exact ? m_cache->wait(pair) : m_cache->get(pair, true))
+                    pieces.push_back({std::move(of), ref.channel % 2, side, 1.0f / float(map.sides[side].size())});
+            }
+        if (pieces.empty())
+            return;
+    } else if (!nested) {
+        sound = run.exact ? m_cache->wait(path) : m_cache->get(path, true);
         if (!sound)
             return;
     }
     if (nested && run.depth >= 8)
         return;
-    const auto fetch = [&](std::int64_t start, std::int64_t count, float *to) {
+    const auto raw = [&](std::int64_t start, std::int64_t count, float *to) {
+        if (chosen) {
+            std::memset(to, 0, std::size_t(count) * 8);
+            std::vector<float> two(std::size_t(count) * 2);
+            const Sound *last = nullptr;
+            for (const Piece &piece : pieces) {
+                if (piece.sound.get() != last)
+                    piece.sound->read(start, count, two.data());
+                last = piece.sound.get();
+                for (std::int64_t i = 0; i < count; ++i)
+                    to[i * 2 + piece.side] += two[std::size_t(i * 2 + piece.channel)] * piece.part;
+            }
+            return;
+        }
         if (sound) {
             sound->read(start, count, to);
             return;
@@ -131,6 +220,20 @@ void AudioMix::media(const Run &run, const MediaItem &item, const Clip &clip, do
         if (count > before)
             sequence({run.project, run.exact, run.depth + 1, run.prefix + QString::number(clip.id) + QLatin1Char('/')},
                      *nested, start + before, int(count - before), to + before * 2, only);
+    };
+    const auto fetch = [&](std::int64_t start, std::int64_t count, float *to) {
+        raw(start, count, to);
+        if (!after.set)
+            return;
+        for (std::int64_t i = 0; i < count; ++i) {
+            const float was[2] = {to[i * 2], to[i * 2 + 1]};
+            for (int side = 0; side < 2; ++side) {
+                float sum = 0;
+                for (const ChannelRef &ref : std::as_const(after.sides[side]))
+                    sum += ref.channel < 2 ? was[ref.channel] : 0;
+                to[i * 2 + side] = after.sides[side].isEmpty() ? 0 : sum / float(after.sides[side].size());
+            }
+        }
     };
     if (std::abs(step - 1.0) < 1e-9) {
         fetch(std::llround(from), frames, out);
@@ -200,7 +303,7 @@ void AudioMix::clip(const Run &outer, const Sequence &q, const Clip &c, std::int
     } else {
         media(run, *item, c, at, direction, frames, out);
     }
-    filter(QStringLiteral("clip ") + key, c.effects, at / kSampleRate, from, frames, out);
+    filter(run, QStringLiteral("clip ") + key, c.effects, at / kSampleRate, from, frames, out);
 
     const Param volume = c.paramOf(QStringLiteral("volume")), pan = c.paramOf(QStringLiteral("pan"));
     const auto gains = [&](int i, float &l, float &r) {
@@ -276,7 +379,7 @@ void AudioMix::sequence(const Run &run, const Sequence &q, std::int64_t from, in
         }
         /* A track without sound still has the tail of its effects. */
         if (!track.effects.isEmpty() && heard) {
-            filter(QStringLiteral("track ") + run.prefix + QString::number(track.id), track.effects,
+            filter(run, QStringLiteral("track ") + run.prefix + QString::number(track.id), track.effects,
                    double(from) / kSampleRate, from, frames, row.data());
             any = true;
         }
@@ -298,7 +401,7 @@ void AudioMix::sequence(const Run &run, const Sequence &q, std::int64_t from, in
     if (only)
         return;
     if (!q.effects.isEmpty())
-        filter(QStringLiteral("master ") + run.prefix + q.id, q.effects, double(from) / kSampleRate, from, frames, out);
+        filter(run, QStringLiteral("master ") + run.prefix + q.id, q.effects, double(from) / kSampleRate, from, frames, out);
     const float g = gain_of(q.volume);
     Peak peak;
     for (int i = 0; i < frames; ++i) {

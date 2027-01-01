@@ -266,7 +266,7 @@ std::vector<float> Editor::trackLevels(const Project &given, const QString &sequ
             track.solo = false;
             track.mute = !tracks.contains(track.id);
         }
-    AudioMix mix(sounds);
+    AudioMix mix(sounds, true);
     mix.setTitleSound(titles);
     const int step = int(std::lround(kLevelStep * kSampleRate));
     const std::int64_t first = std::llround(s->rate.seconds(from) * kSampleRate),

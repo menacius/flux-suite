@@ -25,7 +25,7 @@ QVariantList effects(const QString &type)
         for (const QVariant &p : kind.value(QStringLiteral("params")).toList()) {
             QVariantMap param = p.toMap();
             const QString t = param.value(QStringLiteral("type")).toString();
-            if (t == QLatin1String("sidechain") || t == QLatin1String("vsteditor"))
+            if (t == QLatin1String("sidechain"))
                 continue;
             if (kind.value(QStringLiteral("kind")) == QLatin1String("dynamic_mask") &&
                 param.value(QStringLiteral("key")) == QLatin1String("source")) {

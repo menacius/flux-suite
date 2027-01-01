@@ -12,23 +12,12 @@ Rectangle {
     signal sequenceSettingsRequested()
     signal nameRequested(string title, string value, var done)
     signal newSequenceRequested()
+    signal captionRequested(var id)
     readonly property alias view: timeline
-    color: Theme.window
-    radius: Theme.radius
-    border.color: Theme.border
+    color: "transparent"
     clip: true
     onLevelsChanged: meter.push(levels["0"])
 
-    readonly property var tools: [
-        { id: "select", icon: "tool-select", name: qsTr("Selection"), keys: "V" },
-        { id: "track", icon: "tool-track", name: qsTr("Select everything from here on"), keys: "A" },
-        { id: "ripple", icon: "tool-ripple", name: qsTr("Ripple edit"), keys: "B" },
-        { id: "roll", icon: "tool-roll", name: qsTr("Rolling edit"), keys: "N" },
-        { id: "stretch", icon: "tool-stretch", name: qsTr("Rate stretch"), keys: "R" },
-        { id: "razor", icon: "scissors", name: qsTr("Razor"), keys: "C" },
-        { id: "slip", icon: "tool-slip", name: qsTr("Slip"), keys: "Y" },
-        { id: "slide", icon: "tool-slide", name: qsTr("Slide"), keys: "U" }
-    ]
 
     ColumnLayout {
         anchors.fill: parent
@@ -58,7 +47,7 @@ Rectangle {
                         anchors.centerIn: parent
                         spacing: 6
                         FluxIcon { visible: tab.modelData.multicam; anchors.verticalCenter: parent.verticalCenter; name: "multiview"; size: 14; color: Theme.muted }
-                        Label { id: tabName; anchors.verticalCenter: parent.verticalCenter; text: tab.modelData.name; color: tab.modelData.open || tabHover.hovered ? Theme.text : Theme.muted; font.weight: Font.DemiBold }
+                        VisionLabel { id: tabName; anchors.verticalCenter: parent.verticalCenter; text: tab.modelData.name; color: tab.modelData.open || tabHover.hovered ? Theme.text : Theme.muted; font.weight: Font.DemiBold }
                         IconToggle { visible: tab.modelData.multicam; anchors.verticalCenter: parent.verticalCenter; name: "close"; size: 12; onClicked: Editor.closeMulticam()
                             ToolTip.visible: hovered; ToolTip.delay: 600; ToolTip.text: qsTr("Back to the sequence") }
                     }
@@ -67,10 +56,6 @@ Rectangle {
                     TapHandler { onTapped: Editor.openSequence(tab.modelData.id); onDoubleTapped: root.sequenceSettingsRequested() }
                 }
             }
-            IconButton { iconName: "magnet"; tip: qsTr("Snap"); keys: "S"; checked: Editor.snapping; onClicked: Editor.snapping = !Editor.snapping }
-            IconButton { iconName: "link"; tip: qsTr("Choose linked picture and sound together"); keys: "Shift+L"; checked: Editor.linking; onClicked: Editor.linking = !Editor.linking }
-            IconButton { iconName: "star"; tip: qsTr("Add a marker"); keys: "M"; onClicked: Editor.addMarker() }
-            IconButton { iconName: "settings"; tip: qsTr("Sequence settings…"); onClicked: root.sequenceSettingsRequested() }
         }
         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
         RowLayout {
@@ -86,15 +71,15 @@ Rectangle {
                     x: 3; y: 4
                     spacing: 1
                     Repeater {
-                        model: root.tools
+                        model: Commands.tools
                         delegate: IconButton {
                             required property var modelData
                             width: 30; height: 28
                             iconName: modelData.icon
-                            tip: modelData.name
-                            keys: modelData.keys
-                            checked: Editor.tool === modelData.id
-                            onClicked: Editor.tool = modelData.id
+                            tip: modelData.text
+                            keys: Commands.shown[modelData.id]
+                            checked: "tool-" + Editor.tool === modelData.id
+                            onClicked: modelData.run()
                         }
                     }
                 }
@@ -120,14 +105,21 @@ Rectangle {
                             y: row.y - timeline.scrollY
                             width: parent.width
                             height: row.height
-                            onMenuRequested: { trackMenu.track = track; trackMenu.popup() }
+                            onMenuRequested: { trackMenu.at = -1; trackMenu.track = track; trackMenu.popup() }
                         }
                     }
                 }
                 Rectangle {
                     width: parent.width; height: timeline.rulerHeight
                     color: Theme.raised
-                    Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: Editor.positionText; color: Theme.accentBright; font.family: Theme.monoFamily; font.pixelSize: Theme.fontSize + 1 }
+                    TimecodeField {
+                        x: 2; height: parent.height
+                        text: Editor.positionText
+                        frameNow: () => Editor.position
+                        onDragStarted: if (Editor.playing) Editor.stop()
+                        onScrubbed: (frame) => Editor.seek(frame, true)
+                        onTyped: (text) => Editor.goTo(text)
+                    }
                 }
             }
             Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: Theme.border }
@@ -146,13 +138,15 @@ Rectangle {
                             if (what === "clip" || what === "transition") root.clipMenuRequested()
                             else if (what === "marker") { markerMenu.marker = id; markerMenu.popup() }
                             else if (what === "ruler") rulerMenu.popup()
-                            else { trackMenu.track = Editor.tracks.find(t => t.id === id) || ({}); trackMenu.popup() }
+                            else if (what === "caption") { captionMenu.caption = id; captionMenu.popup() }
+                            else { trackMenu.at = Math.max(0, Math.floor(timeline.origin + x / timeline.zoom)); trackMenu.track = Editor.tracks.find(t => t.id === id) || ({}); trackMenu.popup() }
                         }
                         onClipOpened: (media, kind) => {
                             if (kind === "multicam") Editor.openMulticam(media)
                             else if (kind === "title") Editor.editTitle(media)
                             else Editor.openSource(media)
                         }
+                        onCaptionOpened: (id) => root.captionRequested(id)
                         onMarkerOpened: (id) => root.markerRequested(Editor.markers().find(m => m.id === id))
                     }
                     /* The playhead */
@@ -213,6 +207,10 @@ Rectangle {
     FluxMenu {
         id: trackMenu
         property var track: ({})
+        property int at: -1 // the frame under the mouse; below 0 from a track's head
+        FluxMenuItem { text: qsTr("Close the gap"); enabled: trackMenu.at >= 0 && !!trackMenu.track.id; onTriggered: Editor.closeGap(trackMenu.track.id, trackMenu.at) }
+        FluxMenuItem { text: qsTr("Close all gaps"); onTriggered: Editor.closeGaps() }
+        FluxMenuSeparator {}
         FluxMenuItem { text: qsTr("Paste"); iconName: "clipboard"; enabled: Editor.canPaste; onTriggered: Editor.paste(false) }
         FluxMenuSeparator {}
         FluxMenuItem { text: qsTr("Add a video track"); iconName: "add"; onTriggered: Editor.addTrack(true) }
@@ -229,6 +227,14 @@ Rectangle {
         FluxMenuSeparator {}
         FluxMenuItem { text: qsTr("Add a marker"); iconName: "star"; onTriggered: Editor.addMarker() }
         FluxMenuItem { text: qsTr("Remove all markers"); iconName: "remove"; onTriggered: Editor.removeMarker(0) }
+    }
+    FluxMenu {
+        id: captionMenu
+        property var caption
+        FluxMenuItem { text: qsTr("Edit the caption"); iconName: "edit"; onTriggered: root.captionRequested(captionMenu.caption) }
+        Cmd { command: "splitCaption" }
+        FluxMenuItem { text: qsTr("Join with the next caption"); iconName: "link"; onTriggered: Editor.joinCaption(captionMenu.caption) }
+        FluxMenuItem { text: qsTr("Remove the caption"); iconName: "remove"; onTriggered: Editor.removeCaption(captionMenu.caption) }
     }
     FluxMenu {
         id: markerMenu

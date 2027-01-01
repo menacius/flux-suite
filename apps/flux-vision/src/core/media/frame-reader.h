@@ -66,6 +66,7 @@ private:
     };
     void run();
     const Cached *find(double time) const;
+    void aim(double time, bool backwards);
     void trim();
 
     const QString m_path;
@@ -76,6 +77,7 @@ private:
     double m_target = 0;
     bool m_backwards = false;
     bool m_asked = false;
+    bool m_follow = false; /* asked for one after the other: reads well ahead */
     bool m_quit = false;
     bool m_ended = false; /* the cache's last picture is the file's last */
     bool m_failed = false;

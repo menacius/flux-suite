@@ -60,7 +60,7 @@ FluxWindow {
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar {}
-                QtObject { id: keeper; function set(key, value, live) { Editor.trackEffect(win.track, "set", win.picked, value, key, live) } }
+                QtObject { id: keeper; readonly property var effect: win.picked; function set(key, value, live) { Editor.trackEffect(win.track, "set", win.picked, value, key, live) } }
                 ColumnLayout {
                     id: rows
                     x: 12; y: 12

@@ -53,6 +53,10 @@ public:
     double speed() const { return m_speed; }
     double position(Monitor monitor) const;
     int dropped() const { return m_dropped; }
+    /* Milliseconds a picture takes while it plays, evened out; 0: nothing played. */
+    double drawTime() const { return m_drawTime; }
+    /* Pictures drawn since it started: still while nothing changes. */
+    int drawn() const { return m_drawn; }
     /* What the cameras' grid follows while the program plays: seconds of its
      * media from seconds of the sequence. */
     void setCamerasClock(double offset, double rate);
@@ -66,9 +70,20 @@ public:
     /* A picture drawn when there is time. done: on the drawing thread. */
     void still(Shot shot, std::function<void(QImage)> done, bool soon = false);
     void clearStills();
+    /* While somebody looks (scopes): the program's pictures as they are shown,
+     * small, a few times a second. look: on the drawing thread. */
+    void setLook(std::function<void(QImage)> look);
+    /* The small copies of files that have one, in the monitors. */
+    void setProxies(bool on);
     QStringList problems() const;
     /* Whether it is drawing something it had to wait for. */
     bool busy() const { return m_busy; }
+    /* Stills not drawn yet. */
+    int waiting() const
+    {
+        std::lock_guard lock(m_mutex);
+        return int(m_jobs.size());
+    }
     /* Draws the monitors again (a graphic came, a file changed). */
     void refresh();
 
@@ -84,7 +99,7 @@ public:
     /* The newest one, held until endReads(). */
     Picture acquire(Monitor monitor);
     std::array<broadcaster::engine::ComPtr<ID3D12Resource>, kSlots> textures(Monitor monitor, std::uint64_t *generation);
-    void endReads(ID3D12CommandQueue *queue);
+    void endReads(Monitor monitor, ID3D12CommandQueue *queue);
 
 signals:
     /* Playing came to its end by itself. */
@@ -128,14 +143,17 @@ private:
     std::array<Ring, MonitorCount> m_rings;
     std::deque<Job> m_jobs;
     QStringList m_problems;
-    double m_lastSeek = 0;
+    double m_lastSeek = 0, m_lastLook = 0;
+    std::function<void(QImage)> m_look;
+    bool m_proxies = false;
     bool m_quit = false;
     bool m_camerasFollow = false;
     double m_camerasOffset = 0, m_camerasRate = 1;
 
     /* Playing. */
     std::atomic<bool> m_playing{false}, m_busy{false};
-    std::atomic<int> m_dropped{0};
+    std::atomic<int> m_dropped{0}, m_drawn{0};
+    std::atomic<double> m_drawTime{0};
     Monitor m_playingMonitor = Program;
     double m_speed = 1, m_from = 0, m_begin = 0, m_end = 0;
     bool m_loop = false;

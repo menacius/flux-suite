@@ -51,8 +51,9 @@ ColumnLayout {
             ToolTip.delay: 600
             ToolTip.text: row.animated > 0 ? qsTr("Remove its keyframes") : qsTr("Change over time, with keyframes")
         }
-        Item { visible: !row.param.keyable && !row.store && !row.wide; implicitWidth: 20; implicitHeight: 1 }
-        Label {
+        Item { visible: !row.param.keyable && !row.store && !row.wide && row.type !== "vsteditor"; implicitWidth: 20; implicitHeight: 1 }
+        VisionLabel {
+            visible: row.type !== "vsteditor"
             text: row.param.label || ""
             color: row.type === "heading" ? Theme.text : Theme.muted
             font.weight: row.type === "heading" ? Font.DemiBold : Font.Normal
@@ -62,6 +63,16 @@ ColumnLayout {
             TapHandler { onDoubleTapped: if (row.type !== "heading") Editor.resetValue(row.param.key) }
         }
 
+        /* The plugin's own window: all its settings are there. */
+        FluxButton {
+            visible: row.type === "vsteditor"
+            property bool failed: false
+            Layout.fillWidth: true
+            compact: true
+            iconName: "settings"
+            text: failed ? qsTr("The plugin has no window or did not start") : qsTr("Open the plugin's window")
+            onClicked: failed = !Editor.openPlugin(row.store ? row.store.effect : row.param.effect)
+        }
         FluxSlider {
             id: slider
             visible: row.type === "number"
@@ -114,7 +125,7 @@ ColumnLayout {
             first.onPressedChanged: if (!first.pressed && dragged) commit(false)
             second.onPressedChanged: if (!second.pressed && dragged) commit(false)
         }
-        Label { visible: row.type === "range"; Layout.preferredWidth: 72; horizontalAlignment: Text.AlignRight; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize; text: row.number.toFixed(row.decimals) + " – " + row.numberHigh.toFixed(row.decimals) }
+        VisionLabel { visible: row.type === "range"; Layout.preferredWidth: 72; horizontalAlignment: Text.AlignRight; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize; text: row.number.toFixed(row.decimals) + " – " + row.numberHigh.toFixed(row.decimals) }
 
         FormCheck {
             visible: row.type === "toggle" || row.type === "flag"
@@ -147,6 +158,18 @@ ColumnLayout {
             value: row.type === "track" ? String(Math.round(row.number)) : row.words
             onChosen: (id) => row.set(row.type === "track" ? Number(id) : id)
         }
+        /* Made only for it: a list of all the fonts is not light. */
+        Loader {
+            active: row.type === "font"
+            visible: active
+            Layout.fillWidth: true
+            sourceComponent: FormChoice {
+                iconName: "text"
+                model: Editor.fonts()
+                currentIndex: model.indexOf(row.words)
+                onActivated: (i) => { const name = model[i]; currentIndex = Qt.binding(() => model.indexOf(row.words)); row.set(name) }
+            }
+        }
         Rectangle {
             id: swatch
             visible: row.type === "color" || row.type === "hex"
@@ -159,8 +182,8 @@ ColumnLayout {
                     : row.set((Math.round(c.r * 255) << 16) | (Math.round(c.g * 255) << 8) | Math.round(c.b * 255), true))
             }
         }
-        Label { visible: swatch.visible; Layout.fillWidth: true; text: String(swatch.color).toUpperCase(); font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize; color: Theme.muted }
-        Label {
+        VisionLabel { visible: swatch.visible; Layout.fillWidth: true; text: String(swatch.color).toUpperCase(); font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize; color: Theme.muted }
+        VisionLabel {
             visible: row.type === "file" || row.type === "image"
             Layout.fillWidth: true
             elide: Text.ElideMiddle

@@ -5,6 +5,8 @@
 
 #include "catalog.h"
 
+#include "core/render/text-picture.h"
+
 #include "engine/sources/camera-play.h"
 #include "engine/video-effects.h"
 
@@ -95,7 +97,7 @@ const Param *find(const Clip &clip, const QString &key)
     return nullptr;
 }
 
-const char *const kEases[] = {"linear", "hold", "smooth"};
+const char *const kEases[] = {"linear", "hold", "smooth", "start", "end"};
 
 } // namespace
 
@@ -156,7 +158,7 @@ void Editor::updateForm()
         }
         if (!params.isEmpty())
             form.append(group(tr("Settings"), params, QStringLiteral("settings")));
-    } else if (const Clip *clip = primary(&track)) {
+    } else if (const Clip *clip = shownClip(&track)) {
         const MediaItem *item = std::as_const(m_project).item(clip->media);
         const MediaKind kind = item ? item->kind : MediaKind::File;
         QVariantList trackChoices{option(QString(), tr("Nothing"))};
@@ -238,6 +240,36 @@ void Editor::updateForm()
                                           place.presenter ? QStringLiteral("user-circle") : QStringLiteral("source-display")));
                     }
                 }
+            } else if (kind == MediaKind::Text) {
+                QVariantMap words = row(QStringLiteral("s:text"), tr("Text"), QStringLiteral("text"));
+                form.append(group(tr("Content"), {words}, QStringLiteral("text")));
+                const auto say = [&](const char *name) { return text_default(QLatin1String(name), false); };
+                const auto setting = [&](const char *name, const QString &label, double min, double max, double step, const QString &unit = {}) {
+                    QVariantMap r = number(QStringLiteral("s:") + QLatin1String(name), label, min, max, step, say(name).toDouble(), unit);
+                    r[QStringLiteral("setting")] = true;
+                    return r;
+                };
+                const auto color = [&](const char *name, const QString &label) {
+                    QVariantMap r = row(QStringLiteral("s:") + QLatin1String(name), label, QStringLiteral("hex"));
+                    r[QStringLiteral("text")] = say(name);
+                    return r;
+                };
+                QVariantMap font = row(QStringLiteral("s:font"), tr("Font"), QStringLiteral("font"));
+                font[QStringLiteral("text")] = say("font");
+                form.append(group(tr("Letters"),
+                                  {font, setting("size", tr("Size"), 8, 400, 1), color("color", tr("Colour")), flag(QStringLiteral("s:bold"), tr("Bold"), true),
+                                   flag(QStringLiteral("s:italic"), tr("Italic")),
+                                   pick(QStringLiteral("s:align"), tr("Alignment"),
+                                        {option(QStringLiteral("left"), tr("Left")), option(QStringLiteral("center"), tr("Centre")),
+                                         option(QStringLiteral("right"), tr("Right"))}, say("align")),
+                                   setting("leading", tr("Line spacing"), 50, 250, 1, QStringLiteral("%")),
+                                   setting("tracking", tr("Letter spacing"), -20, 100, 1)},
+                                  QStringLiteral("text")));
+                form.append(group(tr("Around the letters"),
+                                  {setting("stroke", tr("Outline"), 0, 40, 0.5), color("stroke_color", tr("Outline colour")),
+                                   setting("shadow", tr("Shadow"), 0, 100, 1, QStringLiteral("%")), flag(QStringLiteral("s:box"), tr("Background")),
+                                   color("box_color", tr("Background colour")), setting("box_opacity", tr("Background opacity"), 0, 100, 1, QStringLiteral("%"))},
+                                  QStringLiteral("source-title")));
             } else if (kind == MediaKind::Color && item) {
                 QVariantMap r = row(QStringLiteral("s:color"), tr("Colour"), QStringLiteral("hex"));
                 r[QStringLiteral("text")] = item->settings.value(QStringLiteral("color"), QStringLiteral("#000000"));
@@ -284,6 +316,18 @@ void Editor::updateForm()
                     cameras.append(option(QString::number(i), item->angles[i].name));
                 rows.append(pick(QStringLiteral("s:audio_angle"), tr("Sound from"), cameras, QString::number(clip->angle)));
             }
+            /* The usual choices of two channels; the rest in their window. */
+            if (kind != MediaKind::File || (item && item->info.endsWith(QLatin1String("stereo")))) {
+                QVariantList ways{option(QString(), tr("As in the media")), option(QStringLiteral("0.0;0.1"), tr("Left and right")),
+                                  option(QStringLiteral("0.0;0.0"), tr("Only the left channel")),
+                                  option(QStringLiteral("0.1;0.1"), tr("Only the right channel")),
+                                  option(QStringLiteral("0.0+0.1;0.0+0.1"), tr("Both together (mono)")),
+                                  option(QStringLiteral("0.1;0.0"), tr("Left and right swapped"))};
+                const QString now = clip->settings.value(QStringLiteral("channels"));
+                if (std::none_of(ways.begin(), ways.end(), [&](const QVariant &w) { return w.toMap().value(QStringLiteral("id")) == now; }))
+                    ways.append(option(now, tr("My own choice")));
+                rows.append(pick(QStringLiteral("s:channels"), tr("Channels"), ways));
+            }
             form.append(group(tr("Sound"), rows, QStringLiteral("volume")));
         }
 
@@ -317,11 +361,13 @@ void Editor::updateForm()
                             tracks.append(QVariantMap{{QStringLiteral("id"), t.id}, {QStringLiteral("label"), t.name}});
                     param[QStringLiteral("options")] = tracks;
                 }
+                param[QStringLiteral("effect")] = effect.id;
                 rows.append(param);
             }
             QVariantMap g = group(known.isEmpty() ? tr("%1 (missing)").arg(id) : known.value(QStringLiteral("label")).toString(),
                                   rows, QStringLiteral("filter"));
             g[QStringLiteral("effect")] = effect.id;
+            g[QStringLiteral("kind")] = id;
             g[QStringLiteral("enabled")] = effect.enabled;
             g[QStringLiteral("shader")] = effect.kind == QLatin1String("custom_shader") ? effect.text.value(QStringLiteral("file")) : QString();
             form.append(g);
@@ -356,7 +402,7 @@ void Editor::updateValues()
         values[QStringLiteral("x:align")] = !x->before ? QStringLiteral("1") : !x->after ? QStringLiteral("-1") : QStringLiteral("0");
         for (auto it = x->values.begin(); it != x->values.end(); ++it)
             values[QStringLiteral("x:") + it.key()] = it.value();
-    } else if (const Clip *clip = primary(&track)) {
+    } else if (const Clip *clip = shownClip(&track)) {
         const double time = clipTime(*clip), half = s->rate.seconds(1) * clip->speed / 2;
         const auto put = [&](const QString &key, const Param &param) {
             values[key] = param.at(time);
@@ -374,7 +420,8 @@ void Editor::updateValues()
             for (auto it = effect.params.begin(); it != effect.params.end(); ++it)
                 put(QStringLiteral("e:") + id + QLatin1Char(':') + it.key(), it.value());
             for (auto it = effect.text.begin(); it != effect.text.end(); ++it)
-                values[QStringLiteral("t:") + id + QLatin1Char(':') + it.key()] = it.value();
+                if (it.key() != QLatin1String("state")) /* a plugin's: long, and for it only */
+                    values[QStringLiteral("t:") + id + QLatin1Char(':') + it.key()] = it.value();
         }
     }
     if (values == m_values && keyed == m_keyed)
@@ -417,7 +464,7 @@ void Editor::setValue(const QString &key, const QVariant &value, bool live)
         }, merge);
     } else {
         const Track *on = nullptr;
-        const Clip *first = primary(&on);
+        const Clip *first = shownClip(&on);
         if (!first)
             return;
         const bool video = on->video, all = key.startsWith(QLatin1String("p:")) || key == QLatin1String("s:blend");
@@ -457,7 +504,7 @@ void Editor::setValue(const QString &key, const QVariant &value, bool live)
 
 void Editor::setPair(const QString &key, double value, const QString &other, double otherValue, bool live)
 {
-    const Clip *first = primary();
+    const Clip *first = shownClip();
     if (!first)
         return;
     const qint64 id = first->id;
@@ -474,7 +521,7 @@ void Editor::setPair(const QString &key, double value, const QString &other, dou
 
 void Editor::resetValue(const QString &key)
 {
-    const Clip *first = primary();
+    const Clip *first = shownClip();
     if (key.startsWith(QLatin1String("x:"))) {
         setValue(key, defaultOf(key));
         return;
@@ -497,7 +544,7 @@ void Editor::resetValue(const QString &key)
 
 void Editor::animate(const QString &key, bool on)
 {
-    const Clip *first = primary();
+    const Clip *first = shownClip();
     if (!first)
         return;
     const qint64 id = first->id;
@@ -516,7 +563,7 @@ void Editor::animate(const QString &key, bool on)
 
 void Editor::toggleKey(const QString &key)
 {
-    const Clip *first = primary();
+    const Clip *first = shownClip();
     if (!first)
         return;
     const qint64 id = first->id;
@@ -540,7 +587,7 @@ void Editor::toggleKey(const QString &key)
 
 void Editor::goKey(const QString &key, int direction)
 {
-    const Clip *clip = primary();
+    const Clip *clip = shownClip();
     const Param *param = clip ? find(*clip, key) : nullptr;
     if (!param)
         return;
@@ -561,7 +608,7 @@ void Editor::goKey(const QString &key, int direction)
 QVariantList Editor::keysOf(const QString &key) const
 {
     QVariantList list;
-    const Clip *clip = primary();
+    const Clip *clip = shownClip();
     const Param *param = clip ? find(*clip, key) : nullptr;
     if (!param)
         return list;
@@ -589,7 +636,7 @@ int nearest(const Clip &clip, const Param &param, const Rate &rate, double at)
 
 void Editor::moveKey(const QString &key, double from, double to, bool live)
 {
-    const Clip *first = primary();
+    const Clip *first = shownClip();
     if (!first)
         return;
     const qint64 id = first->id;
@@ -615,7 +662,7 @@ void Editor::moveKey(const QString &key, double from, double to, bool live)
 
 void Editor::removeKey(const QString &key, double at)
 {
-    const Clip *first = primary();
+    const Clip *first = shownClip();
     if (!first)
         return;
     const qint64 id = first->id;
@@ -634,7 +681,7 @@ void Editor::removeKey(const QString &key, double at)
 
 void Editor::setEase(const QString &key, double at, const QString &ease)
 {
-    const Clip *first = primary();
+    const Clip *first = shownClip();
     if (!first)
         return;
     const qint64 id = first->id;
@@ -642,7 +689,7 @@ void Editor::setEase(const QString &key, double at, const QString &ease)
         Clip *clip = s.clip(id);
         Param *param = paramAt(*clip, key, defaultOf(key));
         const int index = param ? nearest(*clip, *param, s.rate, at) : -1;
-        for (int i = 0; index >= 0 && i < 3; ++i)
+        for (int i = 0; index >= 0 && i < int(std::size(kEases)); ++i)
             if (ease == QLatin1String(kEases[i]))
                 param->keys[index].ease = Ease(i);
     });
@@ -676,7 +723,7 @@ void Editor::addEffect(const QString &id, bool audio)
                 for (const QVariant &p : known.value(QStringLiteral("params")).toList()) {
                     const QVariantMap param = p.toMap();
                     const QString type = param.value(QStringLiteral("type")).toString();
-                    if (type == QLatin1String("heading") || type == QLatin1String("file"))
+                    if (type == QLatin1String("heading") || type == QLatin1String("file") || type == QLatin1String("vsteditor"))
                         continue;
                     effect.params[param.value(QStringLiteral("key")).toString()] = Param(param.value(QStringLiteral("value")).toDouble());
                     if (param.contains(QStringLiteral("keyHigh")))
@@ -687,7 +734,9 @@ void Editor::addEffect(const QString &id, bool audio)
             }
         }
     });
-    if (!count)
+    if (count)
+        showSide(audio);
+    else
         complain(audio ? tr("Choose a clip with sound first.") : tr("Choose a video clip first."));
 }
 

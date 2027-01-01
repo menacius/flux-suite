@@ -6,8 +6,16 @@ import QtQuick.Layouts
 /* Everything about the chosen clip or transition. */
 Item {
     id: root
+    signal channelsRequested()
+    signal pasteRequested()
     signal colorRequested(Item anchor, string value, string title, var done)
     property var closed: ({})
+    function fits(section) {
+        const from = Editor.copied[Editor.clip.video ? "video" : "audio"]
+        if (!from) return false
+        return section.effect > 0 ? from.effects.includes(section.kind)
+             : from.keys.length ? section.rows.some(r => from.keys.includes(r.key)) : from.whole
+    }
 
     FileDialog {
         id: fileDialog
@@ -20,7 +28,7 @@ Item {
         visible: Editor.form.length === 0
         anchors.centerIn: parent
         width: parent.width - 60
-        Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; color: Theme.muted; text: qsTr("Choose a clip or a transition in the timeline.") }
+        VisionLabel { width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; color: Theme.muted; text: qsTr("Choose a clip or a transition in the timeline.") }
     }
     ColumnLayout {
         visible: Editor.form.length > 0
@@ -34,8 +42,8 @@ Item {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 0
-                Label { Layout.fillWidth: true; text: Editor.clip.name || ""; color: Theme.bright; font.weight: Font.DemiBold }
-                Label {
+                VisionLabel { Layout.fillWidth: true; text: Editor.clip.name || ""; color: Theme.bright; font.weight: Font.DemiBold }
+                VisionLabel {
                     Layout.fillWidth: true
                     color: Theme.muted
                     font.pixelSize: Theme.smallFontSize
@@ -43,8 +51,19 @@ Item {
                         : [Editor.clip.lengthText, Math.abs(Editor.clip.speed - 100) > 0.01 ? Number(Editor.clip.speed).toFixed(0) + "%" : "", Editor.selectedCount > 1 ? qsTr("%n clip(s) chosen", "", Editor.selectedCount) : ""].filter(t => t).join("   ")
                 }
             }
+            IconButton { visible: !!Editor.clip.id && !Editor.clip.transition; iconName: "copy"; tip: qsTr("Copy the clip's properties"); keys: Commands.shown.copyAttributes; onClicked: Editor.copyAttributes() }
+            IconButton { visible: !!Editor.clip.id && !Editor.clip.transition; iconName: "clipboard"; tip: qsTr("Paste properties…"); keys: Commands.shown.pasteAttributes; enabled: Editor.canPasteAttributes; onClicked: root.pasteRequested() }
+            IconButton { visible: !!Editor.clip.sound; iconName: "volume"; tip: qsTr("Audio channels…"); keys: Commands.shown.channels; onClicked: root.channelsRequested() }
             FluxButton { visible: Editor.clip.kind === "title"; compact: true; iconName: "edit"; text: qsTr("Flux Motion"); onClicked: Editor.editTitle(Editor.clip.media)
                 ToolTip.visible: hovered; ToolTip.text: qsTr("Edit the graphic in Flux Motion. The clip follows when it is saved.") }
+        }
+        FormTabs {
+            visible: !!Editor.clip.picture && !!Editor.clip.sound
+            Layout.leftMargin: 8
+            controlled: true
+            labels: [qsTr("Picture"), qsTr("Sound")]
+            current: Editor.clip.video ? 0 : 1
+            onPicked: (index) => Editor.showSide(index === 1)
         }
         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
         Flickable {
@@ -86,7 +105,12 @@ Item {
                                 spacing: 6
                                 Text { text: group.open ? "▾" : "▸"; color: Theme.muted; font.pixelSize: Theme.fontSize }
                                 FluxIcon { name: group.modelData.icon; size: 15; color: group.modelData.effect && !group.modelData.enabled ? Theme.disabled : Theme.muted }
-                                Label { Layout.fillWidth: true; text: group.name; font.weight: Font.DemiBold; color: group.modelData.effect && !group.modelData.enabled ? Theme.disabled : Theme.text }
+                                VisionLabel { Layout.fillWidth: true; text: group.name; font.weight: Font.DemiBold; color: group.modelData.effect && !group.modelData.enabled ? Theme.disabled : Theme.text }
+                                Row {
+                                    visible: !!Editor.clip.id && !Editor.clip.transition
+                                    IconToggle { name: "copy"; size: 13; ToolTip.visible: hovered; ToolTip.delay: 600; ToolTip.text: qsTr("Copy “%1”, for other clips").arg(group.name); onClicked: Editor.copySection(group.index) }
+                                    IconToggle { id: paste; readonly property bool fits: root.fits(group.modelData); name: "clipboard"; size: 13; on: fits; ToolTip.visible: hovered; ToolTip.delay: 600; ToolTip.text: fits ? qsTr("Paste here what was copied") : qsTr("Copy the same section of a clip first"); onClicked: if (fits) Editor.pasteSection(group.index) }
+                                }
                                 Row {
                                     visible: group.modelData.effect > 0
                                     IconToggle { name: "move-up"; size: 13; onClicked: Editor.moveEffect(group.modelData.effect, -1) }

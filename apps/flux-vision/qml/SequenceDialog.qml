@@ -42,7 +42,7 @@ FluxDialog {
         SettingRow {
             label: qsTr("Size")
             FormNumberBox { value: dialog.w; from: 16; to: 8192; onCommitted: (v) => dialog.w = Math.round(v / 2) * 2 }
-            Label { text: "×" }
+            VisionLabel { text: "×" }
             FormNumberBox { value: dialog.h; from: 16; to: 8192; onCommitted: (v) => dialog.h = Math.round(v / 2) * 2 }
             Item { Layout.fillWidth: true }
         }
@@ -60,9 +60,9 @@ FluxDialog {
         SettingRow {
             visible: dialog.fresh
             label: qsTr("Tracks")
-            Label { text: qsTr("Video") }
+            VisionLabel { text: qsTr("Video") }
             FormNumberBox { id: videoTracks; implicitWidth: 60; value: 3; from: 1; to: 30; onCommitted: (v) => value = v }
-            Label { text: qsTr("Audio") }
+            VisionLabel { text: qsTr("Audio") }
             FormNumberBox { id: audioTracks; implicitWidth: 60; value: 3; from: 1; to: 30; onCommitted: (v) => value = v }
             Item { Layout.fillWidth: true }
         }

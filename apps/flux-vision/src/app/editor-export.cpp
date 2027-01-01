@@ -9,6 +9,9 @@
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
+#include <QKeySequence>
+#include <QQuickGraphicsDevice>
+#include <QQuickWindow>
 #include <QRegularExpression>
 
 namespace flux::vision {
@@ -17,6 +20,7 @@ namespace flux::vision {
  * not change a film that waits in Flux Encoder's queue. */
 void Editor::exportSequence()
 {
+    keepPlugins();
     const Sequence *s = active();
     if (!s || s->length() <= 0) {
         complain(tr("There is nothing in the sequence to export."));
@@ -74,6 +78,24 @@ void Editor::openPluginsFolder() const
     const QString folder = Workspace::dataRootPath() + QStringLiteral("/plugins");
     QDir().mkpath(folder);
     QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+}
+
+void Editor::shareDevice(QWindow *window)
+{
+    auto &context = m_player->context();
+    if (auto *quick = qobject_cast<QQuickWindow *>(window))
+        quick->setGraphicsDevice(QQuickGraphicsDevice::fromDeviceAndContext(context.device(), context.interfaceQueue()));
+}
+
+QString Editor::keyName(int key, int modifiers) const
+{
+    if (key == 0 || key == Qt::Key_unknown || (key >= Qt::Key_Shift && key <= Qt::Key_ScrollLock) || key == Qt::Key_AltGr ||
+        key == Qt::Key_Super_L || key == Qt::Key_Super_R)
+        return {};
+    if (key == Qt::Key_Backtab)
+        key = Qt::Key_Tab;
+    const Qt::KeyboardModifiers held = Qt::KeyboardModifiers(modifiers) & ~Qt::KeypadModifier;
+    return QKeySequence(QKeyCombination(held, Qt::Key(key))).toString(QKeySequence::PortableText);
 }
 
 } // namespace flux::vision

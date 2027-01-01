@@ -20,12 +20,12 @@ FluxDialog {
         SettingRow {
             label: qsTr("Speed")
             FormNumberBox { value: dialog.percent; from: 1; to: 10000; decimals: 1; onCommitted: (v) => dialog.percent = v }
-            Label { text: "%" }
+            VisionLabel { text: "%" }
             Item { Layout.fillWidth: true }
         }
         SettingRow {
             label: qsTr("Duration")
-            Label { Layout.fillWidth: true; font.family: Theme.monoFamily; text: Editor.clip.start !== undefined ? Editor.timecodeOf(Math.round((Editor.clip.end - Editor.clip.start) * Editor.clip.speed / dialog.percent)) : "" }
+            VisionLabel { Layout.fillWidth: true; font.family: Theme.monoFamily; text: Editor.clip.start !== undefined ? Editor.timecodeOf(Math.round((Editor.clip.end - Editor.clip.start) * Editor.clip.speed / dialog.percent)) : "" }
         }
         FluxSwitch { text: qsTr("Backwards"); checked: dialog.reverse; onToggled: (on) => dialog.reverse = on }
         FluxSwitch { text: qsTr("Keep the voice's pitch"); checked: dialog.pitch; onToggled: (on) => dialog.pitch = on }

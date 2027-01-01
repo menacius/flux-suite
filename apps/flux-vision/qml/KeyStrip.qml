@@ -44,7 +44,7 @@ Item {
                 anchors.centerIn: parent
                 width: 8; height: 8
                 rotation: mark.data_.ease === "hold" ? 0 : 45
-                radius: mark.data_.ease === "smooth" ? 4 : 0
+                radius: mark.data_.ease === "smooth" ? 4 : mark.data_.ease === "start" || mark.data_.ease === "end" ? 2 : 0
                 color: area.containsMouse || strip.held === mark.index ? Theme.bright : Theme.accentBright
             }
             MouseArea {
@@ -87,6 +87,8 @@ Item {
         property real at
         property string ease
         FluxMenuItem { text: qsTr("Smooth"); checkable: true; checked: menu.ease === "smooth"; onTriggered: Editor.setEase(strip.key, menu.at, "smooth") }
+        FluxMenuItem { text: qsTr("Slow start"); checkable: true; checked: menu.ease === "start"; onTriggered: Editor.setEase(strip.key, menu.at, "start") }
+        FluxMenuItem { text: qsTr("Slow end"); checkable: true; checked: menu.ease === "end"; onTriggered: Editor.setEase(strip.key, menu.at, "end") }
         FluxMenuItem { text: qsTr("Straight"); checkable: true; checked: menu.ease === "linear"; onTriggered: Editor.setEase(strip.key, menu.at, "linear") }
         FluxMenuItem { text: qsTr("Hold"); checkable: true; checked: menu.ease === "hold"; onTriggered: Editor.setEase(strip.key, menu.at, "hold") }
         FluxMenuSeparator {}

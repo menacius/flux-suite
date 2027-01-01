@@ -13,6 +13,7 @@
  *   x:<name>            the chosen transition: a value, or kind, length, align */
 
 #include "player.h"
+#include "recorder.h"
 
 #include "core/audio/audio-cache.h"
 #include "core/model/edit.h"
@@ -26,7 +27,10 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVariantList>
+#include <QWindow>
 #include <QtQml/qqmlregistration.h>
+
+#include <optional>
 
 class QQmlEngine;
 class QJSEngine;
@@ -62,6 +66,17 @@ class Editor : public QObject {
     Q_PROPERTY(QStringList problems READ problems NOTIFY problemsChanged)
 
     /* The source monitor. */
+    /* Steps of undo, from the project as it was opened; and which is now. */
+    Q_PROPERTY(QStringList history READ history NOTIFY historyChanged)
+    Q_PROPERTY(int historyAt READ historyAt NOTIFY historyChanged)
+    /* [{ id, start, end, from, to, speed (letters a second), text }] */
+    Q_PROPERTY(QVariantList captions READ captions NOTIFY sequenceChanged)
+    Q_PROPERTY(QVariantMap captionLook READ captionLook NOTIFY sequenceChanged)
+    Q_PROPERTY(bool captionsShown READ captionsShown WRITE showCaptions NOTIFY sequenceChanged)
+    Q_PROPERTY(qint64 caption READ caption WRITE selectCaption NOTIFY captionChanged)
+    Q_PROPERTY(bool recording READ recording NOTIFY recordingChanged)
+    Q_PROPERTY(bool proxies READ proxies WRITE setProxies NOTIFY previewQualityChanged)
+    Q_PROPERTY(bool hasReference READ hasReference NOTIFY referenceChanged)
     Q_PROPERTY(QVariantMap source READ source NOTIFY sourceChanged)
     Q_PROPERTY(double sourceTime READ sourceTime NOTIFY sourceTimeChanged)
     Q_PROPERTY(QString sourceText READ sourceText NOTIFY sourceTimeChanged)
@@ -97,7 +112,11 @@ class Editor : public QObject {
 
     /* Work going on: { title, progress (0..1, below 0: not known) }, or empty. */
     Q_PROPERTY(QVariantMap task READ task NOTIFY taskChanged)
+    Q_PROPERTY(QVariantMap activity READ activity NOTIFY activityChanged)
+    Q_PROPERTY(QString adapterName READ adapterName CONSTANT)
     Q_PROPERTY(bool canPaste READ canPaste NOTIFY historyChanged)
+    Q_PROPERTY(QVariantMap copied READ copied NOTIFY historyChanged)
+    Q_PROPERTY(bool canPasteAttributes READ canPasteAttributes NOTIFY historyChanged)
     Q_PROPERTY(int previewQuality READ previewQuality WRITE setPreviewQuality NOTIFY previewQualityChanged)
 
 public:
@@ -130,12 +149,17 @@ public:
     const Project &dragBase() const { return m_dragBase; }
 
     void select(const edit::Ids &clips, bool add = false);
+    /* What the clip's panel is about when picture and sound are both chosen. */
+    Q_INVOKABLE void showSide(bool sound);
     void selectTransition(qint64 id);
     /* With the clips they are linked to, when that is on. */
     edit::Ids together(const edit::Ids &clips) const;
 
     /* A small picture of a media item; asked for when it is not there yet. */
-    QImage thumbnail(const QString &media, double seconds, int height);
+    QImage thumbnail(const QString &media, double seconds, int height, bool soon = false);
+    /* As it, for a mouse that moves along an item: only where it is last. */
+    QImage scrub(const QString &media, double seconds, int height);
+    Q_INVOKABLE void complainOf(const QString &text) { emit message(text, true); }
     void complain(const QString &text) { emit message(text, true); }
     void inform(const QString &text) { emit message(text, false); }
 
@@ -157,6 +181,8 @@ public:
     bool playing() const;
     double speed() const;
     int dropped() const { return m_player->dropped(); }
+    Q_INVOKABLE double drawTime() const { return m_player->drawTime(); }
+    Q_INVOKABLE int picturesDrawn() const { return m_player->drawn(); }
     QStringList problems() const { return m_problems; }
     QVariantMap source() const;
     double sourceTime() const { return m_sourceTime; }
@@ -245,6 +271,9 @@ public:
     Q_INVOKABLE void trackEffect(qint64 track, const QString &what, qint64 effect, const QVariant &value = {},
                                  const QString &key = {}, bool live = false);
     Q_INVOKABLE QVariantList trackEffects(qint64 track) const;
+    /* The own window of a VST3 effect of the sequence: a clip's, a track's
+     * or the master's. False when it has none, or did not start. */
+    Q_INVOKABLE bool openPlugin(qint64 effect);
 
     /* Playing. */
     Q_INVOKABLE void seek(qint64 frame, bool sound = false);
@@ -254,6 +283,10 @@ public:
     Q_INVOKABLE void playAround();
     Q_INVOKABLE void playInOut();
     Q_INVOKABLE void stop();
+    /* The source monitor's time in frames of its own. */
+    Q_INVOKABLE qint64 sourceFrame() const;
+    Q_INVOKABLE void seekSourceFrame(qint64 frame, bool sound = false);
+    Q_INVOKABLE bool goToSource(const QString &text);
     Q_INVOKABLE void goEdit(int direction);
     Q_INVOKABLE void goMarker(int direction);
     Q_INVOKABLE void goStart();
@@ -271,16 +304,40 @@ public:
     /* Where the sound is heard: [{ id, label }], the first one Windows' own. */
     Q_INVOKABLE QVariantList audioDevices() const;
     Q_INVOKABLE void setAudioDevice(const QString &id);
+    /* What is kept of the media on disk (AudioCache): where, how many bytes, and the
+     * most they may take, in GB (0: no limit). */
+    Q_INVOKABLE QString cacheFolder() const { return m_cacheFolder; }
+    /* Applies at once; empty: the usual one. */
+    Q_INVOKABLE void setCacheFolder(const QString &folder);
+    Q_INVOKABLE void openCacheFolder() const;
+    /* In bytes: "sound", "pictures", "graphics" (their sounds), and "all" of
+     * them; "proxies" are apart, as projects need them. */
+    Q_INVOKABLE QVariantMap cacheSizes() const;
+    Q_INVOKABLE int cacheLimit() const;
+    Q_INVOKABLE void setCacheLimit(int gigabytes);
+    Q_INVOKABLE void clearCache() { m_sounds->clear(); }
 
     /* The source monitor. */
     Q_INVOKABLE void openSource(const QString &media);
     Q_INVOKABLE void seekSource(double seconds, bool sound = false);
     Q_INVOKABLE void stepSource(int frames);
     Q_INVOKABLE void markSource(const QString &what);
+    /* The same for any item, where the mouse is on its picture. */
+    Q_INVOKABLE void markMedia(const QString &media, const QString &what, double seconds);
+    /* The picture the project shows for it; below 0: the usual. */
+    Q_INVOKABLE void setPoster(const QString &media, double seconds);
     Q_INVOKABLE void toggleSource();
     Q_INVOKABLE void putSource(bool insert);
 
     /* Cutting. */
+    /* Where media let go there would be: for what is not in the project yet,
+     * files says what it seems to be. name: the track's. */
+    struct Falling {
+        qint64 track = 0, start = 0, end = 0;
+        bool video = true;
+        QString name;
+    };
+    QList<Falling> falling(const QStringList &media, const QList<MediaItem> &files, qint64 track, qint64 frame, bool insert) const;
     Q_INVOKABLE void putMedia(const QStringList &media, qint64 track, qint64 frame, bool insert);
     Q_INVOKABLE void razorHere(bool everywhere);
     Q_INVOKABLE void removeSelected(bool ripple);
@@ -290,7 +347,33 @@ public:
     Q_INVOKABLE void selectAll(const QString &what = {}); /* "", none, forward */
     Q_INVOKABLE void copy(bool cut);
     Q_INVOKABLE void paste(bool insert);
-    Q_INVOKABLE void pasteAttributes();
+    /* A clip's properties for others: of the chosen one, or one effect of it.
+     * attributes: what there is for the chosen clips, { from, count, video:
+     * [{ id, name, on }], audio: the same }. Options: { video: [id], audio:
+     * [id], replace (the effects that are there) }. */
+    Q_INVOKABLE void copyAttributes(qint64 effect = 0);
+    /* One section of the clip's panel (its place in the form), and that onto
+     * the same section of the chosen clips; -1: the one that was copied. */
+    Q_INVOKABLE void copySection(int index);
+    Q_INVOKABLE void pasteSection(int index = -1);
+    /* { video | audio: { whole, keys, effects (kinds) }, section: one only } */
+    QVariantMap copied() const;
+    Q_INVOKABLE QVariantMap attributes() const;
+    Q_INVOKABLE void pasteAttributes(const QVariantMap &options);
+    bool canPasteAttributes() const { return m_looks[0] || m_looks[1]; }
+
+    /* Which channels are heard, of a media item, or (no media) of the chosen
+     * clips: { name, channels: [{ id, stream, streamName, name }], usual, map,
+     * each... }; empty: no sound. */
+    Q_INVOKABLE QVariantMap audioChannels(const QString &media = {}) const;
+    /* each: these channels become a clip each, when it is put in a sequence. */
+    Q_INVOKABLE void setAudioChannels(const QStringList &media, const QString &map, const QStringList &each = {});
+    Q_INVOKABLE void splitChannels();
+
+    /* What the program is busy with: { sound: { name, at, all, progress },
+     * pictures, graphics, ms, dropped }. */
+    QVariantMap activity() const { return m_activity; }
+    QString adapterName() const;
     Q_INVOKABLE void link(bool on);
     Q_INVOKABLE void toggleEnabled();
     Q_INVOKABLE void nest(const QString &name);
@@ -301,6 +384,78 @@ public:
     Q_INVOKABLE void fitToFrame(bool fill);
     Q_INVOKABLE void labelSelected(const QString &label);
     Q_INVOKABLE void showInProject();
+
+    Q_INVOKABLE void selectHere();
+    Q_INVOKABLE void selectStep(int direction);
+    Q_INVOKABLE void selectLabel();
+    Q_INVOKABLE void findClips(const QString &name);
+    Q_INVOKABLE void goGap(int direction);
+    /* track 0: the target ones; frame below 0: the playhead. */
+    Q_INVOKABLE void closeGap(qint64 track = 0, qint64 frame = -1);
+    Q_INVOKABLE void closeGaps();
+    Q_INVOKABLE void moveRows(int up);
+    Q_INVOKABLE void extendEdit();
+    Q_INVOKABLE void matchFrame();
+    Q_INVOKABLE void reverseMatch();
+    /* Empty: the one that is open. */
+    Q_INVOKABLE void duplicateSequence(const QString &media = {});
+    Q_INVOKABLE void makeSubclip(const QString &name);
+    Q_INVOKABLE void removeAttributes(const QString &what);
+    Q_INVOKABLE void joinThrough();
+    Q_INVOKABLE void addTransitions();
+
+    QStringList history() const;
+    int historyAt() const { return int(m_undo.size()); }
+    Q_INVOKABLE void goHistory(int index);
+    Q_INVOKABLE void copyChapters();
+    Q_INVOKABLE void exportMarkers(const QUrl &file);
+
+    /* Words. */
+    Q_INVOKABLE QStringList fonts() const;
+    Q_INVOKABLE void addText(const QString &words = {});
+    QVariantList captions() const;
+    QVariantMap captionLook() const;
+    bool captionsShown() const;
+    void showCaptions(bool on);
+    qint64 caption() const { return m_caption; }
+    void selectCaption(qint64 id);
+    Q_INVOKABLE void setCaptionLook(const QString &name, const QString &value, bool live = false);
+    Q_INVOKABLE void addCaption();
+    Q_INVOKABLE void setCaption(qint64 id, const QString &text);
+    Q_INVOKABLE void moveCaption(qint64 id, const QString &edge, const QString &time);
+    Q_INVOKABLE void removeCaption(qint64 id);
+    Q_INVOKABLE void splitCaption();
+    Q_INVOKABLE void joinCaption(qint64 id);
+    Q_INVOKABLE void importCaptions(const QUrl &file);
+    Q_INVOKABLE void exportCaptions(const QUrl &file);
+    static void timeCaption(Sequence &sequence, qint64 id, const QString &edge, qint64 to);
+
+    /* Sound by measure, and a voice over. */
+    Q_INVOKABLE void setGain(const QString &how, double value);
+    Q_INVOKABLE void duck(const QVariantMap &options);
+    Q_INVOKABLE void record();
+    bool recording() const { return m_recorder.running(); }
+    Q_INVOKABLE double recordLevel() const { return double(m_recorder.level()); }
+    Q_INVOKABLE QVariantList microphones() const;
+
+    /* Shots found and framed by themselves. */
+    Q_INVOKABLE void findShots(const QString &what, double sensitivity);
+    Q_INVOKABLE void reframe(int width, int height, bool follow);
+
+    /* Small copies of files, for editing. */
+    Q_INVOKABLE void makeProxies(const QStringList &media);
+    Q_INVOKABLE void removeProxies(const QStringList &media);
+    bool proxies() const { return m_proxies; }
+    void setProxies(bool on);
+
+    /* A frame kept to compare with. */
+    Q_INVOKABLE void keepReference();
+    bool hasReference() const { return !m_reference.isNull(); }
+    QImage reference() const { return m_reference; }
+
+    /* .xml (Final Cut Pro 7, as Premiere and Resolve read it) or .edl. */
+    Q_INVOKABLE void exportExchange(const QUrl &file);
+    Q_INVOKABLE void collect(const QUrl &folder);
 
     /* The chosen clip's values. */
     Q_INVOKABLE void setValue(const QString &key, const QVariant &value, bool live = false);
@@ -340,6 +495,12 @@ public:
     Q_INVOKABLE void exportSequence();
     Q_INVOKABLE void openPluginsFolder() const;
 
+    /* A window that can hold a monitor draws on the engine's device: before
+     * it is shown for the first time. */
+    Q_INVOKABLE void shareDevice(QWindow *window);
+    /* "Ctrl+Shift+K" of a key that was pressed; empty: a modifier alone. */
+    Q_INVOKABLE QString keyName(int key, int modifiers) const;
+
 signals:
     void fileChanged();
     void recentChanged();
@@ -360,12 +521,17 @@ signals:
     void templatesChanged();
     void multicamChanged();
     void taskChanged();
+    void activityChanged();
     void previewQualityChanged();
     /* A small picture or a sound of the timeline is there. */
     void drawn();
     void message(const QString &text, bool problem);
     void showMedia(const QString &media);
+    void pictureStale(const QString &media); /* its picture is of how it was */
     void showSource();
+    void captionChanged();
+    void recordingChanged();
+    void referenceChanged();
     void askedToSave();
 
 private:
@@ -390,7 +556,13 @@ private:
     const MediaItem *multicamOf(const QString &sequence) const;
     void updatePreview();
     void tick();
+    QString effectName(const Effect &effect) const;
+    QVariantMap sectionOf(int index) const;
+    static QStringList keysOf(const QVariantMap &section);
+    QList<qint64> soundClips() const;
+    void watchActivity();
     void touch();
+    void dropStale();
     void autosave();
     QString recoveryPath() const;
     void loadCatalog();
@@ -405,11 +577,18 @@ private:
     void put(const QString &media, const QString &then);
     void addItem(Project &project, MediaItem &item);
     void addSequence(Project &project, Sequence sequence);
+    void freshIds(Project &project, Sequence &sequence);
+    bool writeText(const QUrl &file, const QByteArray &bytes);
+    QString proxyFolder() const;
+    QList<edit::Placed> gather(Project &project, Sequence &sequence, const QList<MediaItem> &items, qint64 track, qint64 frame, bool insert,
+                               QStringList *refused = nullptr) const;
     QList<edit::Placed> placedFor(Project &project, Sequence &sequence, const MediaItem &item, qint64 track,
-                                  qint64 frame, double from, double to, bool video, bool audio);
+                                  qint64 frame, double from, double to, bool video, bool audio) const;
     qint64 trackFor(Project &project, Sequence &sequence, bool video, qint64 wanted) const;
     /* The clip the forms are about: the topmost video one, else an audio one. */
     const Clip *primary(const Track **track = nullptr) const;
+    const Clip *shownClip(const Track **track = nullptr) const;
+    bool m_soundSide = false;
     const Transition *chosenTransition(const Track **track = nullptr) const;
     Param *paramAt(Clip &clip, const QString &key, double fallback) const;
     double defaultOf(const QString &key) const;
@@ -426,6 +605,7 @@ private:
     static Editor *s_instance;
 
     std::shared_ptr<AudioCache> m_sounds;
+    QString m_cacheFolder;
     std::shared_ptr<MotionServer> m_motion;
     std::shared_ptr<TitleSounds> m_titleSounds;
     std::unique_ptr<Player> m_player;
@@ -454,6 +634,17 @@ private:
     bool m_snapping = true, m_linking = true;
     int m_quality = 1;
     bool m_multicamView = false;
+    qint64 m_caption = 0;
+    /* What was set in the plugins' windows goes into the project; those soon
+     * to be heard are made ready. */
+    void keepPlugins();
+    int m_looks5 = 0;
+    bool m_proxies = false;
+    QSet<QString> m_deadProxies;
+    QImage m_reference;
+    Recorder m_recorder;
+    QString m_recording;
+    qint64 m_recordAt = 0;
     QMap<QString, qint64> m_places; /* where the playhead was, by sequence */
     QString m_before;               /* the sequence a multicam clip was opened from */
     QVariantMap m_multicamNow;
@@ -472,15 +663,29 @@ private:
         qint64 at = 0;
     };
     QList<Copied> m_clipboard;
+    std::optional<Clip> m_looks[2]; /* a picture's and a sound's properties */
+    bool m_lookEffect = false;      /* one effect only */
+    QStringList m_lookKeys;         /* not empty: one section only */
+
+    QVariantMap m_activity;
+    QTimer m_watch;
+    int m_soundsAll = 0, m_soundsSeen = 0, m_picturesSeen = 0;
 
     QHash<QString, QImage> m_thumbnails;
-    QSet<QString> m_thumbnailsAsked;
+    QHash<QString, qint64> m_thumbnailsAsked; /* which time it was asked */
+    qint64 m_thumbnailSerial = 0;
+    qint64 m_thumbnailBytes = 0;
+    struct Scrub { QString media; double seconds = 0; int height = 0; };
+    std::optional<Scrub> m_scrub; /* the one wanted */
+    QString m_scrubbing;          /* the key of the one being drawn */
 
     std::shared_ptr<Task> m_task;
     std::vector<std::pair<std::shared_ptr<Task>, std::thread>> m_work;
 
     QFileSystemWatcher m_watcher;
     QTimer m_ticker, m_autosave;
+    QTimer m_settled;        /* after the last change of several */
+    QSet<QString> m_staled; /* media whose small pictures are of how they were */
 };
 
 } // namespace flux::vision

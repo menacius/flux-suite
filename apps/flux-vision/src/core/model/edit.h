@@ -47,6 +47,9 @@ struct Placed {
     Clip clip;
 };
 Ids place(Project &project, Sequence &sequence, QList<Placed> clips, bool insert);
+/* The next audio track under that one with nothing from start to end; a new
+ * one when there is none. */
+qint64 free_row_after(Project &project, Sequence &sequence, qint64 track, qint64 start, qint64 end);
 
 /* Cuts at a frame: the clips given, or those of `tracks`. The right halves of
  * linked clips are linked to each other. Returns the new clips. */

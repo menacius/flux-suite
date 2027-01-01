@@ -2,6 +2,7 @@
 
 #include "../model/multicam.h"
 #include "frame-source.h"
+#include "text-picture.h"
 
 #include "engine/nvidia-vfx.h"
 #include "engine/plugins/video-filters.h"
@@ -28,6 +29,8 @@ constexpr int kMaxDepth = 8;           /* sequences in sequences */
 constexpr std::size_t kMaxReaders = 14;
 constexpr int kSetWarmDraws = 24;      /* until a set's picture is clean after a jump */
 constexpr double kAheadSeconds = 1.2;
+/* A setting dragged along makes textures of another size for every value. */
+constexpr std::uint64_t kPoolKeep = 24;
 
 DrawConstants whole_target()
 {
@@ -44,6 +47,25 @@ DrawConstants whole_target()
 QString track_of(const QString &setting)
 {
     return setting.startsWith(QLatin1String("track:")) ? setting.mid(6) : QString();
+}
+
+FramePtr frame_of(QImage image)
+{
+    if (image.isNull())
+        return nullptr;
+    const auto frame = std::make_shared<VideoFrame>();
+    frame->opaque = !image.hasAlphaChannel();
+    const bool deep = image.depth() > 32;
+    image = image.convertToFormat(deep ? QImage::Format_RGBA64 : QImage::Format_RGBA8888);
+    frame->width = std::uint32_t(image.width());
+    frame->height = std::uint32_t(image.height());
+    frame->format = deep ? DXGI_FORMAT_R16G16B16A16_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
+    frame->serial = next_frame_serial();
+    const std::size_t row = std::size_t(image.width()) * (deep ? 8 : 4);
+    frame->data.resize(row * std::size_t(image.height()));
+    for (int y = 0; y < image.height(); ++y)
+        std::memcpy(frame->data.data() + std::size_t(y) * row, image.constScanLine(y), row);
+    return frame;
 }
 
 } // namespace
@@ -150,11 +172,35 @@ void Renderer::retire()
         }
     }
     std::erase_if(m_readers, [&](const Reader &r) { return r.used + 1500 < m_draw; });
+    std::erase_if(m_given, [&](const auto &given) { return given.second.used + 90 < m_draw; });
+    m_pool->trim(kPoolKeep);
+}
+
+void Renderer::rest()
+{
+    m_context->waitForGpu();
+    m_graveyard.clear();
+    m_pool->trim(1);
 }
 
 int Renderer::gridColumns(int angles) { return std::max(1, int(std::ceil(std::sqrt(double(angles))))); }
 
 /* ---- what a clip shows ---- */
+
+FramePtr Renderer::words(const QString &text, const QMap<QString, QString> &look, int width, int height)
+{
+    QString key = QStringLiteral("%1 %2 %3").arg(width).arg(height).arg(text);
+    for (auto it = look.begin(); it != look.end(); ++it)
+        if (it.key() != QLatin1String("text"))
+            key += QLatin1Char('\n') + it.key() + QLatin1Char('=') + it.value();
+    if (const auto found = m_words.constFind(key); found != m_words.constEnd())
+        return *found;
+    if (m_words.size() > 40)
+        m_words.clear();
+    const FramePtr frame = frame_of(text_picture(text, look, width, height));
+    m_words.insert(key, frame);
+    return frame;
+}
 
 /* A still image, read once and kept while there is room. */
 FramePtr Renderer::still(const QString &path)
@@ -167,22 +213,7 @@ FramePtr Renderer::still(const QString &path)
     /* Larger than any sequence draws it: smaller from the start. */
     if (const QSize size = reader.size(); size.isValid() && std::max(size.width(), size.height()) > 8192)
         reader.setScaledSize(size.scaled(8192, 8192, Qt::KeepAspectRatio));
-    QImage image = reader.read();
-    std::shared_ptr<VideoFrame> frame;
-    if (!image.isNull()) {
-        frame = std::make_shared<VideoFrame>();
-        frame->opaque = !image.hasAlphaChannel();
-        const bool deep = image.depth() > 32;
-        image = image.convertToFormat(deep ? QImage::Format_RGBA64 : QImage::Format_RGBA8888);
-        frame->width = std::uint32_t(image.width());
-        frame->height = std::uint32_t(image.height());
-        frame->format = deep ? DXGI_FORMAT_R16G16B16A16_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
-        frame->serial = next_frame_serial();
-        const std::size_t row = std::size_t(image.width()) * (deep ? 8 : 4);
-        frame->data.resize(row * std::size_t(image.height()));
-        for (int y = 0; y < image.height(); ++y)
-            std::memcpy(frame->data.data() + std::size_t(y) * row, image.constScanLine(y), row);
-    }
+    const FramePtr frame = frame_of(reader.read());
     std::size_t held = 0;
     for (const FramePtr &other : std::as_const(m_stills))
         held += other ? other->data.size() : 0;
@@ -200,7 +231,11 @@ SourceId Renderer::fileSource(Build &build, const MediaItem &item, double time, 
             QStringLiteral("missing"), [] { return std::make_shared<ColorSource>("#7a1f2b", 1920, 1080); });
         return id;
     }
-    FrameReader *from = reader(item.path, time, build.shot.playing);
+    QString path = item.path;
+    if (build.shot.proxies)
+        if (const QString proxy = item.settings.value(QStringLiteral("proxy")); !proxy.isEmpty() && QFileInfo::exists(proxy))
+            path = proxy;
+    FrameReader *from = reader(path, time, build.shot.playing);
     FramePtr frame = from->frame(time, build.shot.exact, build.shot.backwards);
     const auto [id, target] = source<FrameSource>(key, [] { return std::make_shared<FrameSource>(); });
     if (!frame && !from->error().isEmpty())
@@ -253,6 +288,14 @@ SourceId Renderer::mediaSource(Build &build, const MediaItem &item, const Sequen
         if (!item.sequence.isEmpty() && build.shot.project.nests(sequence.id, item.sequence))
             return 0;
         return angleSource(build, item, clip.angle, time, key, depth);
+    case MediaKind::Text: {
+        const FramePtr picture = words(clip.settings.value(QStringLiteral("text")), clip.settings, int(width), int(height));
+        if (!picture)
+            return 0;
+        const auto [id, target] = source<FrameSource>(key, [] { return std::make_shared<FrameSource>(); });
+        target->show(picture);
+        return id;
+    }
     case MediaKind::Title: {
         if (!m_titles)
             return 0;
@@ -670,6 +713,28 @@ SceneId Renderer::buildSequence(Build &build, const Sequence &sequence, double f
         if (std::optional<Layer> layer = trackItem(build, sequence, track, frame, prefix, depth))
             layers.push_back(*layer);
     }
+    const Caption *caption = depth == 0 && build.shot.what == Shot::What::Sequence && sequence.captionsShown
+                                 ? sequence.captionAt(at) : nullptr;
+    if (caption) {
+        QMap<QString, QString> look;
+        for (const char *name : {"font", "size", "bold", "italic", "color", "align", "leading", "tracking", "stroke", "stroke_color",
+                                 "shadow", "box", "box_color", "box_opacity", "place"})
+            look.insert(QLatin1String(name), sequence.captionLook.value(QLatin1String(name), text_default(QLatin1String(name), true)));
+        if (const FramePtr picture = words(caption->text, look, sequence.width, sequence.height)) {
+            const auto [id, target] = source<FrameSource>(QStringLiteral("caption"), [] { return std::make_shared<FrameSource>(); });
+            target->show(picture);
+            const Region here = region_of(build.state.canvas, sequence.width, sequence.height);
+            Layer layer;
+            layer.id = LayerId(idOf(QStringLiteral("caption layer")));
+            layer.source = id;
+            layer.transform.fit = false;
+            layer.transform.x = float(here.x);
+            layer.transform.y = float(here.y);
+            layer.transform.width = float(sequence.width * here.scale);
+            layer.transform.height = float(sequence.height * here.scale);
+            layers.push_back(layer);
+        }
+    }
     Scene scene;
     scene.id = SceneId(idOf(QStringLiteral("sequence %1%2").arg(prefix, sequence.id)));
     scene.layers.assign(layers.rbegin(), layers.rend());
@@ -901,8 +966,9 @@ FramePtr Renderer::sceneFrame(Build &build, SceneId scene, int width, int height
     shot.height = height;
     shot.alpha = true;
     Build own{shot, build.state, scene, {}, {}, false, build.frame, {}};
-    Readback readback;
-    submit(own, {nullptr, &readback});
+    Given &given = m_given[scene];
+    given.used = m_draw;
+    submit(own, {nullptr, &given.readback});
     auto frame = std::make_shared<VideoFrame>();
     frame->width = std::uint32_t(width);
     frame->height = std::uint32_t(height);
@@ -910,8 +976,12 @@ FramePtr Renderer::sceneFrame(Build &build, SceneId scene, int width, int height
     frame->premultiplied = true;
     frame->opaque = false;
     frame->data.resize(std::size_t(width) * height * 4);
+    collect(given.readback, frame->data.data(), std::size_t(width) * 4, true);
+    /* The same picture is the same frame: Flux Motion need not draw again. */
+    if (given.frame && given.frame->width == frame->width && given.frame->data == frame->data)
+        return given.frame;
     frame->serial = next_frame_serial();
-    collect(readback, frame->data.data(), std::size_t(width) * 4, true);
+    given.frame = frame;
     return frame;
 }
 

@@ -26,6 +26,8 @@ QShader load_shader(const QString &path)
  * too; Qt keeps its own queue, and fences on the GPU keep the two apart. */
 class MonitorRenderer : public QQuickRhiItemRenderer {
 public:
+    ~MonitorRenderer() override { QObject::disconnect(m_ends); }
+
     void initialize(QRhiCommandBuffer *) override
     {
         QRhi *rhi = this->rhi();
@@ -71,11 +73,12 @@ public:
             m_show = show;
             m_generation = 0;
         }
-        if (!m_connected && m_queue && monitor->window()) {
-            m_connected = true;
-            QObject::connect(monitor->window(), &QQuickWindow::afterFrameEnd, monitor, [queue = m_queue] {
+        if (m_queue && monitor->window() && m_window != monitor->window()) {
+            QObject::disconnect(m_ends);
+            m_window = monitor->window();
+            m_ends = QObject::connect(m_window, &QQuickWindow::afterFrameEnd, monitor, [queue = m_queue, show = m_show] {
                 if (Editor *editor = Editor::instance())
-                    editor->player().endReads(queue);
+                    editor->player().endReads(show, queue);
             }, Qt::DirectConnection);
         }
     }
@@ -150,7 +153,9 @@ private:
         }
     }
 
-    bool m_checked = false, m_connected = false;
+    bool m_checked = false;
+    QQuickWindow *m_window = nullptr;
+    QMetaObject::Connection m_ends;
     ID3D12CommandQueue *m_queue = nullptr;
     Player::Monitor m_show = Player::Program;
     std::uint64_t m_generation = 0, m_frame = 0;

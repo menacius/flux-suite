@@ -15,7 +15,7 @@ Rectangle {
     ToolTip.visible: headHover.hovered && named && !nameLabel.visible
     ToolTip.delay: 600
     ToolTip.text: track.name || ""
-    Label {
+    VisionLabel {
         id: nameLabel
         visible: head.named && head.height >= 44
         anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom

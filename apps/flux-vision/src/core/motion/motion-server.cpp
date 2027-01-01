@@ -11,6 +11,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <deque>
@@ -300,13 +301,13 @@ QJsonObject MotionServer::ask(QJsonObject request)
 }
 
 /* m_mutex is not held; the slot is marked busy. */
-void MotionServer::submit(const std::shared_ptr<Slot> &slot, QJsonObject request)
+void MotionServer::submit(const std::shared_ptr<Slot> &slot, QJsonObject request, bool tell)
 {
     const QJsonObject asked = request;
     request.insert("command", "frame");
     request.insert("shm", slot->memory->name);
     request.insert("capacity", double(slot->memory->size));
-    post(request, [this, slot, asked](const QJsonObject &answer) {
+    post(request, [this, slot, asked, tell](const QJsonObject &answer) {
         const std::uint32_t width = std::uint32_t(answer.value("width").toInt());
         const std::uint32_t height = std::uint32_t(answer.value("height").toInt());
         const std::size_t size = std::size_t(width) * height * 4;
@@ -317,7 +318,7 @@ void MotionServer::submit(const std::shared_ptr<Slot> &slot, QJsonObject request
             if (slot->memory->data) {
                 /* Not from the reader's own thread: writing may have to wait
                  * for the other side to read. */
-                std::thread([this, slot, asked] { submit(slot, asked); }).detach();
+                std::thread([this, slot, asked, tell] { submit(slot, asked, tell); }).detach();
                 return;
             }
         }
@@ -344,7 +345,8 @@ void MotionServer::submit(const std::shared_ptr<Slot> &slot, QJsonObject request
                 m_failures = 0;
             slot->asked = asked;
             busy = std::move(slot->busy);
-            arrived = m_arrived;
+            if (tell)
+                arrived = m_arrived;
             if (!ok)
                 qWarning("Flux Motion: %s", qPrintable(answer.value("error").toString()));
         }
@@ -425,7 +427,8 @@ FramePtr MotionServer::picture(const TitleRequest &r)
             done = slot->busy->get_future();
         }
         if (r.wait) {
-            submit(slot, request);
+            /* Whoever asked is here: nobody else has to draw again. */
+            submit(slot, request, false);
             done.wait();
             continue; /* the next round finds it, or that it failed */
         }
@@ -436,8 +439,14 @@ FramePtr MotionServer::picture(const TitleRequest &r)
         }
         if (ready) {
             submit(slot, request);
-            /* It takes a few milliseconds: this frame can still have it. */
-            done.wait_for(std::chrono::milliseconds(15));
+            /* It takes a few milliseconds: this frame can still have it. With
+             * many frames a second the next one has it, and none is lost. */
+            bool first = false;
+            {
+                std::lock_guard lock(m_mutex);
+                first = !slot->latest;
+            }
+            done.wait_for(std::chrono::milliseconds(first ? 15 : std::clamp(int(350 / std::max(1.0, r.fps)), 4, 15)));
         } else {
             /* Starting takes a while, not to be spent here. */
             std::thread([this, slot, request] { submit(slot, request); }).detach();

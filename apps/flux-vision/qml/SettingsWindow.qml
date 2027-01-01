@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 /* Settings: the pages on the left and the one chosen on the right, as in Flux
@@ -18,6 +19,7 @@ FluxWindow {
         { key: "general", icon: "settings", label: qsTr("General") },
         { key: "appearance", icon: "palette", label: qsTr("Appearance") },
         { key: "audio", icon: "headphones", label: qsTr("Audio") },
+        { key: "storage", icon: "folder", label: qsTr("Media cache") },
         { key: "keys", icon: "keyboard", label: qsTr("Keys") },
         { key: "plugins", icon: "plugin", label: qsTr("Plugins") },
         { key: "about", icon: "output", label: qsTr("About") }
@@ -25,16 +27,37 @@ FluxWindow {
     readonly property var values: AppSettings.values
     property bool restart: false
     property var devices: []
+    /* The sounds kept on disk. */
+    property var cacheSizes: ({})
+    function gigabytes(bytes) { return bytes > 0 && bytes < 53687091 ? qsTr("%1 MB").arg(Math.max(1, Math.round(bytes / 1048576))) : qsTr("%1 GB").arg(((bytes || 0) / 1073741824).toLocaleString(Qt.locale(), "f", 1)) }
+    property int cacheLimit: 20
+    readonly property string cacheChosen: values.cacheFolder || ""
+    property string cacheNow: "" /* the folder at work */
+    onPageChanged: readCache()
+    function readCache() {
+        cacheSizes = Editor.cacheSizes()
+        cacheLimit = Editor.cacheLimit()
+        cacheNow = Editor.cacheFolder()
+    }
+    function setCacheFolder(folder) {
+        Editor.setCacheFolder(folder)
+        readCache()
+    }
+    property var microphones: []
     function openAt(key) {
         page = Math.max(0, pages.findIndex(p => p.key === key))
         devices = Editor.audioDevices()
+        microphones = Editor.microphones()
+        readCache()
         open()
     }
-    readonly property var keys: [
-        [qsTr("Playing"), [[qsTr("Space"), qsTr("Play and pause")], ["J  K  L", qsTr("Backwards, stop, forwards; again: faster")], ["←  →", qsTr("A frame back or on; with Shift, five")], ["↑  ↓", qsTr("Previous or next cut")], ["Home  End", qsTr("Start and end")], ["Shift+K", qsTr("Play around the playhead")], ["Ctrl+Shift+Space", qsTr("Play from in to out")]]],
-        [qsTr("Tools"), [["V", qsTr("Selection")], ["A", qsTr("Select everything from here on")], ["B", qsTr("Ripple edit")], ["N", qsTr("Rolling edit")], ["R", qsTr("Rate stretch")], ["C", qsTr("Razor")], ["Y", qsTr("Slip")], ["U", qsTr("Slide")], ["S", qsTr("Snap")]]],
-        [qsTr("Editing"), [["I  O", qsTr("Mark in and out")], ["X", qsTr("Mark the clip")], [",  .", qsTr("Insert, overwrite with the source")], ["Ctrl+K", qsTr("Cut at the playhead")], ["Q  W", qsTr("Trim the start or the end to the playhead")], [";  '", qsTr("Lift, extract")], ["Ctrl+D", qsTr("Default video transition")], ["Alt+← →", qsTr("Move the clip by a frame")], ["M", qsTr("Add a marker")], ["1 – 9", qsTr("Camera of the multicam clip")], ["+  −  \\", qsTr("Timeline closer, further, all of it")]]]
-    ]
+
+    FolderDialog {
+        id: cacheDialog
+        title: qsTr("Folder for the media cache")
+        onAccepted: win.setCacheFolder(decodeURIComponent(selectedFolder.toString().replace(/^file:\/{3}/, "").replace(/^file:/, "")))
+    }
+    Timer { interval: 2000; repeat: true; running: win.visible && win.pages[win.page].key === "storage"; onTriggered: win.cacheSizes = Editor.cacheSizes() }
 
     component Hint: FormHint { Layout.fillWidth: true }
     component Divider: Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
@@ -133,7 +156,7 @@ FluxWindow {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 6
-                            Label { text: qsTr("Language") }
+                            VisionLabel { text: qsTr("Language") }
                             Choices {
                                 options: Languages.available
                                 current: win.values.language || ""
@@ -157,7 +180,7 @@ FluxWindow {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 6
-                            Label { text: qsTr("Theme") }
+                            VisionLabel { text: qsTr("Theme") }
                             Rectangle {
                                 Layout.fillWidth: true
                                 implicitHeight: themeList.implicitHeight + 8
@@ -247,7 +270,7 @@ FluxWindow {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 6
-                            Label { text: qsTr("Interface size") }
+                            VisionLabel { text: qsTr("Interface size") }
                             Choices {
                                 enabled: !Themes.scaleFromEnvironment
                                 opacity: enabled ? 1 : 0.5
@@ -271,7 +294,7 @@ FluxWindow {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 6
-                            Label { text: qsTr("Sound from") }
+                            VisionLabel { text: qsTr("Sound from") }
                             Rectangle {
                                 Layout.fillWidth: true
                                 implicitHeight: deviceList.implicitHeight + 8
@@ -300,9 +323,82 @@ FluxWindow {
                                 }
                             }
                         }
+                        SettingRow {
+                            label: qsTr("Voice over microphone")
+                            SettingChoice {
+                                Layout.fillWidth: true
+                                iconName: "audio-input"
+                                options: win.microphones
+                                value: win.values.recordDevice || ""
+                                onChosen: (id) => AppSettings.setValue("recordDevice", id)
+                            }
+                        }
                         RowLayout {
                             spacing: 6
-                            FluxButton { text: qsTr("Look for devices again"); iconName: "refresh"; compact: true; onClicked: win.devices = Editor.audioDevices() }
+                            FluxButton { text: qsTr("Look for devices again"); iconName: "refresh"; compact: true; onClicked: { win.devices = Editor.audioDevices(); win.microphones = Editor.microphones() } }
+                        }
+                        Item { Layout.fillHeight: true }
+                    }
+
+                    /* Storage */
+                    ColumnLayout {
+                        spacing: 14
+                        SettingsHeading { text: qsTr("Media cache"); where: qsTr("Flux Vision keeps the sound and the thumbnails of your media ready on disk, so that they open at once. They are made again when they are needed.") }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            VisionLabel { text: qsTr("Where it is kept") }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                FormField { Layout.fillWidth: true; readOnly: true; text: win.cacheNow.replace(/\//g, "\\"); onTextChanged: cursorPosition = 0 }
+                                FluxButton { text: qsTr("Choose…"); iconName: "folder"; compact: true; onClicked: cacheDialog.open() }
+                                FluxButton { text: qsTr("Open"); compact: true; onClicked: Editor.openCacheFolder() }
+                                FluxButton { visible: win.cacheChosen !== ""; text: qsTr("The usual one"); compact: true; onClicked: win.setCacheFolder("") }
+                            }
+                            Hint {
+                                readonly property bool missing: win.cacheChosen !== "" && !win.cacheNow.startsWith(win.cacheChosen)
+                                color: missing ? Theme.warning : Theme.muted
+                                text: missing ? qsTr("This folder could not be written to, so the usual one is used for now.")
+                                              : qsTr("A fast disk with room is best. A change applies at once to what is loaded from now on, and the files in the folder before are deleted at the next start.")
+                            }
+                        }
+                        Divider {}
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            VisionLabel { text: qsTr("At most") }
+                            Choices {
+                                options: [5, 10, 20, 50, 100, 200].map(v => ({ value: v, label: qsTr("%1 GB").arg(v) })).concat([{ value: 0, label: qsTr("No limit") }])
+                                current: win.cacheLimit
+                                onChosen: (value) => { Editor.setCacheLimit(value); win.readCache() }
+                            }
+                            Hint { text: qsTr("When there is more, what was used longest ago is deleted. The sounds of the open project stay, even if they need more than this. An hour of sound takes about 1.4 GB.") }
+                        }
+                        Divider {}
+                        GridLayout {
+                            columns: 2
+                            columnSpacing: 24
+                            rowSpacing: 4
+                            Repeater {
+                                model: [qsTr("Sound"), "sound", qsTr("Thumbnails"), "pictures", qsTr("Sound of graphics"), "graphics", qsTr("Proxies"), "proxies"]
+                                delegate: VisionLabel {
+                                    required property string modelData
+                                    required property int index
+                                    readonly property bool size: index % 2 === 1
+                                    Layout.alignment: size ? Qt.AlignRight : Qt.AlignLeft
+                                    color: size ? Theme.text : Theme.muted
+                                    font.family: size ? Theme.monoFamily : Theme.fontFamily
+                                    text: size ? win.gigabytes(win.cacheSizes[modelData]) : modelData
+                                }
+                            }
+                        }
+                        Hint { text: qsTr("Proxies do not count towards the limit. They are deleted from the project panel, by right-clicking their videos.") }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            VisionLabel { text: qsTr("Taken up now: %1").arg(win.gigabytes(win.cacheSizes.all)) }
+                            FluxButton { text: qsTr("Delete what is not in use"); iconName: "fxm-delete"; compact: true; onClicked: { Editor.clearCache(); win.readCache() } }
                         }
                         Item { Layout.fillHeight: true }
                     }
@@ -310,70 +406,8 @@ FluxWindow {
                     /* Keys */
                     ColumnLayout {
                         spacing: 0
-                        SettingsHeading { text: qsTr("Keys"); where: qsTr("They work in the main window, as in other editors.") }
-                        Repeater {
-                            model: win.keys
-                            delegate: ColumnLayout {
-                                id: keyGroup
-                                required property var modelData
-                                Layout.fillWidth: true
-                                Layout.bottomMargin: 10
-                                spacing: 0
-                                Text {
-                                    text: keyGroup.modelData[0]
-                                    color: Theme.accentText
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: Theme.smallFontSize
-                                    font.weight: Font.Bold
-                                    bottomPadding: 4
-                                }
-                                Repeater {
-                                    model: keyGroup.modelData[1]
-                                    delegate: Rectangle {
-                                        id: keyRow
-                                        required property var modelData
-                                        required property int index
-                                        Layout.fillWidth: true
-                                        implicitHeight: 30
-                                        color: index % 2 ? "transparent" : Theme.stripe
-                                        Label {
-                                            anchors.left: parent.left; anchors.leftMargin: 8
-                                            anchors.right: chips.left; anchors.rightMargin: 8
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            elide: Text.ElideRight
-                                            text: keyRow.modelData[1]
-                                        }
-                                        Row {
-                                            id: chips
-                                            anchors.right: parent.right; anchors.rightMargin: 8
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            spacing: 4
-                                            Repeater {
-                                                model: keyRow.modelData[0].split(/ {2,}/)
-                                                delegate: Rectangle {
-                                                    id: chip
-                                                    required property string modelData
-                                                    width: chipText.implicitWidth + 14
-                                                    height: 22
-                                                    radius: Theme.r(4)
-                                                    color: Theme.input
-                                                    border.color: Theme.border
-                                                    Text {
-                                                        id: chipText
-                                                        anchors.centerIn: parent
-                                                        text: chip.modelData
-                                                        color: Theme.text
-                                                        font.family: Theme.fontFamily
-                                                        font.pixelSize: Theme.smallFontSize
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Item { Layout.fillHeight: true }
+                        SettingsHeading { text: qsTr("Keys"); where: qsTr("They work in every window of docks too.") }
+                        KeySettings { Layout.fillWidth: true; Layout.fillHeight: true }
                     }
 
                     /* Plugins */
@@ -387,7 +421,7 @@ FluxWindow {
                                               : qsTr("After you add, remove, turn on or turn off a plugin, restart Flux Vision.")
                         }
                         Divider {}
-                        Label { visible: Editor.plugins.length === 0; text: qsTr("No plugins.") }
+                        VisionLabel { visible: Editor.plugins.length === 0; text: qsTr("No plugins.") }
                         Repeater {
                             model: Editor.plugins
                             delegate: Rectangle {
@@ -416,7 +450,7 @@ FluxWindow {
                                         RowLayout {
                                             Layout.fillWidth: true
                                             spacing: 8
-                                            Label { text: card.modelData.title; color: card.on ? Theme.bright : Theme.muted; font.weight: Font.DemiBold }
+                                            VisionLabel { text: card.modelData.title; color: card.on ? Theme.bright : Theme.muted; font.weight: Font.DemiBold }
                                             Hint { wrapMode: Text.NoWrap; elide: Text.ElideRight; text: [card.modelData.version, card.modelData.author].filter(t => t).join(" · ") }
                                         }
                                         Hint { visible: text !== ""; text: card.modelData.description || "" }
@@ -450,10 +484,10 @@ FluxWindow {
                     ColumnLayout {
                         spacing: 10
                         SettingsHeading { text: "Flux Vision" }
-                        Label { text: qsTr("Version %1").arg(fluxVersion) }
+                        VisionLabel { text: qsTr("Version %1").arg(fluxVersion) }
                         Hint { text: qsTr("The video editor of Flux Suite") }
                         Divider {}
-                        Label { text: qsTr("Data folder") }
+                        VisionLabel { text: qsTr("Data folder") }
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 6

@@ -8,6 +8,7 @@
  * the sound through. */
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -42,6 +43,13 @@ public:
  * plugin cannot be loaded. state: as vst3_take_changes() gave it, or empty. */
 std::shared_ptr<Vst3Plugin> vst3_acquire(const std::string &owner, std::uint64_t uid, const std::string &path,
                                          const std::string &classId, const std::string &state);
+/* Where a filter finds its instance: vst3_acquire(), or what was set here (a
+ * program whose mixer is not on the UI thread). */
+using Vst3Finder = std::function<std::shared_ptr<Vst3Plugin>(const std::string &owner, std::uint64_t uid, const std::string &path,
+                                                             const std::string &classId, const std::string &state)>;
+void vst3_set_finder(Vst3Finder finder);
+std::shared_ptr<Vst3Plugin> vst3_find(const std::string &owner, std::uint64_t uid, const std::string &path,
+                                      const std::string &classId, const std::string &state);
 /* Once per mixed block: an instance asked twice in one block (the chain it
  * fades from and the new one) processes once. */
 void vst3_next_block();
@@ -51,6 +59,10 @@ void vst3_collect();
 /* The plugin's own window, over `parent` (an HWND); false: it has none or
  * the plugin is not loaded. */
 bool vst3_open_editor(const std::string &owner, std::uint64_t uid, void *parent, const std::string &title);
+bool vst3_editor_open(const std::string &owner, std::uint64_t uid);
+/* The settings of an instance; empty: there is none. */
+std::string vst3_state(const std::string &owner, std::uint64_t uid);
+void vst3_set_state(const std::string &owner, std::uint64_t uid, const std::string &state);
 /* The states of the plugins changed in their windows since the last call. */
 struct Vst3Change {
     std::string owner;

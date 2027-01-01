@@ -35,7 +35,7 @@ qint64 Editor::trackFor(Project &project, Sequence &sequence, bool video, qint64
 }
 
 QList<edit::Placed> Editor::placedFor(Project &project, Sequence &sequence, const MediaItem &item, qint64 track,
-                                      qint64 frame, double from, double to, bool video, bool audio)
+                                      qint64 frame, double from, double to, bool video, bool audio) const
 {
     QList<edit::Placed> list;
     double length = to - from;
@@ -72,8 +72,81 @@ QList<edit::Placed> Editor::placedFor(Project &project, Sequence &sequence, cons
         a.link = link;
         if (item.kind == MediaKind::Multicam)
             a.settings[QStringLiteral("audio_angle")] = item.settings.value(QStringLiteral("audio"), QStringLiteral("0"));
-        list.append({trackFor(project, sequence, false, on && !on->video ? track : across), a});
+        qint64 row = trackFor(project, sequence, false, on && !on->video ? track : across);
+        /* Each channel by itself, when that was asked of the media. */
+        const QStringList each = item.settings.value(QStringLiteral("channel_clips")).split(QLatin1Char(','), Qt::SkipEmptyParts);
+        if (each.size() > 1 && !a.link)
+            a.link = project.newId();
+        if (!each.isEmpty())
+            a.settings[QStringLiteral("channels")] = each[0] + QLatin1Char(';') + each[0];
+        list.append({row, a});
+        for (qsizetype i = 1; i < each.size(); ++i) {
+            row = edit::free_row_after(project, sequence, row, a.start, a.end());
+            a.id = project.newId();
+            a.settings[QStringLiteral("channels")] = each[i] + QLatin1Char(';') + each[i];
+            list.append({row, a});
+        }
     }
+    return list;
+}
+
+QList<edit::Placed> Editor::gather(Project &project, Sequence &s, const QList<MediaItem> &items, qint64 track, qint64 frame,
+                                   bool insert, QStringList *refused) const
+{
+    QList<edit::Placed> all;
+    qint64 at = std::max<qint64>(0, frame);
+    if (!items.isEmpty() && !track && !insert && items.first().kind == MediaKind::Title) {
+        /* A graphic goes over what is there, not in its place: on the
+         * lowest row with nothing on or above it while it lasts. */
+        const double own = items.first().settings.value(QStringLiteral("length")).toDouble();
+        const qint64 end = at + std::max<qint64>(1, s.rate.frames(own > 0 ? own : 5));
+        for (const int row : s.rows(true)) {
+            const Track &there = std::as_const(s.tracks)[row];
+            const bool busy = there.locked || std::any_of(there.clips.begin(), there.clips.end(), [&](const Clip &c) {
+                return c.start < end && c.end() > at;
+            });
+            if (busy)
+                track = 0;
+            else if (!track)
+                track = there.id;
+        }
+        if (!track)
+            track = edit::add_track(project, s, true);
+    }
+    for (const MediaItem &item : items) {
+        if (!item.sequence.isEmpty() && (item.sequence == s.id || project.nests(s.id, item.sequence))) {
+            if (refused)
+                *refused << item.name;
+            continue;
+        }
+        const auto placed = placedFor(project, s, item, track, at, std::max(0.0, item.in), item.out, item.video, item.audio);
+        if (!placed.isEmpty())
+            at = placed.first().clip.end();
+        all += placed;
+    }
+    return all;
+}
+
+static QList<MediaItem> items_of(const Project &project, const QStringList &media)
+{
+    QList<MediaItem> items;
+    for (const QString &id : media)
+        if (const MediaItem *item = project.item(id))
+            items.append(*item);
+    return items;
+}
+
+QList<Editor::Falling> Editor::falling(const QStringList &media, const QList<MediaItem> &files, qint64 track, qint64 frame,
+                                       bool insert) const
+{
+    /* Done to a copy, as it would be. */
+    Project project = m_project;
+    Sequence s = *active();
+    const QList<edit::Placed> placed = gather(project, s, items_of(m_project, media) + files, track, frame, insert);
+    QList<Falling> list;
+    for (const edit::Placed &one : placed)
+        if (const Track *on = std::as_const(s).track(one.track))
+            list.append({on->id, one.clip.start, one.clip.end(), on->video, on->name});
     return list;
 }
 
@@ -82,42 +155,7 @@ void Editor::putMedia(const QStringList &media, qint64 track, qint64 frame, bool
     QStringList refused;
     edit::Ids made;
     change(tr("Add to the timeline"), [&](Project &project, Sequence &s) {
-        QList<edit::Placed> all;
-        qint64 at = std::max<qint64>(0, frame);
-        const MediaItem *first = media.isEmpty() ? nullptr : std::as_const(project).item(media.first());
-        if (first && !track && !insert && first->kind == MediaKind::Title) {
-            /* A graphic goes over what is there, not in its place: on the
-             * lowest row with nothing on or above it while it lasts. */
-            const double own = first->settings.value(QStringLiteral("length")).toDouble();
-            const qint64 end = at + std::max<qint64>(1, s.rate.frames(own > 0 ? own : 5));
-            for (const int row : s.rows(true)) {
-                const Track &there = std::as_const(s.tracks)[row];
-                const bool busy = there.locked || std::any_of(there.clips.begin(), there.clips.end(), [&](const Clip &c) {
-                    return c.start < end && c.end() > at;
-                });
-                if (busy)
-                    track = 0;
-                else if (!track)
-                    track = there.id;
-            }
-            if (!track)
-                track = edit::add_track(project, s, true);
-        }
-        for (const QString &id : media) {
-            const MediaItem *item = std::as_const(project).item(id);
-            if (!item)
-                continue;
-            if (!item->sequence.isEmpty() && (item->sequence == s.id || project.nests(s.id, item->sequence))) {
-                refused << item->name;
-                continue;
-            }
-            const MediaItem copy = *item;
-            const auto placed = placedFor(project, s, copy, track, at, std::max(0.0, copy.in), copy.out, copy.video, copy.audio);
-            if (!placed.isEmpty())
-                at = placed.first().clip.end();
-            all += placed;
-        }
-        made = edit::place(project, s, all, insert);
+        made = edit::place(project, s, gather(project, s, items_of(project, media), track, frame, insert, &refused), insert);
     });
     if (!refused.isEmpty())
         complain(tr("%1 would be inside itself.").arg(refused.first()));
@@ -263,7 +301,8 @@ void Editor::selectAll(const QString &what)
     if (what != QLatin1String("none"))
         for (const Track &track : active()->tracks)
             for (const Clip &clip : track.clips)
-                if (!track.locked && (what != QLatin1String("forward") || clip.end() > m_position))
+                if (!track.locked && (what != QLatin1String("forward") || clip.end() > m_position) &&
+                    (what != QLatin1String("back") || clip.start < m_position))
                     all.insert(clip.id);
     select(all);
 }
@@ -292,6 +331,14 @@ void Editor::copy(bool cut)
         c.at -= first;
         c.row -= rows[c.video ? 0 : 1];
     }
+    /* Its properties too, for other clips to have. */
+    m_looks[0].reset();
+    m_looks[1].reset();
+    m_lookEffect = false;
+    m_lookKeys.clear();
+    for (const Copied &c : std::as_const(m_clipboard))
+        if (auto &look = m_looks[c.video ? 0 : 1]; !look)
+            look = c.placed.clip;
     if (cut)
         removeSelected(false);
     emit historyChanged();
@@ -339,43 +386,6 @@ void Editor::paste(bool insert)
         select(made);
         seek(end);
     }
-}
-
-void Editor::pasteAttributes()
-{
-    if (m_clipboard.isEmpty() || m_selection.isEmpty())
-        return;
-    change(tr("Paste attributes"), [&](Project &project, Sequence &s) {
-        for (Track &track : s.tracks)
-            for (Clip &clip : track.clips) {
-                if (!m_selection.contains(clip.id))
-                    continue;
-                for (const Copied &c : std::as_const(m_clipboard)) {
-                    if (c.video != track.video)
-                        continue;
-                    const Clip &from = c.placed.clip;
-                    /* Keyframes go to the same distance from the clip's start. */
-                    const double by = clip.in - from.in;
-                    const auto moved = [&](Param param) {
-                        for (Key &key : param.keys)
-                            key.time += by;
-                        return param;
-                    };
-                    for (auto it = from.params.begin(); it != from.params.end(); ++it)
-                        clip.params[it.key()] = moved(it.value());
-                    for (const char *name : {"blend", "uniform", "flip_h", "flip_v"})
-                        if (from.settings.contains(QLatin1String(name)))
-                            clip.settings[QLatin1String(name)] = from.settings.value(QLatin1String(name));
-                    for (Effect effect : from.effects) {
-                        effect.id = project.newId();
-                        for (Param &param : effect.params)
-                            param = moved(param);
-                        clip.effects.append(effect);
-                    }
-                    break;
-                }
-            }
-    });
 }
 
 /* ---- the chosen clips ---- */

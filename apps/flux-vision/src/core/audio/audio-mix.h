@@ -19,7 +19,12 @@ namespace flux::vision {
 
 class AudioMix {
 public:
-    explicit AudioMix(std::shared_ptr<AudioCache> cache) : m_cache(std::move(cache)) {}
+    /* guest: one beside the player's, with its own instances of the VST3
+     * plugins (see VstRack). */
+    explicit AudioMix(std::shared_ptr<AudioCache> cache, bool guest = false);
+    ~AudioMix();
+    AudioMix(const AudioMix &) = delete;
+    AudioMix &operator=(const AudioMix &) = delete;
 
     /* Where a title's own sound is (a WAV file), for one that is there until
      * that second; or nothing. */
@@ -48,6 +53,8 @@ private:
         std::vector<broadcaster::media::AudioFilterSpec> specs;
         std::int64_t next = -1;
         std::uint64_t used = 0;
+        std::uint64_t arrivals = 0; /* of VST3 plugins, when it was made */
+        bool waiting = false;       /* for one of them */
     };
     struct Stretch {
         broadcaster::media::TimeStretch stretch;
@@ -71,9 +78,10 @@ private:
      * apart. */
     void media(const Run &run, const MediaItem &item, const Clip &clip, double from, double step, int frames,
                float *out);
-    void filter(const QString &key, const QList<Effect> &effects, double time, std::int64_t from, int frames,
+    void filter(const Run &run, const QString &key, const QList<Effect> &effects, double time, std::int64_t from, int frames,
                 float *samples);
 
+    const std::string m_name;
     std::shared_ptr<AudioCache> m_cache;
     TitleSound m_titleSound;
     std::map<QString, Chain> m_chains;

@@ -32,6 +32,13 @@ public:
     /* A picture asked for without waiting is there (another thread). */
     void setArrived(std::function<void()> arrived);
 
+    /* Flux Motion's renderer was started and has not answered yet. */
+    bool starting()
+    {
+        std::lock_guard lock(m_mutex);
+        return m_running && !m_ready;
+    }
+
     /* Waits for the answer: {"ok":false,"error":...} when there is none. */
     QJsonObject ask(QJsonObject request);
     /* Fills in a Title item from its file. */
@@ -57,7 +64,7 @@ private:
     void stop();
     void read(void *pipe);
     void post(QJsonObject request, Done done);
-    void submit(const std::shared_ptr<Slot> &slot, QJsonObject request);
+    void submit(const std::shared_ptr<Slot> &slot, QJsonObject request, bool tell = true);
 
     const bool m_store;
     const QString m_adapter;

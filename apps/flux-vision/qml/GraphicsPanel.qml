@@ -7,6 +7,8 @@ import QtQuick.Layouts
 Item {
     id: root
     property int page: 0
+    property string viewMode: "grid"
+    property int viewSize: 200
     property bool asked: false
     onVisibleChanged: if (visible && !asked) { asked = true; Editor.loadTemplates() }
 
@@ -51,7 +53,6 @@ Item {
             Layout.fillWidth: true
             FormTabs { labels: [qsTr("Templates"), qsTr("My graphics"), qsTr("Virtual sets")]; current: root.page; onPicked: (i) => root.page = i }
             Item { Layout.fillWidth: true }
-            IconButton { visible: root.page < 2; iconName: "refresh"; tip: qsTr("Read them again"); enabled: !Editor.templatesLoading; onClicked: Editor.loadTemplates() }
         }
         RowLayout {
             Layout.fillWidth: true
@@ -64,12 +65,13 @@ Item {
             GridView {
                 id: view
                 anchors.fill: parent
+                visible: root.viewMode === "grid"
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
-                readonly property int columns: Math.max(1, Math.floor(width / 170))
+                readonly property int columns: Math.max(1, Math.round((width - 8) / root.viewSize))
                 cellWidth: Math.floor((width - 8) / columns)
                 cellHeight: Math.round((cellWidth - 8) * 9 / 16) + 48
-                model: root.entries
+                model: root.viewMode === "grid" ? root.entries : []
                 ScrollBar.vertical: ScrollBar {}
                 delegate: Item {
                     id: cell
@@ -106,8 +108,8 @@ Item {
                             anchors.topMargin: 4
                             x: 5
                             width: parent.width - 10
-                            Label { width: parent.width; text: cell.modelData.name }
-                            Label { width: parent.width; text: cell.modelData.detail || ""; color: Theme.muted; font.pixelSize: Theme.smallFontSize }
+                            VisionLabel { width: parent.width; text: cell.modelData.name }
+                            VisionLabel { width: parent.width; text: cell.modelData.detail || ""; color: Theme.muted; font.pixelSize: Theme.smallFontSize }
                         }
                         HoverHandler { id: hover }
                         TapHandler { onDoubleTapped: root.use(cell.modelData, "timeline") }
@@ -118,7 +120,47 @@ Item {
                     }
                 }
             }
-            Label {
+            ListView {
+                id: rows
+                anchors.fill: parent
+                visible: root.viewMode !== "grid"
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                model: visible ? root.entries : []
+                ScrollBar.vertical: ScrollBar {}
+                readonly property bool thumbs: root.viewMode === "thumbs"
+                delegate: Rectangle {
+                    id: row
+                    required property var modelData
+                    width: rows.width - 8
+                    height: rows.thumbs ? root.viewSize + 8 : 34
+                    radius: Theme.r(6)
+                    color: rowHover.hovered ? Theme.hover : "transparent"
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 6; anchors.rightMargin: 4
+                        spacing: 8
+                        Rectangle {
+                            visible: rows.thumbs
+                            Layout.preferredHeight: row.height - 8
+                            Layout.preferredWidth: Math.round((row.height - 8) * 16 / 9)
+                            color: Theme.gutter
+                            radius: Theme.r(3)
+                            clip: true
+                            Image { anchors.fill: parent; source: rows.thumbs ? row.modelData.picture : ""; asynchronous: true; fillMode: Image.PreserveAspectFit; sourceSize.width: 320 }
+                            FluxIcon { visible: !row.modelData.picture; anchors.centerIn: parent; name: "source-title"; size: 18; color: Theme.muted }
+                        }
+                        FluxIcon { visible: !rows.thumbs; name: row.modelData.what === "set" ? "source-virtual-set" : "source-title"; size: 16; color: Theme.muted }
+                        VisionLabel { Layout.fillWidth: true; Layout.preferredWidth: 200; text: row.modelData.name }
+                        VisionLabel { Layout.fillWidth: true; Layout.preferredWidth: 120; text: row.modelData.detail || ""; color: Theme.muted; font.pixelSize: Theme.smallFontSize }
+                        IconButton { opacity: rowHover.hovered ? 1 : 0; iconName: "add"; tip: qsTr("Put at the playhead"); onClicked: root.use(row.modelData, "timeline") }
+                    }
+                    HoverHandler { id: rowHover }
+                    TapHandler { onDoubleTapped: root.use(row.modelData, "timeline") }
+                    TapHandler { acceptedButtons: Qt.RightButton; onTapped: { menu.entry = row.modelData; menu.popup() } }
+                }
+            }
+            VisionLabel {
                 visible: root.entries.length === 0
                 anchors.centerIn: parent
                 width: parent.width - 40

@@ -6,6 +6,7 @@ import QtQuick.Layouts
  * and out. */
 FocusScope {
     id: root
+    signal channelsRequested()
     readonly property var item: Editor.source
     readonly property bool loaded: !!item.id
     ColumnLayout {
@@ -26,7 +27,7 @@ FocusScope {
                 color: "black"
                 MonitorView { anchors.fill: parent; show: MonitorView.Source; visible: root.loaded && !!root.item.video }
                 FluxIcon { visible: root.loaded && !root.item.video; anchors.centerIn: parent; name: "volume"; size: 48; color: Theme.muted }
-                Label { visible: !root.loaded; anchors.centerIn: parent; width: parent.width - 30; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; color: Theme.muted; text: qsTr("Double-click a clip in the project to see it here.") }
+                VisionLabel { visible: !root.loaded; anchors.centerIn: parent; width: parent.width - 30; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; color: Theme.muted; text: qsTr("Double-click a clip in the project to see it here.") }
             }
             Item { id: ghost }
             Drag.active: mouse.drag.active
@@ -50,17 +51,25 @@ FocusScope {
             enabled: root.loaded
             opacity: root.loaded ? 1 : 0.5
             spacing: 0
-            Text { text: root.loaded ? Editor.sourceText : ""; color: Theme.accentBright; font.family: Theme.monoFamily; font.pixelSize: Theme.fontSize + 1; Layout.preferredWidth: 96 }
+            TimecodeField {
+                Layout.preferredWidth: 104
+                text: root.loaded ? Editor.sourceText : ""
+                frameNow: () => Editor.sourceFrame()
+                onDragStarted: if (Editor.sourcePlaying) Editor.stop()
+                onScrubbed: (frame) => Editor.seekSourceFrame(frame, true)
+                onTyped: (text) => Editor.goToSource(text)
+            }
             Item { Layout.fillWidth: true }
-            TransportButton { iconName: "mark-in"; tip: qsTr("Mark in"); keys: "I"; onClicked: Editor.markSource("in") }
-            TransportButton { iconName: "mark-out"; tip: qsTr("Mark out"); keys: "O"; onClicked: Editor.markSource("out") }
-            TransportButton { iconName: "previous"; tip: qsTr("A frame back"); keys: "←"; onClicked: Editor.stepSource(-1) }
-            TransportButton { iconName: Editor.sourcePlaying ? "pause" : "play"; tip: qsTr("Play"); keys: qsTr("Space"); onClicked: Editor.toggleSource() }
-            TransportButton { iconName: "next"; tip: qsTr("A frame on"); keys: "→"; onClicked: Editor.stepSource(1) }
-            TransportButton { iconName: "insert"; tip: qsTr("Insert into the sequence"); keys: ","; onClicked: Editor.putSource(true) }
-            TransportButton { iconName: "overwrite"; tip: qsTr("Overwrite in the sequence"); keys: "."; onClicked: Editor.putSource(false) }
+            TransportButton { iconName: "mark-in"; tip: qsTr("Mark in"); keys: Commands.shown.markIn; onClicked: Editor.markSource("in") }
+            TransportButton { iconName: "mark-out"; tip: qsTr("Mark out"); keys: Commands.shown.markOut; onClicked: Editor.markSource("out") }
+            TransportButton { iconName: "previous"; tip: qsTr("A frame back"); keys: Commands.shown.back; onClicked: Editor.stepSource(-1) }
+            TransportButton { iconName: Editor.sourcePlaying ? "pause" : "play"; tip: qsTr("Play"); keys: Commands.shown.play; onClicked: Editor.toggleSource() }
+            TransportButton { iconName: "next"; tip: qsTr("A frame on"); keys: Commands.shown.on; onClicked: Editor.stepSource(1) }
+            TransportButton { iconName: "insert"; tip: qsTr("Insert into the sequence"); keys: Commands.shown.insert; onClicked: Editor.putSource(true) }
+            TransportButton { iconName: "overwrite"; tip: qsTr("Overwrite in the sequence"); keys: Commands.shown.overwrite; onClicked: Editor.putSource(false) }
             Item { Layout.fillWidth: true }
-            Label { Layout.preferredWidth: 96; horizontalAlignment: Text.AlignRight; color: Theme.muted; font.pixelSize: Theme.smallFontSize; text: root.item.name || "" }
+            TransportButton { iconName: "volume"; tip: qsTr("Audio channels…"); keys: Commands.shown.channels; enabled: !!root.item.audio; opacity: enabled ? 1 : 0.4; onClicked: root.channelsRequested() }
+            VisionLabel { Layout.preferredWidth: 96; horizontalAlignment: Text.AlignRight; color: Theme.muted; font.pixelSize: Theme.smallFontSize; text: root.item.name || "" }
         }
     }
 }

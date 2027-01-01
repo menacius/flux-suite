@@ -9,9 +9,19 @@ Item {
     property string bin: ""
     property var chosen: []          // ids
     property string anchorId: ""
-    property bool grid: (AppSettings.values.projectView || "grid") === "grid"
+    property string viewMode: "grid" // the dock's view button: "list", "thumbs", "grid"
+    property int viewSize: 200
+    readonly property string order: AppSettings.values.projectOrder || "name"
+    readonly property bool grid: viewMode === "grid"
+    /* The item whose picture the mouse goes through, and where: { id, seconds }. */
+    property var scrubAt: null
+    function scrubbed(entry, seconds) {
+        if (seconds >= 0) scrubAt = { id: entry.id, seconds: seconds }
+        else if (scrubAt && scrubAt.id === entry.id) scrubAt = null
+    }
     signal multicamRequested(var media)
     signal montageRequested(var media)
+    signal channelsRequested(var media)
     signal nameRequested(string title, string value, var done)
     signal newSequenceRequested()
     signal colorRequested(Item anchor, string value, var done)
@@ -27,7 +37,9 @@ Item {
                                 count: Editor.media.filter(m => m.bin === name).length })
             }
         const media = Editor.media.filter(m => search !== "" ? m.name.toLowerCase().includes(search) : m.bin === bin)
-        media.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+        const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })
+        media.sort((a, b) => order === "kind" ? a.kind.localeCompare(b.kind) || byName(a, b) : order === "length" ? b.seconds - a.seconds || byName(a, b)
+                             : order === "label" ? a.label.localeCompare(b.label) || byName(a, b) : byName(a, b))
         return list.concat(media)
     }
     function icon(entry) {
@@ -104,6 +116,7 @@ Item {
         onAccepted: Editor.importFiles(selectedFiles, root.bin)
     }
     function importFiles() { importDialog.open() }
+    function openNew(button) { newMenu.popup(button, 0, button.height) }
     FileDialog {
         id: relinkDialog
         property string media
@@ -119,7 +132,7 @@ Item {
         title: qsTr("Remove from the project")
         acceptText: qsTr("Remove")
         destructive: true
-        contentItem: Label {
+        contentItem: VisionLabel {
             wrapMode: Text.WordWrap
             text: qsTr("It is used in %n place(s) of the sequences. Those clips are removed too. The files on the disk are not touched.", "", removeDialog.uses)
         }
@@ -134,16 +147,29 @@ Item {
         FluxMenuItem { text: qsTr("Adjustment layer"); iconName: "stack-2"; onTriggered: Editor.addMade("adjustment") }
         FluxMenuItem { text: qsTr("Colour"); iconName: "source-color"; onTriggered: Editor.addMade("color") }
         FluxMenuItem { text: qsTr("Bars"); iconName: "source-test-pattern"; onTriggered: Editor.addMade("bars") }
+        FluxMenuSeparator {}
+        FluxMenu {
+            title: qsTr("Order"); iconName: "view-list"
+            Repeater {
+                model: [{ id: "name", name: qsTr("By name") }, { id: "kind", name: qsTr("By kind") }, { id: "length", name: qsTr("By duration") }, { id: "label", name: qsTr("By label") }]
+                delegate: FluxMenuItem { required property var modelData; text: modelData.name; iconName: root.order === modelData.id ? "check" : "none"; onTriggered: AppSettings.setValue("projectOrder", modelData.id) }
+            }
+        }
     }
     FluxMenu {
         id: itemMenu
         property var entry: ({})
+        property real at: -1 // where the mouse was in its picture
         readonly property bool isBin: entry.kind === "bin"
         readonly property int many: root.chosenMedia.length
         FluxMenuItem { text: itemMenu.isBin || itemMenu.entry.kind === "sequence" ? qsTr("Open") : qsTr("Open in the source monitor"); iconName: "visible"; onTriggered: root.openEntry(itemMenu.entry) }
         FluxMenuItem { text: qsTr("Edit the multicam's timeline"); iconName: "multiview"; enabled: itemMenu.entry.kind === "multicam"; onTriggered: Editor.openMulticam(itemMenu.entry.id) }
         FluxMenuItem { text: qsTr("Insert at the playhead"); iconName: "add"; enabled: itemMenu.many > 0; onTriggered: Editor.putMedia(root.chosenMedia, 0, Editor.position, true) }
         FluxMenuItem { text: qsTr("New sequence from it"); iconName: "playlist"; enabled: itemMenu.many > 0; onTriggered: Editor.newSequenceFrom(root.chosenMedia) }
+        FluxMenuItem { text: qsTr("Duplicate the sequence"); iconName: "fxm-duplicate"; enabled: itemMenu.entry.kind === "sequence"; onTriggered: Editor.duplicateSequence(itemMenu.entry.id) }
+        FluxMenuItem { text: qsTr("Audio channels…"); iconName: "volume"; enabled: itemMenu.many > 0 && !!itemMenu.entry.audio; onTriggered: root.channelsRequested([itemMenu.entry.id].concat(root.chosenMedia.filter(id => id !== itemMenu.entry.id))) }
+        FluxMenuItem { text: qsTr("Make proxies"); iconName: "database"; enabled: itemMenu.many > 0 && itemMenu.entry.kind === "file" && !!itemMenu.entry.video; onTriggered: Editor.makeProxies(root.chosenMedia) }
+        FluxMenuItem { text: qsTr("Delete the proxies"); iconName: "remove"; enabled: itemMenu.many > 0 && !!itemMenu.entry.proxy; onTriggered: Editor.removeProxies(root.chosenMedia) }
         FluxMenuSeparator {}
         FluxMenuItem { text: qsTr("Multicam clip…"); iconName: "multiview"; enabled: itemMenu.many > 1; onTriggered: root.multicamRequested(root.chosenMedia) }
         FluxMenuItem { text: qsTr("Automatic montage…"); iconName: "scissors"; enabled: itemMenu.many > 1; onTriggered: root.montageRequested(root.chosenMedia) }
@@ -179,6 +205,11 @@ Item {
                 delegate: FluxMenuItem { required property var modelData; text: modelData === "" ? qsTr("(the project)") : modelData; iconName: "folder"; onTriggered: Editor.moveToBin(root.chosenMedia, modelData) }
             }
         }
+        FluxMenuItem {
+            text: itemMenu.at >= 0 || !(itemMenu.entry.poster >= 0) ? qsTr("Show this picture in the project") : qsTr("Show the usual picture")
+            iconName: "photo"; enabled: itemMenu.at >= 0 || itemMenu.entry.poster >= 0
+            onTriggered: Editor.setPoster(itemMenu.entry.id, itemMenu.at)
+        }
         FluxMenuItem { text: qsTr("Show in Explorer"); iconName: "folders"; enabled: !!itemMenu.entry.path && !itemMenu.isBin; onTriggered: Editor.reveal(itemMenu.entry.id) }
         FluxMenuItem { text: qsTr("Find the file…"); iconName: "search"; enabled: !!itemMenu.entry.path && !itemMenu.isBin; onTriggered: { relinkDialog.media = itemMenu.entry.id; relinkDialog.open() } }
         FluxMenuSeparator {}
@@ -194,13 +225,6 @@ Item {
             spacing: 4
             IconButton { visible: root.bin !== ""; iconName: "arrow-left"; tip: qsTr("Up a folder"); onClicked: { root.bin = root.bin.includes("/") ? root.bin.slice(0, root.bin.lastIndexOf("/")) : ""; root.chosen = [] } }
             SearchField { id: searchField; Layout.fillWidth: true; placeholderText: root.bin === "" ? qsTr("Search the project") : root.bin.replace(/\//g, " / ") }
-            IconButton {
-                iconName: root.grid ? "view-grid" : "view-list"
-                tip: qsTr("List or pictures")
-                onClicked: AppSettings.setValue("projectView", root.grid ? "list" : "grid")
-            }
-            IconButton { id: newButton; iconName: "add"; tip: qsTr("New"); onClicked: newMenu.popup(newButton, 0, newButton.height) }
-            IconButton { iconName: "file-import"; tip: qsTr("Import"); keys: "Ctrl+I"; onClicked: importDialog.open() }
         }
         Item {
             id: area
@@ -225,13 +249,13 @@ Item {
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 interactive: false
-                readonly property int columns: Math.max(1, Math.floor(width / 140))
+                readonly property int columns: Math.max(1, Math.round((width - 8) / root.viewSize))
                 cellWidth: Math.floor((width - 8) / columns)
                 cellHeight: Math.round((cellWidth - 8) * 9 / 16) + 44
-                model: root.grid ? root.entries : []
+                model: root.grid ? root.entries.length : 0
                 ScrollBar.vertical: ScrollBar {}
                 WheelHandler { onWheel: (event) => gridView.contentY = Math.max(0, Math.min(Math.max(0, gridView.contentHeight - gridView.height), gridView.contentY - event.angleDelta.y / 2)) }
-                delegate: MediaTile { required property var modelData; entry: modelData; panel: root; tile: true; width: gridView.cellWidth; height: gridView.cellHeight }
+                delegate: MediaTile { required property int index; entry: root.entries[index] || ({}); panel: root; tile: true; width: gridView.cellWidth; height: gridView.cellHeight }
             }
             ListView {
                 id: listView
@@ -240,17 +264,17 @@ Item {
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 interactive: false
-                model: root.grid ? [] : root.entries
+                model: root.grid ? 0 : root.entries.length
                 ScrollBar.vertical: ScrollBar {}
                 WheelHandler { onWheel: (event) => listView.contentY = Math.max(0, Math.min(Math.max(0, listView.contentHeight - listView.height), listView.contentY - event.angleDelta.y / 2)) }
-                delegate: MediaTile { required property var modelData; entry: modelData; panel: root; tile: false; width: listView.width - 8; height: 34 }
+                delegate: MediaTile { required property int index; entry: root.entries[index] || ({}); panel: root; tile: false; thumbs: root.viewMode === "thumbs"; width: listView.width - 8; height: thumbs ? root.viewSize + 8 : 34 }
             }
             Column {
                 visible: root.entries.length === 0
                 anchors.centerIn: parent
                 width: parent.width - 40
                 spacing: 10
-                Label {
+                VisionLabel {
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
@@ -265,8 +289,10 @@ Item {
         if (!chosen.includes(entry.id))
             chosen = [entry.id]
         itemMenu.entry = entry
+        itemMenu.at = scrubAt && scrubAt.id === entry.id ? scrubAt.seconds : -1
         itemMenu.popup()
     }
     function focusList() { area.forceActiveFocus() }
+    function chooseAll() { chosen = entries.map(e => e.id) }
     readonly property bool listFocused: area.activeFocus
 }

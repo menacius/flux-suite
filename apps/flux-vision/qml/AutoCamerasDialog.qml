@@ -38,10 +38,10 @@ FluxDialog {
     function setSpeaker(i, what) { const next = speakers.slice(); next[i] = Object.assign({}, next[i], what); speakers = next }
     function toggled(list, id) { return list.includes(id) ? list.filter(x => x !== id) : list.concat([id]) }
     onAccepted: Editor.autoCameras({ by: by, shortest: shortest, longest: longest, beats: beats, music: music, speakers: speakers, wide: wide, seed: Math.floor(Math.random() * 100000) })
-    FluxDialog { id: problemDialog; title: qsTr("Automatic cameras"); rejectText: qsTr("Close"); contentItem: Label { id: problem; wrapMode: Text.WordWrap } }
+    FluxDialog { id: problemDialog; title: qsTr("Automatic cameras"); rejectText: qsTr("Close"); contentItem: VisionLabel { id: problem; wrapMode: Text.WordWrap } }
     contentItem: ColumnLayout {
         spacing: 10
-        Label { Layout.fillWidth: true; color: Theme.muted; text: dialog.info.name || "" }
+        VisionLabel { Layout.fillWidth: true; color: Theme.muted; text: dialog.info.name || "" }
         FormTabs {
             readonly property var ids: ["speaker", "music", "pace"]
             labels: [qsTr("Who speaks"), qsTr("Music"), qsTr("Steady pace")]
@@ -71,7 +71,7 @@ FluxDialog {
                         spacing: 4
                         RowLayout {
                             Layout.fillWidth: true
-                            Label { text: qsTr("Speaker %1").arg(speaker.index + 1); Layout.preferredWidth: 90 }
+                            VisionLabel { text: qsTr("Speaker %1").arg(speaker.index + 1); Layout.preferredWidth: 90 }
                             SettingChoice { Layout.fillWidth: true; iconName: "audio-input"; options: dialog.mics; value: speaker.data_.mic; missing: qsTr("(which sound)"); onChosen: (id) => dialog.setSpeaker(speaker.index, { mic: id }) }
                             IconToggle { name: "remove"; onClicked: dialog.speakers = dialog.speakers.filter((s, i) => i !== speaker.index) }
                         }
@@ -92,7 +92,7 @@ FluxDialog {
         RowLayout {
             visible: dialog.by === "speaker"
             Layout.fillWidth: true
-            Label { text: qsTr("Wide shots"); Layout.preferredWidth: 90 }
+            VisionLabel { text: qsTr("Wide shots"); Layout.preferredWidth: 90 }
             Flow {
                 Layout.fillWidth: true
                 spacing: 4
@@ -105,9 +105,9 @@ FluxDialog {
             visible: dialog.by !== "music"
             label: qsTr("A shot lasts")
             FormNumberBox { implicitWidth: 64; value: dialog.shortest; from: 0.5; to: 120; decimals: 1; onCommitted: (v) => dialog.shortest = v }
-            Label { text: "–" }
+            VisionLabel { text: "–" }
             FormNumberBox { implicitWidth: 64; value: dialog.longest; from: 1; to: 600; decimals: 1; onCommitted: (v) => dialog.longest = v }
-            Label { text: qsTr("seconds") }
+            VisionLabel { text: qsTr("seconds") }
             Item { Layout.fillWidth: true }
         }
         FormHint { Layout.fillWidth: true; text: qsTr("The clip is cut where the camera changes. Every cut can then be moved, or its camera changed, as any other.") }

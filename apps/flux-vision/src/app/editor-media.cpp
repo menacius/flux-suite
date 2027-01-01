@@ -11,6 +11,9 @@
 
 #include "flux-render/sets.h"
 
+#include <QDataStream>
+#include <QSaveFile>
+#include <QThreadPool>
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
@@ -62,8 +65,13 @@ QVariantList Editor::media() const
             {QStringLiteral("video"), item.video},
             {QStringLiteral("audio"), item.audio},
             {QStringLiteral("color"), item.settings.value(QStringLiteral("color"))},
+            {QStringLiteral("proxy"), item.settings.contains(QStringLiteral("proxy"))},
             {QStringLiteral("missing"), !item.path.isEmpty() && !QFileInfo::exists(item.path)},
-            {QStringLiteral("used"), used.contains(item.id)}});
+            {QStringLiteral("used"), used.contains(item.id)},
+            {QStringLiteral("in"), item.in},
+            {QStringLiteral("out"), item.out},
+            {QStringLiteral("poster"), item.settings.contains(QStringLiteral("poster"))
+                                           ? item.settings.value(QStringLiteral("poster")).toDouble() : -1.0}});
     }
     return list;
 }
@@ -762,7 +770,8 @@ void Editor::trackEffect(qint64 track, const QString &what, qint64 id, const QVa
             for (auto it = text.begin(); it != text.end(); ++it)
                 effect.text[it.key()] = it.value().toString();
             for (const QVariant &p : kind.value(QStringLiteral("params")).toList())
-                effect.params[p.toMap().value(QStringLiteral("key")).toString()] = Param(p.toMap().value(QStringLiteral("value")).toDouble());
+                if (p.toMap().value(QStringLiteral("type")) != QLatin1String("vsteditor"))
+                    effect.params[p.toMap().value(QStringLiteral("key")).toString()] = Param(p.toMap().value(QStringLiteral("value")).toDouble());
             effects.append(effect);
             return;
         }
@@ -983,6 +992,10 @@ void Editor::mark(const QString &what)
             s.in = s.out = -1;
             return;
         }
+        if (what == QLatin1String("clearIn") || what == QLatin1String("clearOut")) {
+            (what == QLatin1String("clearIn") ? s.in : s.out) = -1;
+            return;
+        }
         if (what != QLatin1String("out")) {
             s.in = from;
             if (s.out >= 0 && s.out <= s.in)
@@ -1080,10 +1093,66 @@ QVariantList Editor::audioDevices() const
     return list;
 }
 
+QVariantList Editor::microphones() const
+{
+    QVariantList list{QVariantMap{{QStringLiteral("id"), QString()}, {QStringLiteral("label"), tr("Windows' default")}}};
+    for (const auto &device : broadcaster::media::list_audio_devices(false))
+        list.append(QVariantMap{{QStringLiteral("id"), QString::fromStdString(device.id)},
+                                {QStringLiteral("label"), QString::fromStdString(device.name)}});
+    return list;
+}
+
 void Editor::setAudioDevice(const QString &id)
 {
     AppSettings::instance()->setValue(QStringLiteral("audioDevice"), id);
     m_player->speakers().setDevice(id);
+}
+
+void Editor::setCacheFolder(const QString &folder)
+{
+    AppSettings *settings = AppSettings::instance();
+    settings->setValue(QStringLiteral("cacheFolder"), folder);
+    const QString now = Workspace::cachePath();
+    if (now == m_cacheFolder)
+        return;
+    /* What the sounds in use are in goes at the next start. */
+    QStringList left = settings->value(QStringLiteral("cacheFoldersLeft")).toStringList();
+    if (!left.contains(m_cacheFolder))
+        left.append(m_cacheFolder);
+    settings->setValue(QStringLiteral("cacheFoldersLeft"), left);
+    m_cacheFolder = now;
+    m_sounds->setFolder(now);
+}
+
+QVariantMap Editor::cacheSizes() const
+{
+    const auto sum = [](const QString &folder, const QString &names) {
+        double bytes = 0;
+        for (const QFileInfo &file : QDir(folder).entryInfoList({names}, QDir::Files))
+            bytes += double(file.size());
+        return bytes;
+    };
+    const double sound = sum(m_cacheFolder, QStringLiteral("*.fvsnd*")), pictures = sum(m_cacheFolder, QStringLiteral("thumb-*.jpg")),
+                 graphics = sum(m_cacheFolder, QStringLiteral("title-*.wav*"));
+    return {{QStringLiteral("sound"), sound},
+            {QStringLiteral("pictures"), pictures},
+            {QStringLiteral("graphics"), graphics},
+            {QStringLiteral("all"), sound + pictures + graphics},
+            {QStringLiteral("proxies"), sum(proxyFolder(), QStringLiteral("*.mov*"))}};
+}
+
+void Editor::openCacheFolder() const { QDesktopServices::openUrl(QUrl::fromLocalFile(m_cacheFolder)); }
+
+int Editor::cacheLimit() const
+{
+    const QVariant limit = AppSettings::instance()->value(QStringLiteral("cacheLimit"));
+    return limit.isValid() ? std::max(0, limit.toInt()) : 20;
+}
+
+void Editor::setCacheLimit(int gigabytes)
+{
+    AppSettings::instance()->setValue(QStringLiteral("cacheLimit"), gigabytes);
+    m_sounds->setLimit(qint64(gigabytes) << 30);
 }
 
 void Editor::saveFrame(const QUrl &file)
@@ -1135,6 +1204,30 @@ QString Editor::sourceText() const
         return {};
     const Rate rate = item->fps > 0 ? Rate::of(item->fps) : active()->rate;
     return timecode(rate.framesFloor(m_sourceTime + 1e-6), rate);
+}
+
+static Rate source_rate(const MediaItem &item, const Sequence &s) { return item.fps > 0 ? Rate::of(item.fps) : s.rate; }
+
+qint64 Editor::sourceFrame() const
+{
+    const MediaItem *item = m_project.item(m_source);
+    return item ? source_rate(*item, *active()).framesFloor(m_sourceTime + 1e-6) : 0;
+}
+
+void Editor::seekSourceFrame(qint64 frame, bool sound)
+{
+    if (const MediaItem *item = std::as_const(m_project).item(m_source))
+        seekSource(source_rate(*item, *active()).seconds(frame), sound);
+}
+
+bool Editor::goToSource(const QString &text)
+{
+    const MediaItem *item = std::as_const(m_project).item(m_source);
+    const qint64 frame = item ? parse_timecode(text, source_rate(*item, *active()), sourceFrame()) : -1;
+    if (frame < 0)
+        return false;
+    seekSourceFrame(frame, true);
+    return true;
 }
 
 void Editor::openSource(const QString &media)
@@ -1190,20 +1283,41 @@ void Editor::stepSource(int frames)
 
 void Editor::markSource(const QString &what)
 {
-    const MediaItem *of = std::as_const(m_project).item(m_source);
+    markMedia(m_source, what, m_sourceTime);
+}
+
+void Editor::setPoster(const QString &media, double seconds)
+{
+    change(tr("Picture in the project"), [&](Project &project, Sequence &) {
+        if (MediaItem *item = project.item(media)) {
+            if (seconds < 0)
+                item->settings.remove(QStringLiteral("poster"));
+            else
+                item->settings.insert(QStringLiteral("poster"), QString::number(seconds, 'f', 3));
+        }
+    });
+}
+
+void Editor::markMedia(const QString &media, const QString &what, double seconds)
+{
+    const MediaItem *of = std::as_const(m_project).item(media);
     if (!of)
         return;
     const double frame = of->fps > 0 ? 1.0 / of->fps : active()->rate.seconds(1);
     change(tr("In and out"), [&](Project &project, Sequence &) {
-        MediaItem *item = project.item(m_source);
+        MediaItem *item = project.item(media);
         if (what == QLatin1String("clear")) {
             item->in = item->out = -1;
+        } else if (what == QLatin1String("clearIn")) {
+            item->in = -1;
+        } else if (what == QLatin1String("clearOut")) {
+            item->out = -1;
         } else if (what == QLatin1String("in")) {
-            item->in = m_sourceTime;
+            item->in = seconds;
             if (item->out >= 0 && item->out <= item->in)
                 item->out = -1;
         } else {
-            item->out = m_sourceTime + frame;
+            item->out = seconds + frame;
             if (item->in >= item->out)
                 item->in = -1;
         }
@@ -1231,7 +1345,24 @@ void Editor::toggleSource()
 
 /* ---- small pictures ---- */
 
-QImage Editor::thumbnail(const QString &media, double seconds, int height)
+QImage Editor::scrub(const QString &media, double seconds, int height)
+{
+    const QString key = QStringLiteral("%1 %2 %3 %4").arg(media).arg(qRound64(seconds * 10)).arg(height).arg(QString());
+    if (const auto found = m_thumbnails.constFind(key); found != m_thumbnails.constEnd())
+        return *found;
+    if (!m_scrubbing.isEmpty()) {
+        m_scrub = Scrub{media, seconds, height};
+        return {};
+    }
+    m_scrubbing = key;
+    m_scrub.reset();
+    const QImage image = thumbnail(media, seconds, height, true);
+    if (!image.isNull() || !m_thumbnailsAsked.contains(key))
+        m_scrubbing.clear();
+    return image;
+}
+
+QImage Editor::thumbnail(const QString &media, double seconds, int height, bool soon)
 {
     const MediaItem *item = std::as_const(m_project).item(media);
     if (!item || !item->video || item->kind == MediaKind::Adjustment)
@@ -1245,7 +1376,8 @@ QImage Editor::thumbnail(const QString &media, double seconds, int height)
         return *found;
     if (m_thumbnailsAsked.contains(key))
         return {};
-    m_thumbnailsAsked.insert(key);
+    const qint64 serial = ++m_thumbnailSerial;
+    m_thumbnailsAsked.insert(key, serial);
     const bool sized = item->width > 0 && item->height > 0;
     const double aspect = sized ? double(item->width) / item->height : double(active()->width) / active()->height;
     Shot shot;
@@ -1256,16 +1388,67 @@ QImage Editor::thumbnail(const QString &media, double seconds, int height)
     shot.height = height;
     shot.width = std::clamp(int(std::lround(height * aspect)), 8, height * 4);
     QPointer<Editor> self(this);
-    m_player->still(shot, [self, key](QImage image) {
-        QMetaObject::invokeMethod(qApp, [self, key, image] {
+    const auto came = [self, key, serial](QImage image) {
+        QMetaObject::invokeMethod(qApp, [self, key, serial, image] {
             if (!self)
                 return;
-            if (self->m_thumbnails.size() > 3000) {
+            if (self->m_thumbnailBytes > (qint64(256) << 20)) {
                 self->m_thumbnails.clear();
                 self->m_thumbnailsAsked.clear();
+                self->m_thumbnailBytes = 0;
             }
-            self->m_thumbnails.insert(key, image);
+            /* Asked again since then: that one is of how it is now. */
+            if (self->m_thumbnailsAsked.value(key) == serial) {
+                self->m_thumbnails.insert(key, image);
+                self->m_thumbnailBytes += image.sizeInBytes();
+            }
+            if (key == self->m_scrubbing) {
+                self->m_scrubbing.clear();
+                if (const auto next = std::exchange(self->m_scrub, std::nullopt))
+                    self->scrub(next->media, next->seconds, next->height);
+            }
             emit self->drawn();
+        }, Qt::QueuedConnection);
+    };
+    if (item->kind != MediaKind::File) {
+        m_player->still(shot, came, soon);
+        return {};
+    }
+    /* A video's is on the disk once it has been drawn. */
+    QMap<QString, QString> looks = item->settings;
+    for (const char *other : {"proxy", "channels", "poster"})
+        looks.remove(QLatin1String(other));
+    QThreadPool::globalInstance()->start([self, came, shot = std::move(shot), key, serial, soon, looks, path = item->path,
+                                          folder = m_cacheFolder]() mutable {
+        const QFileInfo info(path);
+        QByteArray of;
+        QDataStream name(&of, QIODevice::WriteOnly);
+        name << info.absoluteFilePath() << info.size() << info.lastModified() << looks << qRound64(shot.seconds * 10) << shot.width << shot.height;
+        const QString file = AudioCache::pictureFile(folder, of);
+        if (const QImage kept(file); !kept.isNull()) {
+            came(kept);
+            return;
+        }
+        QMetaObject::invokeMethod(qApp, [self, came, shot = std::move(shot), key, serial, soon, file] {
+            if (!self || self->m_thumbnailsAsked.value(key) != serial)
+                return;
+            self->m_player->still(shot, [came, file](QImage image) {
+                came(image);
+                if (image.isNull())
+                    return;
+                QThreadPool::globalInstance()->start([image, file] {
+                    if (image.hasAlphaChannel()) { /* what is seen through is not for a JPEG */
+                        const QImage all = image.convertToFormat(QImage::Format_ARGB32);
+                        for (int y = 0; y < all.height(); ++y)
+                            for (int x = 0; x < all.width(); ++x)
+                                if (qAlpha(all.pixel(x, y)) != 255)
+                                    return;
+                    }
+                    QSaveFile out(file);
+                    if (out.open(QIODevice::WriteOnly) && image.convertToFormat(QImage::Format_RGB888).save(&out, "JPG", 88))
+                        out.commit();
+                });
+            }, soon);
         }, Qt::QueuedConnection);
     });
     return {};

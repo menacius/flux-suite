@@ -13,7 +13,7 @@ Rectangle {
     implicitHeight: 20
     radius: Theme.r(3)
     color: on ? tone : hover.hovered ? Theme.hover : Theme.button
-    Text { id: text; anchors.centerIn: parent; text: toggle.letter; color: toggle.on ? Theme.onAccent : Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; font.weight: Font.DemiBold }
+    Text { id: text; anchors.centerIn: parent; text: toggle.letter; color: toggle.on ? (Qt.colorEqual(toggle.tone, Theme.live) ? "#ffffff" : Theme.onAccent) : Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; font.weight: Font.DemiBold }
     HoverHandler { id: hover }
     TapHandler { onTapped: toggle.clicked() }
     ToolTip.visible: hover.hovered && tip !== ""

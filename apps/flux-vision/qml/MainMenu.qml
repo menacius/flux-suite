@@ -5,6 +5,7 @@ import QtQuick.Controls.Basic
 MenuBar {
     id: bar
     property var app
+    property DockManager docks
     readonly property bool some: Editor.selectedCount > 0
     background: null
     padding: 0
@@ -20,9 +21,9 @@ MenuBar {
 
     FluxMenu {
         title: qsTr("File")
-        Cmd { text: qsTr("New project"); iconName: "add"; keys: "Ctrl+Alt+N"; onTriggered: bar.app.leave(() => Editor.newProject()) }
-        Cmd { text: qsTr("New sequence…"); iconName: "playlist"; keys: "Ctrl+N"; onTriggered: bar.app.newSequence() }
-        Cmd { text: qsTr("Open project…"); iconName: "folder"; keys: "Ctrl+O"; onTriggered: bar.app.openProject() }
+        Cmd { command: "newProject" }
+        Cmd { command: "newSequence" }
+        Cmd { command: "openProject" }
         FluxMenu {
             title: qsTr("Open recent")
             iconName: "clock"
@@ -33,74 +34,145 @@ MenuBar {
             }
         }
         FluxMenuSeparator {}
-        Cmd { text: qsTr("Save"); iconName: "database"; keys: "Ctrl+S"; onTriggered: Editor.save() }
-        Cmd { text: qsTr("Save as…"); keys: "Ctrl+Shift+S"; onTriggered: bar.app.saveAs() }
+        Cmd { command: "save" }
+        Cmd { command: "saveAs" }
         FluxMenuSeparator {}
-        Cmd { text: qsTr("Import…"); iconName: "file-import"; keys: "Ctrl+I"; onTriggered: bar.app.importFiles() }
-        Cmd { text: qsTr("Save this picture…"); iconName: "photo"; keys: "Ctrl+Shift+E"; onTriggered: bar.app.saveFrame() }
-        Cmd { text: qsTr("Export with Flux Encoder…"); iconName: "encode"; keys: "Ctrl+M"; onTriggered: Editor.exportSequence() }
+        Cmd { command: "import" }
+        Cmd { command: "saveFrame" }
+        Cmd { command: "export" }
+        Cmd { command: "exportXml" }
+        Cmd { command: "collect" }
         FluxMenuSeparator {}
-        Cmd { text: qsTr("Settings…"); iconName: "settings"; onTriggered: bar.app.openSettings("general") }
-        Cmd { text: qsTr("Plugins…"); iconName: "plugin"; onTriggered: bar.app.openSettings("plugins") }
+        Cmd { command: "settings" }
+        FluxMenuItem { text: qsTr("Plugins…"); iconName: "plugin"; onTriggered: bar.app.openSettings("plugins") }
         FluxMenuSeparator {}
-        Cmd { text: qsTr("Exit"); onTriggered: bar.app.close() }
+        FluxMenuItem { text: qsTr("Exit"); onTriggered: bar.app.close() }
     }
     FluxMenu {
         title: qsTr("Edit")
-        Cmd { text: Editor.undoText ? qsTr("Undo: %1").arg(Editor.undoText) : qsTr("Undo"); iconName: "undo"; keys: "Ctrl+Z"; enabled: Editor.undoText !== ""; onTriggered: Editor.undo() }
-        Cmd { text: Editor.redoText ? qsTr("Redo: %1").arg(Editor.redoText) : qsTr("Redo"); iconName: "redo"; keys: "Ctrl+Shift+Z"; enabled: Editor.redoText !== ""; onTriggered: Editor.redo() }
+        Cmd { command: "undo"; text: Editor.undoText ? qsTr("Undo: %1").arg(Editor.undoText) : qsTr("Undo"); enabled: Editor.undoText !== "" }
+        Cmd { command: "redo"; text: Editor.redoText ? qsTr("Redo: %1").arg(Editor.redoText) : qsTr("Redo"); enabled: Editor.redoText !== "" }
         FluxMenuSeparator {}
-        Cmd { text: qsTr("Cut"); iconName: "scissors"; keys: "Ctrl+X"; enabled: bar.some; onTriggered: Editor.copy(true) }
-        Cmd { text: qsTr("Copy"); iconName: "copy"; keys: "Ctrl+C"; enabled: bar.some; onTriggered: Editor.copy(false) }
-        Cmd { text: qsTr("Paste"); iconName: "clipboard"; keys: "Ctrl+V"; enabled: Editor.canPaste; onTriggered: Editor.paste(false) }
-        Cmd { text: qsTr("Paste and move the rest"); keys: "Ctrl+Shift+V"; enabled: Editor.canPaste; onTriggered: Editor.paste(true) }
-        Cmd { text: qsTr("Paste effects and values"); keys: "Ctrl+Alt+V"; enabled: Editor.canPaste && bar.some; onTriggered: Editor.pasteAttributes() }
+        Cmd { command: "cut"; enabled: bar.some }
+        Cmd { command: "copy"; enabled: bar.some }
+        Cmd { command: "paste"; enabled: Editor.canPaste }
+        Cmd { command: "pasteInsert"; enabled: Editor.canPaste }
         FluxMenuSeparator {}
-        Cmd { text: qsTr("Remove"); iconName: "remove"; keys: qsTr("Delete"); onTriggered: Editor.removeSelected(false) }
-        Cmd { text: qsTr("Remove and close the gap"); keys: qsTr("Shift+Delete"); onTriggered: Editor.removeSelected(true) }
+        Cmd { command: "copyAttributes"; enabled: bar.some && !!Editor.clip.id && !Editor.clip.transition }
+        Cmd { command: "pasteAttributes"; enabled: Editor.canPasteAttributes && bar.some }
         FluxMenuSeparator {}
-        Cmd { text: qsTr("Select all"); iconName: "select-all"; keys: "Ctrl+A"; onTriggered: Editor.selectAll() }
-        Cmd { text: qsTr("Select nothing"); keys: "Ctrl+Shift+A"; onTriggered: Editor.selectAll("none") }
-        Cmd { text: qsTr("Select from the playhead on"); onTriggered: Editor.selectAll("forward") }
+        Cmd { command: "remove" }
+        Cmd { command: "rippleRemove" }
+        FluxMenuSeparator {}
+        Cmd { command: "selectAll" }
+        Cmd { command: "selectNone" }
+        Cmd { command: "selectForward" }
+        Cmd { command: "selectBack" }
+        Cmd { command: "selectHere" }
+        Cmd { command: "selectLabel"; enabled: bar.some }
+        FluxMenuSeparator {}
+        Cmd { command: "find" }
     }
     ClipMenu { app: bar.app }
     FluxMenu {
         title: qsTr("Sequence")
-        Cmd { text: qsTr("Sequence settings…"); iconName: "settings"; onTriggered: bar.app.sequenceSettings() }
+        Cmd { command: "sequenceSettings" }
+        Cmd { command: "duplicateSequence" }
+        Cmd { command: "reframe" }
         FluxMenuSeparator {}
-        Cmd { text: qsTr("Cut at the playhead"); iconName: "scissors"; keys: "Ctrl+K"; onTriggered: Editor.razorHere(false) }
-        Cmd { text: qsTr("Cut all tracks at the playhead"); keys: "Ctrl+Shift+K"; onTriggered: Editor.razorHere(true) }
-        Cmd { text: qsTr("Trim the start to the playhead"); keys: "Q"; onTriggered: Editor.trimHere(true, true) }
-        Cmd { text: qsTr("Trim the end to the playhead"); keys: "W"; onTriggered: Editor.trimHere(false, true) }
-        Cmd { text: qsTr("Lift from in to out"); keys: ";"; onTriggered: Editor.lift(false) }
-        Cmd { text: qsTr("Extract from in to out"); keys: "'"; onTriggered: Editor.lift(true) }
+        Cmd { command: "razor" }
+        Cmd { command: "razorAll" }
+        Cmd { command: "trimStart" }
+        Cmd { command: "trimEnd" }
+        Cmd { command: "extendEdit" }
+        Cmd { command: "lift" }
+        Cmd { command: "extract" }
+        Cmd { command: "joinThrough" }
+        FluxMenu {
+            title: qsTr("Gaps")
+            Cmd { command: "closeGap" }
+            Cmd { command: "closeGaps" }
+            Cmd { command: "nextGap" }
+            Cmd { command: "previousGap" }
+        }
         FluxMenuSeparator {}
-        Cmd { text: qsTr("Default video transition"); iconName: "transition"; keys: "Ctrl+D"; onTriggered: Editor.addTransition("", false) }
-        Cmd { text: qsTr("Default audio transition"); keys: "Ctrl+Shift+D"; onTriggered: Editor.addTransition("", true) }
+        Cmd { command: "videoTransition" }
+        Cmd { command: "audioTransition" }
+        Cmd { command: "transitionsBetween"; enabled: Editor.selectedCount > 1 }
         FluxMenuSeparator {}
-        Cmd { text: qsTr("Automatic cameras…"); iconName: "arrows-shuffle"; onTriggered: bar.app.autoCameras() }
-        Cmd { text: qsTr("Automatic montage…"); iconName: "scissors"; onTriggered: bar.app.montage([]) }
-        Cmd { text: qsTr("Remove silence…"); iconName: "volume-muted"; onTriggered: bar.app.silence() }
-        Cmd { text: qsTr("Markers on the beat"); iconName: "star"; onTriggered: Editor.markBeats() }
+        FluxMenu {
+            title: qsTr("Captions"); iconName: "teleprompter"
+            Cmd { command: "addCaption" }
+            Cmd { command: "splitCaption" }
+            Cmd { command: "showCaptions"; iconName: Editor.captionsShown ? "check" : "none" }
+            FluxMenuSeparator {}
+            Cmd { command: "importCaptions" }
+            Cmd { command: "exportCaptions"; enabled: Editor.captions.length > 0 }
+        }
+        Cmd { command: "record"; text: Editor.recording ? qsTr("Stop recording") : qsTr("Record a voice over") }
         FluxMenuSeparator {}
-        Cmd { text: qsTr("Add a video track"); iconName: "add"; onTriggered: Editor.addTrack(true) }
-        Cmd { text: qsTr("Add an audio track"); iconName: "add"; onTriggered: Editor.addTrack(false) }
+        Cmd { command: "autoCameras" }
+        Cmd { command: "montage" }
+        Cmd { command: "silence" }
+        Cmd { command: "beats" }
+        FluxMenuSeparator {}
+        Cmd { command: "addVideoTrack" }
+        Cmd { command: "addAudioTrack" }
     }
     FluxMenu {
         title: qsTr("Marker")
-        Cmd { text: qsTr("Mark in"); iconName: "mark-in"; keys: "I"; onTriggered: Editor.mark("in") }
-        Cmd { text: qsTr("Mark out"); iconName: "mark-out"; keys: "O"; onTriggered: Editor.mark("out") }
-        Cmd { text: qsTr("Mark the clip"); keys: "X"; onTriggered: Editor.mark("clip") }
-        Cmd { text: qsTr("Clear in and out"); keys: "Ctrl+Shift+X"; onTriggered: Editor.mark("clear") }
+        Cmd { command: "markIn" }
+        Cmd { command: "markOut" }
+        Cmd { command: "markClip" }
+        Cmd { command: "clearMarks" }
+        Cmd { command: "clearIn" }
+        Cmd { command: "clearOut" }
+        Cmd { command: "goIn" }
+        Cmd { command: "goOut" }
         FluxMenuSeparator {}
-        Cmd { text: qsTr("Add a marker"); iconName: "star"; keys: "M"; onTriggered: Editor.addMarker() }
-        Cmd { text: qsTr("Next marker"); iconName: "next"; keys: "Shift+M"; onTriggered: Editor.goMarker(1) }
-        Cmd { text: qsTr("Previous marker"); iconName: "previous"; keys: "Ctrl+Shift+M"; onTriggered: Editor.goMarker(-1) }
-        Cmd { text: qsTr("Remove all markers"); iconName: "remove"; onTriggered: Editor.removeMarker(0) }
+        Cmd { command: "addMarker" }
+        Cmd { command: "nextMarker" }
+        Cmd { command: "previousMarker" }
+        FluxMenuSeparator {}
+        Cmd { command: "chapters" }
+        Cmd { command: "exportMarkers" }
+        Cmd { command: "clearMarkers" }
+    }
+    FluxMenu {
+        title: qsTr("View")
+        Cmd { command: "zoomIn" }
+        Cmd { command: "zoomOut" }
+        Cmd { command: "zoomFit" }
+        FluxMenuSeparator {}
+        Cmd { command: "snap"; iconName: Editor.snapping ? "check" : "none" }
+        Cmd { command: "linking"; iconName: Editor.linking ? "check" : "none" }
+        Cmd { command: "multicamView"; iconName: Editor.multicamView ? "check" : "none" }
+        Cmd { command: "proxies"; iconName: Editor.proxies ? "check" : "none" }
+        FluxMenuSeparator {}
+        Cmd { command: "matchFrame" }
+        Cmd { command: "reverseMatch"; enabled: !!Editor.source.id }
+        FluxMenuSeparator {}
+        Cmd { command: "keepReference" }
+        Cmd { command: "compare"; enabled: Editor.hasReference }
+    }
+    FluxMenu {
+        title: qsTr("Window")
+        Repeater {
+            model: bar.docks ? Object.keys(bar.docks.dockNames) : []
+            delegate: FluxMenuItem {
+                required property string modelData
+                readonly property bool shown: bar.docks && (bar.docks.revision, !bar.docks.isHidden(modelData))
+                text: bar.docks.dockNames[modelData]
+                iconName: shown ? "check" : bar.docks.dockIcons[modelData]
+                onTriggered: bar.docks.setHidden(modelData, shown)
+            }
+        }
+        FluxMenuSeparator {}
+        FluxMenuItem { text: qsTr("Reset to the default layout"); iconName: "refresh"; onTriggered: bar.docks.resetLayout() }
     }
     FluxMenu {
         title: qsTr("Help")
-        Cmd { text: qsTr("Keys…"); iconName: "keyboard"; keys: "F1"; onTriggered: bar.app.openSettings("keys") }
-        Cmd { text: qsTr("About Flux Vision"); iconName: "star"; onTriggered: bar.app.openSettings("about") }
+        Cmd { command: "help" }
+        FluxMenuItem { text: qsTr("About Flux Vision"); iconName: "star"; onTriggered: bar.app.openSettings("about") }
     }
 }

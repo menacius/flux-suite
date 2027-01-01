@@ -143,6 +143,10 @@ double Param::at(double time) const
     double t = (time - a.time) / (b.time - a.time);
     if (a.ease == Ease::Smooth)
         t = t * t * (3.0 - 2.0 * t);
+    else if (a.ease == Ease::Start)
+        t = t * t;
+    else if (a.ease == Ease::End)
+        t = t * (2.0 - t);
     return a.value + (b.value - a.value) * t;
 }
 
@@ -179,6 +183,38 @@ bool Param::removeKey(double time)
     return false;
 }
 
+ChannelMap channel_map(const QString &text)
+{
+    ChannelMap map;
+    const QStringList sides = text.split(QLatin1Char(';'));
+    if (sides.size() != 2)
+        return map;
+    map.set = true;
+    for (int side = 0; side < 2; ++side)
+        for (const QString &one : sides[side].split(QLatin1Char('+'), Qt::SkipEmptyParts)) {
+            const QStringList parts = one.split(QLatin1Char('.'));
+            bool a = false, b = false;
+            const ChannelRef ref{parts.value(0).toInt(&a), parts.value(1).toInt(&b)};
+            if (a && b && ref.stream >= 0 && ref.channel >= 0 && !map.sides[side].contains(ref))
+                map.sides[side].append(ref);
+        }
+    return map;
+}
+
+QString channel_text(const ChannelMap &map)
+{
+    if (!map.set)
+        return {};
+    QStringList sides;
+    for (const QList<ChannelRef> &side : map.sides) {
+        QStringList list;
+        for (const ChannelRef &ref : side)
+            list << QStringLiteral("%1.%2").arg(ref.stream).arg(ref.channel);
+        sides << list.join(QLatin1Char('+'));
+    }
+    return sides.join(QLatin1Char(';'));
+}
+
 double clip_param_default(const QString &name)
 {
     return name == QLatin1String("scale") || name == QLatin1String("scale_x") || name == QLatin1String("opacity")
@@ -198,7 +234,7 @@ double Clip::param(const QString &name, double time) const
 
 namespace {
 constexpr const char *kMediaKinds[] = {"file",     "image",    "color", "bars",       "adjustment",
-                                       "sequence", "multicam", "title", "virtual_set"};
+                                       "sequence", "multicam", "title", "virtual_set", "text"};
 }
 
 const char *media_kind_id(MediaKind kind) { return kMediaKinds[int(kind)]; }
@@ -333,6 +369,14 @@ Sequence *Project::sequence(const QString &id)
     return nullptr;
 }
 
+const Caption *Sequence::captionAt(qint64 frame) const
+{
+    for (const Caption &caption : captions)
+        if (frame >= caption.start && frame < caption.end())
+            return &caption;
+    return nullptr;
+}
+
 bool Project::nests(const QString &outer, const QString &inner) const
 {
     QSet<QString> seen;
@@ -393,7 +437,7 @@ Param param_of(const QJsonValue &value)
     p.value = o.value(s("v")).toDouble();
     for (const QJsonValue &k : o.value(s("k")).toArray()) {
         const QJsonArray a = k.toArray();
-        p.keys.append(Key{a.at(0).toDouble(), a.at(1).toDouble(), Ease(std::clamp(a.at(2).toInt(), 0, 2))});
+        p.keys.append(Key{a.at(0).toDouble(), a.at(1).toDouble(), Ease(std::clamp(a.at(2).toInt(), 0, 4))});
     }
     std::stable_sort(p.keys.begin(), p.keys.end(), [](const Key &a, const Key &b) { return a.time < b.time; });
     return p;
@@ -493,7 +537,7 @@ Clip clip_of(const QJsonObject &o)
     c.start = std::max<qint64>(0, o.value(s("start")).toInteger());
     c.length = std::max<qint64>(1, o.value(s("length")).toInteger());
     c.in = o.value(s("in")).toDouble();
-    c.speed = std::clamp(o.value(s("speed")).toDouble(1), 0.01, 100.0);
+    c.speed = std::clamp(o.value(s("speed")).toDouble(1), 1e-6, 100.0); /* a frozen picture is that slow */
     c.reverse = o.value(s("reverse")).toBool();
     c.enabled = o.value(s("enabled")).toBool(true);
     c.link = o.value(s("link")).toInteger();
@@ -553,10 +597,19 @@ QJsonObject Project::toJson(const QString &folder) const
         for (const Marker &m : q.markers)
             marks.append(QJsonObject{{s("id"), m.id}, {s("frame"), m.frame}, {s("length"), m.length},
                                      {s("name"), m.name}, {s("comment"), m.comment}, {s("color"), m.color}});
-        all.append(QJsonObject{{s("id"), q.id},           {s("name"), q.name},       {s("width"), q.width},
+        QJsonArray words;
+        for (const Caption &c : q.captions)
+            words.append(QJsonObject{{s("id"), c.id}, {s("start"), c.start}, {s("length"), c.length}, {s("text"), c.text}});
+        QJsonObject one{{s("id"), q.id},           {s("name"), q.name},       {s("width"), q.width},
                                {s("height"), q.height},   {s("rateNum"), q.rate.num}, {s("rateDen"), q.rate.den},
                                {s("tracks"), rows},       {s("markers"), marks},     {s("in"), q.in},
-                               {s("out"), q.out},         {s("volume"), q.volume},   {s("effects"), to_json(q.effects)}});
+                               {s("out"), q.out},         {s("volume"), q.volume},   {s("effects"), to_json(q.effects)}};
+        if (!words.isEmpty() || !q.captionLook.isEmpty() || !q.captionsShown) {
+            one.insert(s("captions"), words);
+            one.insert(s("captionLook"), to_json(q.captionLook));
+            one.insert(s("captionsShown"), q.captionsShown);
+        }
+        all.append(one);
     }
     return QJsonObject{{s("application"), s("flux-vision")},
                        {s("format"), kFormat},
@@ -633,6 +686,13 @@ bool Project::fromJson(const QJsonObject &json, Project &project, QString *error
         q.out = o.value(s("out")).toInteger(-1);
         q.volume = o.value(s("volume")).toDouble();
         q.effects = effects_of(o.value(s("effects")));
+        q.captionLook = texts_of(o.value(s("captionLook")));
+        q.captionsShown = o.value(s("captionsShown")).toBool(true);
+        for (const QJsonValue &c : o.value(s("captions")).toArray()) {
+            const QJsonObject x = c.toObject();
+            q.captions.append(Caption{x.value(s("id")).toInteger(), std::max<qint64>(0, x.value(s("start")).toInteger()),
+                                      std::max<qint64>(1, x.value(s("length")).toInteger()), x.value(s("text")).toString()});
+        }
         for (const QJsonValue &r : o.value(s("tracks")).toArray()) {
             const QJsonObject x = r.toObject();
             Track t;
@@ -678,6 +738,9 @@ bool Project::fromJson(const QJsonObject &json, Project &project, QString *error
         }
         p.sequences.append(q);
     }
+    for (Sequence &q : p.sequences)
+        for (Caption &c : q.captions)
+            p.nextId = std::max(p.nextId, c.id + 1);
     /* Ids that a hand-edited file has twice would find the wrong clip. */
     QSet<qint64> used;
     const auto unique = [&](qint64 &id) {

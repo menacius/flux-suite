@@ -75,8 +75,8 @@ Item {
                     spacing: 6
                     Text { visible: row.modelData.folder; width: 10; text: row.modelData.open ? "▾" : "▸"; color: Theme.muted; font.pixelSize: Theme.fontSize }
                     FluxIcon { name: row.modelData.icon; size: 15; color: Theme.muted; anchors.verticalCenter: parent.verticalCenter }
-                    Label { text: row.modelData.title; font.weight: row.modelData.depth === 0 ? Font.DemiBold : Font.Normal }
-                    Label { visible: row.modelData.folder; text: row.modelData.count || ""; color: Theme.disabled }
+                    VisionLabel { text: row.modelData.title; font.weight: row.modelData.depth === 0 ? Font.DemiBold : Font.Normal }
+                    VisionLabel { visible: row.modelData.folder; text: row.modelData.count || ""; color: Theme.disabled }
                 }
                 Item { id: ghost }
                 Drag.active: mouse.drag.active

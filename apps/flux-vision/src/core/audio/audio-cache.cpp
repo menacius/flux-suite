@@ -7,10 +7,12 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <optional>
 
 namespace flux::vision {
 
@@ -25,16 +27,109 @@ struct Header {
 static_assert(sizeof(Header) == 64);
 constexpr char kMagic[8] = {'F', 'V', 'S', 'N', 'D', '0', '1', 0};
 
+/* The names given here (pictures too) and by TitleSounds, whole or half made: the folder may
+ * be one the user chose, with other things in it. */
+QFileInfoList files_in(const QString &folder, bool titles, bool parts)
+{
+    static const QRegularExpression sound(QStringLiteral("^([0-9a-f]{40}\\.fvsnd|thumb-[0-9a-f]{40}\\.jpg)$"));
+    static const QRegularExpression title(QStringLiteral("^title-[0-9a-f]{40}\\.wav$"));
+    static const QRegularExpression part(
+        QStringLiteral("^([0-9a-f]{40}\\.fvsnd\\.part[0-9a-f]+|title-[0-9a-f]{40}\\.wav\\.part)$"));
+    QFileInfoList found;
+    for (const QFileInfo &file : QDir(folder).entryInfoList(QDir::Files))
+        if (sound.match(file.fileName()).hasMatch() || (titles && title.match(file.fileName()).hasMatch()) ||
+            (parts && part.match(file.fileName()).hasMatch()))
+            found << file;
+    return found;
+}
+
+struct Part {
+    QString path;
+    int stream = -1, pair = 0; /* stream below 0: the main one, as stereo */
+};
+Part part_of(const QString &key)
+{
+    const qsizetype bar = key.indexOf(QLatin1Char('|')); /* no file can have it in its name */
+    if (bar < 0)
+        return {key};
+    const QStringList numbers = key.mid(bar + 1).split(QLatin1Char('.'));
+    return {key.left(bar), numbers.value(0).toInt(), numbers.value(1).toInt()};
+}
+int stream_of(const AVFormatContext *format, int sound)
+{
+    for (unsigned i = 0; i < format->nb_streams; ++i)
+        if (format->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO && sound-- == 0)
+            return int(i);
+    return -1;
+}
+/* Two channels that are all of the main sound are what is kept for the file. */
+QString whole_of(const QString &key)
+{
+    const Part part = part_of(key);
+    if (part.stream < 0 || part.pair)
+        return key;
+    const FormatPtr format = open_input(part.path, nullptr);
+    if (!format)
+        return key;
+    const int main = av_find_best_stream(format.get(), AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+    return main >= 0 && main == stream_of(format.get(), part.stream) && format->streams[main]->codecpar->ch_layout.nb_channels == 2
+               ? part.path : key;
+}
+
 } // namespace
 
+/* What is read of a sound that is still being made: from the half made file,
+ * through a handle of its own, until the whole one takes its place. */
+struct Sound::Live {
+    std::mutex mutex;
+    QFile file;
+    std::int64_t frames = 0;
+    std::vector<Peak> peaks;
+    SoundPtr whole;
+};
+
+Sound::Sound() = default;
 Sound::~Sound() = default;
+
+bool Sound::range(std::int64_t from, std::int64_t to, std::int64_t step, int low[2], int high[2]) const
+{
+    const auto look = [&](const Peak *peaks, std::int64_t count) {
+        for (std::int64_t i = std::max<std::int64_t>(0, from); i < std::min(count, to); i += step)
+            for (int c = 0; c < 2; ++c) {
+                low[c] = std::min(low[c], int(peaks[i].low[c]));
+                high[c] = std::max(high[c], int(peaks[i].high[c]));
+            }
+        return from < count;
+    };
+    if (!m_live)
+        return look(m_peaks, m_peakCount);
+    std::lock_guard lock(m_live->mutex);
+    return m_live->whole ? m_live->whole->range(from, to, step, low, high)
+                         : look(m_live->peaks.data(), std::int64_t(m_live->peaks.size()));
+}
 
 void Sound::read(std::int64_t from, std::int64_t count, float *out) const
 {
+    std::unique_lock<std::mutex> lock;
+    std::int64_t frames = m_frames;
+    if (m_live) {
+        lock = std::unique_lock(m_live->mutex);
+        if (const SoundPtr whole = m_live->whole) {
+            lock.unlock();
+            whole->read(from, count, out);
+            return;
+        }
+        frames = m_live->file.isOpen() ? m_live->frames : 0;
+    }
     const std::int64_t begin = std::clamp<std::int64_t>(-from, 0, count);
-    const std::int64_t end = std::clamp<std::int64_t>(m_frames - from, begin, count);
+    const std::int64_t end = std::clamp<std::int64_t>(frames - from, begin, count);
     std::memset(out, 0, std::size_t(begin) * 2 * sizeof(float));
-    if (end > begin)
+    if (m_live && end > begin) {
+        const qint64 bytes = (end - begin) * 8;
+        char *to = reinterpret_cast<char *>(out + begin * 2);
+        const qint64 got = m_live->file.seek(qint64(sizeof(Header)) + (from + begin) * 8) ? std::max<qint64>(0, m_live->file.read(to, bytes)) : 0;
+        std::memset(to + got, 0, std::size_t(bytes - got));
+    } else if (end > begin)
         std::memcpy(out + begin * 2, m_samples + (from + begin) * 2, std::size_t(end - begin) * 2 * sizeof(float));
     std::memset(out + end * 2, 0, std::size_t(count - end) * 2 * sizeof(float));
 }
@@ -58,21 +153,28 @@ AudioCache::~AudioCache()
         thread.join();
 }
 
-QString AudioCache::fileOf(const QString &path) const
+QString AudioCache::fileOf(const QString &key) const
 {
-    const QFileInfo info(path);
+    const Part part = part_of(key);
+    const QFileInfo info(part.path);
     QCryptographicHash hash(QCryptographicHash::Sha1);
     hash.addData(QStringLiteral("%1|%2|%3")
                      .arg(info.absoluteFilePath().toLower())
                      .arg(info.size())
                      .arg(info.lastModified().toMSecsSinceEpoch())
                      .toUtf8());
-    return m_folder + QLatin1Char('/') + QString::fromLatin1(hash.result().toHex()) + QStringLiteral(".fvsnd");
+    if (part.stream >= 0)
+        hash.addData(QStringLiteral("|%1.%2").arg(part.stream).arg(part.pair).toUtf8());
+    return folder() + QLatin1Char('/') + QString::fromLatin1(hash.result().toHex()) + QStringLiteral(".fvsnd");
 }
 
 SoundPtr AudioCache::open(const QString &name) const
 {
-    auto sound = std::make_shared<Sound>();
+    /* When it was last used, for what goes first: Windows does not always
+     * keep the time of the last reading. */
+    if (QFile used(name); used.open(QIODevice::ReadWrite | QIODevice::ExistingOnly))
+        used.setFileTime(QDateTime::currentDateTime(), QFileDevice::FileModificationTime);
+    const std::shared_ptr<Sound> sound(new Sound);
     sound->m_file = std::make_unique<QFile>(name);
     if (!sound->m_file->open(QIODevice::ReadOnly) || sound->m_file->size() < qint64(sizeof(Header)))
         return {};
@@ -92,13 +194,16 @@ SoundPtr AudioCache::open(const QString &name) const
     return sound;
 }
 
-SoundPtr AudioCache::get(const QString &path)
+SoundPtr AudioCache::get(const QString &path, bool soon)
 {
     std::lock_guard lock(m_mutex);
     const auto [at, fresh] = m_items.try_emplace(path);
     if (fresh) {
-        m_queue.push_back(path);
+        m_queue.insert(soon ? m_queue.begin() : m_queue.end(), path);
         m_wake.notify_one();
+    } else if (soon && !at->second.done) {
+        if (const auto found = std::find(m_queue.begin(), m_queue.end(), path); found != m_queue.end())
+            std::rotate(m_queue.begin(), found, found + 1);
     }
     return at->second.sound;
 }
@@ -107,10 +212,12 @@ SoundPtr AudioCache::wait(const QString &path, QString *error)
 {
     get(path);
     std::unique_lock lock(m_mutex);
+    ++m_waiting;
     m_done.wait(lock, [&] {
         const auto found = m_items.find(path);
         return m_quit || found == m_items.end() || found->second.done;
     });
+    --m_waiting;
     const auto found = m_items.find(path);
     if (found == m_items.end())
         return {};
@@ -119,11 +226,23 @@ SoundPtr AudioCache::wait(const QString &path, QString *error)
     return found->second.sound;
 }
 
+QString AudioCache::folder() const
+{
+    std::lock_guard lock(m_mutex);
+    return m_folder;
+}
+
+void AudioCache::setFolder(const QString &folder)
+{
+    QDir().mkpath(folder);
+    std::lock_guard lock(m_mutex);
+    m_folder = folder;
+}
+
 void AudioCache::forget(const QString &path)
 {
     std::lock_guard lock(m_mutex);
-    if (const auto found = m_items.find(path); found != m_items.end() && found->second.done)
-        m_items.erase(found);
+    std::erase_if(m_items, [&](const auto &item) { return item.second.done && part_of(item.first).path == path; });
 }
 
 void AudioCache::setReady(std::function<void(const QString &)> ready)
@@ -132,20 +251,81 @@ void AudioCache::setReady(std::function<void(const QString &)> ready)
     m_ready = std::move(ready);
 }
 
-double AudioCache::progress(QString *name) const
+AudioCache::Reading AudioCache::reading() const
 {
     std::lock_guard lock(m_mutex);
-    if (name)
-        *name = m_name;
-    return m_making.empty() ? -1 : m_progress;
+    Reading now;
+    now.left = int(m_queue.size() + m_making.size());
+    for (const auto &[key, progress] : m_making) {
+        now.progress += progress;
+        now.name = QFileInfo(part_of(key).path).fileName();
+    }
+    return now;
 }
 
 void AudioCache::clean(int days)
 {
     const QDateTime before = QDateTime::currentDateTime().addDays(-days);
-    for (const QFileInfo &file : QDir(m_folder).entryInfoList({QStringLiteral("*.fvsnd")}, QDir::Files))
-        if (std::max(file.lastRead(), file.lastModified()) < before)
+    const QDateTime yesterday = QDateTime::currentDateTime().addDays(-1);
+    for (const QFileInfo &file : files_in(folder(), true, true)) {
+        const bool half = file.fileName().contains(QLatin1String(".part"));
+        if (std::max(file.lastRead(), file.lastModified()) < (half ? yesterday : before))
             QFile::remove(file.absoluteFilePath());
+    }
+}
+
+void AudioCache::setLimit(qint64 bytes, bool titles)
+{
+    m_limit = bytes;
+    if (bytes > 0)
+        trim(bytes, titles);
+}
+
+void AudioCache::clear() { trim(0, false); }
+
+void AudioCache::release()
+{
+    std::lock_guard lock(m_mutex);
+    if (m_waiting == 0)
+        std::erase_if(m_items, [](const auto &item) { return item.second.done; });
+}
+
+qint64 AudioCache::sizeOf(const QString &folder)
+{
+    qint64 sum = 0;
+    for (const QFileInfo &file : files_in(folder, true, true))
+        sum += file.size();
+    return sum;
+}
+
+QString AudioCache::pictureFile(const QString &folder, const QByteArray &of)
+{
+    return folder + QStringLiteral("/thumb-") +
+           QString::fromLatin1(QCryptographicHash::hash(of, QCryptographicHash::Sha1).toHex()) + QStringLiteral(".jpg");
+}
+
+void AudioCache::empty(const QString &folder)
+{
+    for (const QFileInfo &file : files_in(folder, true, true))
+        QFile::remove(file.absoluteFilePath());
+}
+
+void AudioCache::trim(qint64 limit, bool titles) const
+{
+    const QString folder = this->folder();
+    qint64 sum = sizeOf(folder);
+    if (sum <= limit)
+        return;
+    QFileInfoList files = files_in(folder, titles, false);
+    std::sort(files.begin(), files.end(),
+              [](const QFileInfo &a, const QFileInfo &b) { return a.lastModified() < b.lastModified(); });
+    for (const QFileInfo &file : files) {
+        if (sum <= limit)
+            break;
+        /* One that is open, here or in the renderer, cannot be deleted. */
+        if (QFile::remove(file.absoluteFilePath()))
+            sum -= file.size();
+    }
 }
 
 void AudioCache::run()
@@ -158,15 +338,16 @@ void AudioCache::run()
         }
         const QString path = m_queue.front();
         m_queue.erase(m_queue.begin());
-        m_making.insert(path);
-        m_name = QFileInfo(path).fileName();
-        m_progress = 0;
+        m_making[path] = 0;
         lock.unlock();
-        const QString file = fileOf(path);
+        const QString whole = whole_of(path), file = fileOf(whole);
         QString error;
         SoundPtr sound = QFile::exists(file) ? open(file) : nullptr;
-        if (!sound && make(path, file, error))
+        if (!sound && make(whole, file, path, error)) {
             sound = open(file);
+            if (const qint64 limit = m_limit; limit > 0)
+                trim(limit, false);
+        }
         lock.lock();
         m_making.erase(path);
         Item &item = m_items[path];
@@ -183,13 +364,17 @@ void AudioCache::run()
     }
 }
 
-bool AudioCache::make(const QString &path, const QString &name, QString &error)
+bool AudioCache::make(const QString &key, const QString &name, const QString &asked, QString &error)
 {
-    FormatPtr format = open_input(path, &error);
+    const Part wanted = part_of(key);
+    FormatPtr format = open_input(wanted.path, &error);
     if (!format)
         return false;
     const AVCodec *decoder = nullptr;
-    const int stream = av_find_best_stream(format.get(), AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0);
+    const int stream = wanted.stream < 0 ? av_find_best_stream(format.get(), AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0)
+                                         : stream_of(format.get(), wanted.stream);
+    if (wanted.stream >= 0 && stream >= 0)
+        decoder = avcodec_find_decoder(format->streams[stream]->codecpar->codec_id);
     if (stream < 0 || !decoder) {
         error = QStringLiteral("There is no sound in the file.");
         return false;
@@ -218,6 +403,21 @@ bool AudioCache::make(const QString &path, const QString &name, QString &error)
     std::memcpy(header.magic, kMagic, sizeof kMagic);
     file.write(reinterpret_cast<const char *>(&header), sizeof header);
 
+    /* What is there of it can be heard already. */
+    const std::shared_ptr<Sound> growing(new Sound);
+    growing->m_live = std::make_unique<Sound::Live>();
+    Sound::Live &live = *growing->m_live;
+    live.file.setFileName(part);
+    /* Nothing may hold the file when it gets its name, or goes. */
+    struct Closed {
+        Sound::Live &live;
+        ~Closed()
+        {
+            std::lock_guard lock(live.mutex);
+            live.file.close();
+        }
+    };
+
     std::vector<Sound::Peak> peaks;
     float low[2] = {}, high[2] = {};
     int inPeak = 0;
@@ -238,12 +438,28 @@ bool AudioCache::make(const QString &path, const QString &name, QString &error)
         }
         whole = whole && file.write(reinterpret_cast<const char *>(samples), count * 8) == count * 8;
         written += count;
+        /* A second at a time, and the first of it at once. */
+        if (written - live.frames < (live.frames ? kSampleRate : kSampleRate / 4) || !whole || !file.flush())
+            return;
+        const bool begins = !live.file.isOpen();
+        {
+            std::lock_guard lock(live.mutex);
+            if (begins && !live.file.open(QIODevice::ReadOnly | QIODevice::Unbuffered))
+                return;
+            live.peaks.insert(live.peaks.end(), peaks.begin() + std::ptrdiff_t(live.peaks.size()), peaks.end());
+            live.frames = written;
+        }
+        if (begins) {
+            std::lock_guard lock(m_mutex);
+            if (const auto item = m_items.find(asked); item != m_items.end() && !item->second.done)
+                item->second.sound = growing;
+        }
     };
 
     ResamplerPtr resampler;
     AVChannelLayout layout{}, stereo = AV_CHANNEL_LAYOUT_STEREO;
-    int rate = 0, sampleFormat = -1;
-    std::vector<float> out;
+    int rate = 0, sampleFormat = -1, channels = 2;
+    std::vector<float> out, both;
     std::int64_t skip = 0; /* what lies before the file's beginning */
     const auto convert = [&](const AVFrame *frame) {
         if (frame && (!resampler || rate != frame->sample_rate || sampleFormat != frame->format ||
@@ -257,8 +473,10 @@ bool AudioCache::make(const QString &path, const QString &name, QString &error)
                 av_channel_layout_default(&in, frame->ch_layout.nb_channels);
             else
                 av_channel_layout_copy(&in, &frame->ch_layout);
+            /* Chosen channels come out as they are, each by itself. */
+            channels = wanted.stream < 0 ? 2 : in.nb_channels;
             SwrContext *made = nullptr;
-            swr_alloc_set_opts2(&made, &stereo, AV_SAMPLE_FMT_FLT, kSampleRate, &in, AVSampleFormat(frame->format),
+            swr_alloc_set_opts2(&made, wanted.stream < 0 ? &stereo : &in, AV_SAMPLE_FMT_FLT, kSampleRate, &in, AVSampleFormat(frame->format),
                                 frame->sample_rate, 0, nullptr);
             av_channel_layout_uninit(&in);
             resampler.reset(made);
@@ -272,7 +490,7 @@ bool AudioCache::make(const QString &path, const QString &name, QString &error)
         const int room = int(swr_get_out_samples(resampler.get(), frame ? frame->nb_samples : 0));
         if (room <= 0)
             return;
-        out.resize(std::size_t(room) * 2);
+        out.resize(std::size_t(room) * std::size_t(channels));
         std::uint8_t *to = reinterpret_cast<std::uint8_t *>(out.data());
         const int got = swr_convert(resampler.get(), &to, room,
                                     frame ? const_cast<const std::uint8_t **>(frame->extended_data) : nullptr,
@@ -281,9 +499,19 @@ bool AudioCache::make(const QString &path, const QString &name, QString &error)
             return;
         const std::int64_t cut = std::min<std::int64_t>(skip, got);
         skip -= cut;
-        write(out.data() + cut * 2, got - cut);
+        if (wanted.stream < 0) {
+            write(out.data() + cut * 2, got - cut);
+            return;
+        }
+        both.assign(std::size_t(got) * 2, 0.0f);
+        for (int c = 0; c < 2; ++c)
+            if (const int from = wanted.pair * 2 + c; from < channels)
+                for (std::size_t i = 0; i < std::size_t(got); ++i)
+                    both[i * 2 + std::size_t(c)] = out[i * std::size_t(channels) + std::size_t(from)];
+        write(both.data() + cut * 2, got - cut);
     };
 
+    std::optional<Closed> closed(std::in_place, live);
     FramePtrAv frame(av_frame_alloc());
     PacketPtr packet(av_packet_alloc());
     bool first = true, draining = false;
@@ -294,6 +522,7 @@ bool AudioCache::make(const QString &path, const QString &name, QString &error)
             {
                 std::lock_guard lock(m_mutex);
                 if (m_quit) {
+                    closed.reset();
                     file.remove();
                     error = QStringLiteral("Stopped.");
                     return false;
@@ -333,7 +562,9 @@ bool AudioCache::make(const QString &path, const QString &name, QString &error)
             if (percent != last) {
                 last = percent;
                 std::lock_guard lock(m_mutex);
-                m_progress = std::clamp(percent / 100.0, 0.0, 1.0);
+                for (auto &[what, progress] : m_making)
+                    if (what == key || part_of(what).path == key)
+                        progress = std::clamp(percent / 100.0, 0.0, 1.0);
             }
         }
         convert(frame.get());
@@ -353,12 +584,16 @@ bool AudioCache::make(const QString &path, const QString &name, QString &error)
     if (!whole)
         error = file.errorString();
     file.close();
-    if (!whole || (!QFile::exists(name) && !file.rename(name))) {
-        QFile::remove(part);
-        return false;
+    closed.reset();
+    {
+        /* Whoever is listening waits these few moments, then has the whole. */
+        std::lock_guard lock(live.mutex);
+        whole = whole && (QFile::exists(name) || file.rename(name));
+        if (whole)
+            live.whole = open(name);
     }
     QFile::remove(part);
-    return true;
+    return whole;
 }
 
 } // namespace flux::vision

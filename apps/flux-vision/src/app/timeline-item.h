@@ -23,7 +23,7 @@ class TimelineItem : public QQuickPaintedItem {
     Q_PROPERTY(double playheadX READ playheadX NOTIFY playheadChanged)
     /* [{ id, y, height }] from the top, y without the scrolling. */
     Q_PROPERTY(QVariantList rows READ rows NOTIFY rowsChanged)
-    Q_PROPERTY(int rulerHeight READ rulerHeight CONSTANT)
+    Q_PROPERTY(int rulerHeight READ rulerHeight NOTIFY viewChanged) /* and the captions' band */
     /* What the pointer is doing, to say it beside it. */
     Q_PROPERTY(QString hint READ hint NOTIFY hintChanged)
     Q_PROPERTY(QPointF hintAt READ hintAt NOTIFY hintChanged)
@@ -43,7 +43,7 @@ public:
     double contentHeight() const { return m_height; }
     double playheadX() const;
     QVariantList rows() const;
-    int rulerHeight() const { return 28; }
+    int rulerHeight() const;
     QString hint() const { return m_hint; }
     QPointF hintAt() const { return m_hintAt; }
 
@@ -58,10 +58,11 @@ signals:
     void rowsChanged();
     void playheadChanged();
     void hintChanged();
-    /* what: "clip", "transition", "marker", "empty", "ruler". */
+    /* what: "clip", "transition", "marker", "caption", "empty", "ruler". */
     void menuRequested(const QString &what, qint64 id, double x, double y);
     void clipOpened(const QString &media, const QString &kind);
     void markerOpened(qint64 id);
+    void captionOpened(qint64 id);
 
 protected:
     void mousePressEvent(QMouseEvent *event) override;
@@ -85,14 +86,14 @@ private:
         bool video = true;
         double y = 0, height = 0;
     };
-    enum class Part { None, Ruler, Marker, Body, Start, End, Transition, TransitionStart, TransitionEnd, Volume, Gap };
+    enum class Part { None, Ruler, Marker, Body, Start, End, Transition, TransitionStart, TransitionEnd, Volume, Gap, Caption, CaptionStart, CaptionEnd };
     struct Hit {
         Part part = Part::None;
         qint64 id = 0;
         int row = -1;
         qint64 frame = 0;
     };
-    enum class Doing { Nothing, Scrub, Move, Trim, Slip, Slide, Stretch, Marquee, Resize, Volume, MarkerMove, Pan, Edge };
+    enum class Doing { Nothing, Scrub, Move, Trim, Slip, Slide, Stretch, Marquee, Resize, Volume, MarkerMove, CaptionMove, Pan, Edge };
 
     void layout();
     void moved();
@@ -112,6 +113,7 @@ private:
     void paintWave(QPainter &p, const Clip &clip, const MediaItem &item, const QRectF &box);
     void paintFilm(QPainter &p, const Clip &clip, const MediaItem &item, const QRectF &box);
     void paintRuler(QPainter &p, const Sequence &sequence);
+    void paintCaptions(QPainter &p, const Sequence &sequence);
 
     QList<Row> m_rows;
     double m_height = 0, m_split = 0;
@@ -137,7 +139,8 @@ private:
     QString m_dropWhat; /* an effect or a transition */
     bool m_dropAudio = false;
     qint64 m_dropFrame = 0, m_dropTrack = 0;
-    double m_dropLength = 0; /* seconds */
+    QList<MediaItem> m_dropFiles; /* from outside */
+    QList<Editor::Falling> m_falling;
 
     QString m_hint;
     QPointF m_hintAt;

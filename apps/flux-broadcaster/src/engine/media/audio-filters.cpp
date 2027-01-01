@@ -532,8 +532,8 @@ public:
     {
         const auto path = spec.text.find("path"), state = spec.text.find("state");
         if (path != spec.text.end())
-            m_plugin = vst3_acquire(owner, m_uid, path->second, spec.kind.substr(5),
-                                    state == spec.text.end() ? std::string() : state->second);
+            m_plugin = vst3_find(owner, m_uid, path->second, spec.kind.substr(5),
+                                 state == spec.text.end() ? std::string() : state->second);
         update(spec);
         /* Here, on the UI thread: the plugin starts again for it. */
         if (m_plugin)

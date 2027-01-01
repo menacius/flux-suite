@@ -10,6 +10,9 @@ Popup {
     property DockManager manager
     signal hotkeysRequested()
     signal webDocksRequested()
+    /* What only the Broadcaster has. */
+    property bool studio: true
+    property bool webDocks: true
 
     padding: 6
     width: 280
@@ -28,19 +31,23 @@ Popup {
 
     contentItem: Column {
         spacing: 0
-        SelectableRow {
-            width: menu.width - 12
-            iconName: "studio-mode"
-            label: qsTr("Studio mode")
-            onClicked: EngineController.studioMode = !EngineController.studioMode
-            trailing: FluxSwitch { // shows the state; the row takes the click
-                enabled: false
-                width: 36
-                spacing: 0
-                checked: EngineController.studioMode
+        Loader {
+            active: menu.studio
+            visible: active
+            sourceComponent: SelectableRow {
+                width: menu.width - 12
+                iconName: "studio-mode"
+                label: qsTr("Studio mode")
+                onClicked: EngineController.studioMode = !EngineController.studioMode
+                trailing: FluxSwitch { // shows the state; the row takes the click
+                    enabled: false
+                    width: 36
+                    spacing: 0
+                    checked: EngineController.studioMode
+                }
             }
         }
-        Rectangle { width: menu.width - 12; height: 1; color: Theme.border }
+        Rectangle { visible: menu.studio; width: menu.width - 12; height: 1; color: Theme.border }
         Heading { text: Theme.capitals(qsTr("Docks")) }
         Repeater {
             model: menu.manager ? Object.keys(menu.manager.dockNames) : []
@@ -67,6 +74,7 @@ Popup {
             }
         }
         SelectableRow {
+            visible: menu.webDocks
             width: menu.width - 12
             iconName: "source-browser"
             label: qsTr("Browser docks…")
