@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "name": "X",
+  "color": "#000000",
+  "short": "X",
+  "note": {
+    "en": "Create a source in Producer: it shows the server and key.",
+    "el": "Δημιουργήστε source στο Producer: εκεί εμφανίζονται server και κλειδί."
+  },
+  "fields": [],
+  "docks": [
+    {
+      "id": "producer",
+      "title": {
+        "en": "Producer",
+        "el": "Producer"
+      },
+      "url": "https://studio.x.com/producer",
+      "icon": "source-browser"
+    }
+  ],
+  "stream": {
+    "server": "",
+    "keyUrl": "https://studio.x.com/producer"
+  }
+}

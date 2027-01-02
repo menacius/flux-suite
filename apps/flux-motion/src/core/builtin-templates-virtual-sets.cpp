@@ -340,6 +340,80 @@ void build_news_studio(Builder &b, const std::string &main)
     dolly_in(t, 1.4);
 }
 
+/* ── News Centre ─────────────────────────────────────────────────── */
+void build_news_centre(Builder &b, const std::string &main)
+{
+    Title &t = b.title;
+    constexpr double deck = 0.055; /* the round stage */
+    polished_floor(b, 3.0, 24, 22, "news_floor", 0.6);
+    model(b, "Studio and Newsroom", "centre_room", 0, 0, 0);
+    sign(b, "Programme Name", main, 0, 3.72, 4.44, 0.42, "Franklin Gothic Medium", "Regular", kWhite, 14.0);
+    live_material(model(b, "Large Screen", "centre_screen", 3.7, 0, 2.7, 24.0), "Centre_Wall");
+    talent(b, "Presenter (Screen)", 1.75, 2.0, 0.0, 1.95, 0.95);
+    talent(b, "Anchor 1 (Left)", -1.5, 1.2, 0.5, 1.66, 1.0);
+    talent(b, "Anchor 2 (Right)", -0.3, 1.2, 0.5, 1.66, 1.0);
+    model(b, "Anchor Desk", "centre_desk", -0.9, deck, 0.1);
+
+    lighting(t, 0xFFE2EAFB, 30.0);
+    light(b, "Key Light", TitleLightType::Spot, world(-3.2, 4.6, -4.0), world(-0.6, 0.9, 1.0), 0xFFFFF5E9, 84.0, true, 66.0);
+    light(b, "Fill Light", TitleLightType::Point, world(3.8, 3.2, -4.0), world(0, 1.0, 1.0), 0xFFE8F0FF, 28.0);
+    light(b, "Back Light", TitleLightType::Spot, world(-0.6, 4.7, 4.0), world(-0.8, 1.0, 1.0), 0xFFCFE0FF, 55.0, false, 70.0);
+    light(b, "Newsroom Left", TitleLightType::Point, world(-3.6, 3.5, 8.4), world(-3.6, 0.8, 8.4), 0xFFFFF3E2, 95.0);
+    light(b, "Newsroom Right", TitleLightType::Point, world(3.6, 3.5, 8.4), world(3.6, 0.8, 8.4), 0xFFFFF3E2, 95.0);
+    light(b, "Flank Left", TitleLightType::Spot, world(-6.0, 4.8, 1.2), world(-7.8, 1.8, 3.2), 0xFFFFDDB4, 80.0, false, 95.0);
+    light(b, "Flank Right", TitleLightType::Spot, world(6.0, 4.8, 1.2), world(7.8, 1.8, 3.2), 0xFFFFDDB4, 80.0, false, 95.0);
+
+    cameras(t, {
+        {"default", "Wide", {0.3, 1.8, -7.0}, {0.3, 1.6, 2.0}, 38.0},
+        {"two-shot", "Two-Shot", {-0.9, 1.4, -3.4}, {-0.9, 1.26, 1.2}, 32.0},
+        {"anchor-1", "Anchor 1 Close", {-0.4, 1.35, -2.2}, {-1.5, 1.29, 1.2}, 20.0},
+        {"anchor-2", "Anchor 2 Close", {-1.4, 1.35, -2.2}, {-0.3, 1.29, 1.2}, 20.0},
+        {"screen", "Presenter and Screen", {0.9, 1.5, -2.9}, {2.85, 1.35, 2.4}, 36.0},
+    });
+    dolly_in(t, 1.5);
+}
+
+/* ── Current Affairs ─────────────────────────────────────────────── */
+void build_current_affairs(Builder &b, const std::string &main)
+{
+    Title &t = b.title;
+    constexpr double deck = 0.104; /* the round stage */
+    polished_floor(b, 0.5, 18, 15, "stage_floor", 0.6);
+    live_material(model(b, "Studio", "affairs_room", 0, 0, 0), "Affairs_Wall");
+    sign(b, "Programme Name", main, 0, 3.86, 5.05, 0.34, kBroadcastFont, "Bold", 0xFFF6EFE2, 14.0, 4.6);
+    /* Seats on a circle of 3.1 m around the horseshoe's centre. */
+    struct Seat {
+        const char *name;
+        double turn;
+    };
+    const Seat seats[5] = {{"Guest 1 (Far Left)", -53.0}, {"Guest 2 (Left)", -27.0}, {"Host", 0.0},
+                           {"Guest 3 (Right)", 27.0}, {"Guest 4 (Far Right)", 53.0}};
+    for (const Seat &seat : seats) {
+        const double a = seat.turn * kPi / 180.0;
+        const auto at = [a](double radius) { return V3{radius * std::sin(a), 0, -0.6 + radius * std::cos(a)}; };
+        const V3 chair = at(3.22), person = at(3.06);
+        model(b, std::string("Chair ") + seat.name, "stage_chair", chair.x, deck, chair.z, seat.turn);
+        talent(b, seat.name, person.x, person.z, deck + 0.45, deck + 1.5, 0.9, seat.turn);
+    }
+    model(b, "Table", "affairs_table", 0, deck, 0);
+
+    lighting(t, 0xFFE9E4F2, 26.0);
+    light(b, "Key Light", TitleLightType::Spot, world(-2.4, 4.8, -4.4), world(0, 0.9, 1.8), 0xFFFFF3E4, 80.0, true, 62.0);
+    light(b, "Fill Light", TitleLightType::Point, world(3.4, 3.2, -4.0), world(0, 1.0, 1.6), 0xFFEDF0FF, 24.0);
+    light(b, "Ring Light", TitleLightType::Spot, world(0, 4.0, 1.5), world(0, 0.0, 1.5), 0xFFFFF6EA, 46.0, false, 110.0);
+    light(b, "Blue Rim", TitleLightType::Spot, world(-4.6, 4.6, 3.2), world(-1.4, 0.8, 1.6), 0xFF5E93FF, 50.0, false, 75.0);
+    light(b, "Red Rim", TitleLightType::Spot, world(4.6, 4.6, 3.2), world(1.4, 0.8, 1.6), 0xFFFF6A62, 50.0, false, 75.0);
+
+    cameras(t, {
+        {"default", "Wide", {0.0, 2.0, -7.2}, {0.0, 1.55, 2.0}, 38.0},
+        {"host", "Host Close", {0.0, 1.45, -1.6}, {0.0, 1.32, 2.45}, 20.0},
+        {"guests-left", "Guests Left", {1.3, 1.5, -2.0}, {-1.9, 1.22, 1.75}, 28.0},
+        {"guests-right", "Guests Right", {-1.3, 1.5, -2.0}, {1.9, 1.22, 1.75}, 28.0},
+        {"table", "Table", {-3.0, 1.9, -3.4}, {0.3, 1.15, 1.9}, 36.0},
+    });
+    dolly_in(t, 1.5);
+}
+
 /* ── Talk Lounge ─────────────────────────────────────────────────── */
 void build_lounge(Builder &b, const std::string &main)
 {
@@ -416,6 +490,95 @@ void build_stage(Builder &b, const std::string &main)
     dolly_in(t, 2.0);
 }
 
+/* ── Solo Podcast ────────────────────────────────────────────────── */
+void build_solo_podcast(Builder &b, const std::string &main)
+{
+    Title &t = b.title;
+    model(b, "Room", "den_room", 0, 0, 0);
+    sign(b, "Show Name", main, 1.5, 2.30, 2.72, 0.27, "Candara", "Bold", 0xFFFFE3B4, 0.0, 3.4);
+    model(b, "Rug", "den_rug", 0.1, 0, 0.35);
+    model(b, "Drawers and Shelves", "den_shelf", -2.3, 0, 2.46);
+    model(b, "Record Cabinet", "den_cabinet", 1.62, 0, 2.44);
+    live_material(model(b, "Television", "den_television", 2.36, 0.68, 2.42, -10.0), "Television_Picture");
+    model(b, "Table Lamp", "podcast_table_lamp", 0.62, 0.68, 2.46);
+    model(b, "Floor Lamp", "podcast_floor_lamp", -3.0, 0, 1.45);
+    model(b, "Plant", "lounge_plant_low", 3.0, 0, 1.35, 60.0);
+    model(b, "Chair", "den_chair", 0, 0.012, 0.92);
+    talent(b, "Host", 0, 0.62, 0.45, 1.6, 1.15);
+    model(b, "Desk", "den_desk", 0, 0.012, 0);
+    model(b, "Microphone", "podcast_mic_arm", 0, 0.012, 0);
+
+    lighting(t, 0xFFFFEBD6, 30.0);
+    light(b, "Key Light", TitleLightType::Spot, world(-2.2, 2.6, -2.6), world(0.1, 0.8, 0.6), 0xFFFFF0DE, 66.0, true, 66.0);
+    light(b, "Fill Light", TitleLightType::Point, world(2.6, 1.9, -2.8), world(0, 0.9, 0.6), 0xFFFFE8D2, 20.0);
+    light(b, "Table Lamp Glow", TitleLightType::Point, world(0.62, 1.30, 2.30), world(0.62, 0.7, 2.4), 0xFFFFB878, 34.0);
+    light(b, "Floor Lamp Glow", TitleLightType::Point, world(-2.92, 1.45, 1.35), world(-2.6, 0.9, 2.0), 0xFFFFB878, 40.0);
+    light(b, "Wall Wash", TitleLightType::Spot, world(1.2, 2.7, 1.2), world(1.2, 1.5, 2.75), 0xFFFFD6AC, 40.0, false, 110.0);
+    light(b, "Shelf Wash", TitleLightType::Spot, world(-1.6, 2.7, 0.9), world(-1.9, 1.3, 2.6), 0xFFFFD6AC, 36.0, false, 100.0);
+
+    cameras(t, {
+        {"default", "Wide", {0.35, 1.45, -4.15}, {0.05, 1.14, 1.0}, 36.0},
+        {"host", "Host Close", {0.45, 1.24, -1.75}, {0.02, 1.16, 0.62}, 27.0},
+        {"side", "Side", {-2.05, 1.35, -2.0}, {0.2, 1.17, 0.75}, 32.0},
+        {"desk", "Over the Desk", {1.75, 1.75, -1.9}, {-0.1, 0.98, 0.5}, 33.0},
+    });
+    dolly_in(t, 0.7);
+}
+
+/* ── Podcast with Guests ─────────────────────────────────────────── */
+void build_guest_podcast(Builder &b, const std::string &main)
+{
+    Title &t = b.title;
+    constexpr double rug = 0.012;
+    model(b, "Room", "living_room", 0, 0, 0);
+    sign(b, "Show Name", main, 1.35, 2.44, 2.97, 0.25, "Constantia", "Bold Italic", 0xFF7A2F18, 0.0, 3.4);
+    live_material(model(b, "Framed Screen", "living_screen", 1.35, 1.74, 3.0), "Framed_Screen");
+    model(b, "Rug", "living_rug", 0.0, 0, 0.75);
+    model(b, "Bookcase", "living_shelf", -2.05, 0, 2.80);
+    model(b, "Sofa", "living_sofa", 1.35, 0, 2.48);
+    model(b, "Floor Lamp", "podcast_floor_lamp", 2.95, 0, 2.35);
+    model(b, "Plant", "living_plant", 3.65, 0, 1.9, 30.0);
+
+    /* The host at one side, the guests at two desks end to end. */
+    struct Place {
+        const char *name, *desk, *mic;
+        double x, z, turn;
+    };
+    const Place places[3] = {{"Host", "living_desk_host", "podcast_mic_left", -1.48, 0.42, -30.0},
+                             {"Guest 1 (Left)", "living_desk_guest_1", "podcast_mic_left", 0.55, 0.845, 16.0},
+                             {"Guest 2 (Right)", "living_desk_guest_2", "podcast_mic_right", 1.85, 0.472, 16.0}};
+    for (const Place &p : places) {
+        const double a = p.turn * kPi / 180.0;
+        const auto behind = [&](double d) { return V3{p.x + d * std::sin(a), 0, p.z + d * std::cos(a)}; };
+        const V3 chair = behind(0.84), person = behind(0.57);
+        model(b, std::string(p.name) + " Chair", "den_chair", chair.x, rug, chair.z, p.turn);
+        talent(b, p.name, person.x, person.z, 0.45, 1.6, 0.98, p.turn);
+    }
+    for (const Place &p : places) {
+        model(b, std::string(p.name) + " Desk", p.desk, p.x, rug, p.z, p.turn);
+        model(b, std::string(p.name) + " Microphone", p.mic, p.x, rug, p.z, p.turn);
+    }
+
+    lighting(t, 0xFFFFF2E2, 36.0);
+    light(b, "Afternoon Sun", TitleLightType::Spot, world(-6.6, 2.55, -1.5), world(-1.2, 1.2, 2.7), 0xFFFFD6A6, 175.0, true, 60.0);
+    /* The sun is small, so the window's bars draw on the wall. */
+    t.layers.back()->light.source_size.static_value = 14.0;
+    t.layers.back()->light.shadow_softness.static_value = 2.0;
+    light(b, "Key Light", TitleLightType::Spot, world(-1.2, 2.8, -3.6), world(0.1, 0.8, 0.9), 0xFFFFF4E6, 50.0, true, 66.0);
+    light(b, "Fill Light", TitleLightType::Point, world(2.8, 2.2, -3.2), world(0, 0.9, 0.9), 0xFFFFEEDC, 18.0);
+    light(b, "Lamp Glow", TitleLightType::Point, world(2.89, 1.45, 2.2), world(2.6, 0.8, 1.9), 0xFFFFBC80, 22.0);
+
+    cameras(t, {
+        {"default", "Wide", {0.15, 1.55, -4.9}, {0.05, 1.18, 1.2}, 36.0},
+        {"host", "Host Close", {-0.35, 1.26, -2.1}, {-1.72, 1.17, 0.92}, 25.0},
+        {"guest-1", "Guest 1 Close", {-0.45, 1.26, -1.9}, {0.49, 1.17, 1.39}, 22.0},
+        {"guest-2", "Guest 2 Close", {0.85, 1.26, -2.3}, {2.18, 1.17, 1.02}, 22.0},
+        {"guests", "Both Guests", {-0.55, 1.35, -2.75}, {1.25, 1.08, 1.0}, 33.0},
+        {"pair", "Host and Guest 1", {0.35, 1.45, -3.6}, {-0.62, 1.12, 0.9}, 29.0},
+    });
+    dolly_in(t, 0.8);
+}
+
 } // namespace
 
 void set_virtual_set_asset_root(const QString &path)
@@ -439,6 +602,10 @@ void build_virtual_set(Builder &b, int id, const std::string &main)
     case 1802: build_lounge(b, main); break;
     case 1803: build_stage(b, main); break;
     case 1804: build_news_studio(b, main); break;
+    case 1805: build_news_centre(b, main); break;
+    case 1806: build_current_affairs(b, main); break;
+    case 1807: build_solo_podcast(b, main); break;
+    case 1808: build_guest_podcast(b, main); break;
     }
 }
 

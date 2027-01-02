@@ -1,3 +1,11 @@
+## 2027 - v0.9.0 (Development Version 505)
+
+- New look, like Flux Broadcaster and Flux Vision: one header with the project,
+  the menus and the main buttons, panels with tabs, and a Layout button.
+- One Settings window with its pages in a list at the side.
+- Exports the projects of Flux Vision.
+- Settings choose the encoder that new items start with, and the watch folders.
+
 ## 2027 - v.0.8.50-alpha (Development Version 504)
 
 - All interface text is in the new language file (`resources/locale/en-US.ini`).

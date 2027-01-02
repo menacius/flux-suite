@@ -30,12 +30,28 @@ public:
 
     static bool handles(const std::string &kind);
 
+    /* For a program that draws moments of a recording, and not now: what time
+     * the effects that move see (below 0: the clock), and that a custom shader
+     * is waited for. For the calling thread, which is the one that draws. */
+    static void setMoment(double seconds, bool wait);
+
     /* Declares the passes of one effect on `from` (canvas units, straight
      * alpha, `desc`). Returns the result, of the same description; `from`
      * itself when the values change nothing. mask: the other source's picture
-     * a "dynamic_mask" looks through. */
+     * a "dynamic_mask" looks through. padX, padY: the margin around the
+     * picture that `from` has (see spread()). */
+    /* The margin (pixels a side) the picture needs so that what `filter`
+     * draws outside it is not cut; inner: the picture itself, pad: the margin
+     * it already has. */
+    static std::pair<std::uint32_t, std::uint32_t> spread(const VideoFilter &filter, std::uint32_t innerWidth,
+                                                          std::uint32_t innerHeight, std::uint32_t padX,
+                                                          std::uint32_t padY);
+    /* A desc-sized part of `from` starting at (x, y), transparent outside it:
+     * negative adds a margin, positive cuts one off. */
+    RGHandle window(RenderGraph &graph, RGHandle from, const RGTextureDesc &desc, int x, int y,
+                    const std::string &name);
     RGHandle apply(RenderGraph &graph, const VideoFilter &filter, RGHandle from, const RGTextureDesc &desc,
-                   const std::string &name, RGHandle mask = {});
+                   const std::string &name, RGHandle mask = {}, std::uint32_t padX = 0, std::uint32_t padY = 0);
 
     /* Why a custom shader's file does not run; empty when it does (or has not
      * been tried). Any thread. */
@@ -52,6 +68,7 @@ private:
         BlurComposite,
         ShapeMask,
         Inset,
+        Window,
         SdfSeed,
         SdfFlood,
         SdfDistance,
@@ -75,7 +92,7 @@ private:
     RGHandle colorGrade(RenderGraph &graph, const VideoFilter &filter, RGHandle from, const RGTextureDesc &desc,
                         const std::string &name);
     RGHandle transform(RenderGraph &graph, const VideoFilter &filter, RGHandle from, const RGTextureDesc &desc,
-                       const std::string &name);
+                       const std::string &name, std::uint32_t padX, std::uint32_t padY);
 
     RGHandle draw(RenderGraph &graph, const std::string &name, ID3D12PipelineState *pipeline,
                   const RGTextureDesc &desc, const Constants &constants, RGHandle a, RGHandle b);

@@ -546,8 +546,15 @@ QVariantList SceneSwitcher::fields(const QString &list, const QVariantMap &e) co
               << choice("on", onOff, true);
         } else if (type == QLatin1String("media")) {
             const QString state = textOf(e, "state", QStringLiteral("ended"));
-            f << choice("source", media(), 0, 190, tr("Choose a source"))
-              << choice("state", {pick(QStringLiteral("ended"), tr("has ended")),
+            QVariantList watched{pick(-1, tr("Any media in a scene…"))};
+            watched += media();
+            f << choice("source", watched, 0, 270, tr("Choose a source"));
+            if (idOf(e, "source") == -1) {
+                QVariantList where{pick(0, tr("on program")), pick(-1, tr("in preview"))};
+                where += scenes();
+                f << choice("scene", where, 0, 170);
+            }
+            f << choice("state", {pick(QStringLiteral("ended"), tr("has ended")),
                                   pick(QStringLiteral("playing"), tr("is playing")),
                                   pick(QStringLiteral("paused"), tr("is paused")),
                                   pick(QStringLiteral("remaining"), tr("has less left than")),
@@ -1354,9 +1361,15 @@ bool SceneSwitcher::condition(const QVariantMap &c, int index, Runtime &runtime,
                 }
     } else if (type == QLatin1String("media")) {
         if (engine) {
-            const QVariantMap state = engine->mediaState(idOf(c, "source"));
-            if (!state.isEmpty()) {
-                const QString wanted = textOf(c, "state", QStringLiteral("ended"));
+            /* -1: any of the media a scene shows. */
+            const int source = idOf(c, "source");
+            const QVariantList watched =
+                source == -1 ? engine->sceneMedia(idOf(c, "scene")) : QVariantList{source};
+            const QString wanted = textOf(c, "state", QStringLiteral("ended"));
+            for (const QVariant &one : watched) {
+                const QVariantMap state = engine->mediaState(one.toInt());
+                if (state.isEmpty())
+                    continue;
                 const bool ended = state.value(QStringLiteral("ended")).toBool();
                 const bool paused = state.value(QStringLiteral("paused")).toBool();
                 const double position = state.value(QStringLiteral("position")).toDouble();
@@ -1373,6 +1386,8 @@ bool SceneSwitcher::condition(const QVariantMap &c, int index, Runtime &runtime,
                     value = state.value(QStringLiteral("index")).toInt() + 1 == int(numberOf(c, "number", 1));
                 else
                     value = !paused && !ended;
+                if (value)
+                    break;
             }
         }
     } else if (type == QLatin1String("audio")) {

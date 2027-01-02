@@ -59,8 +59,8 @@ public:
     Entry *acquire(const RGTextureDesc &desc);
     /* Marks everything acquired this frame busy until fenceValue. */
     void endFrame(std::uint64_t fenceValue);
-    /* Drops textures unused for a while (canvas size changes). */
-    void trim();
+    /* Drops textures unused for so many frames (canvas size changes). */
+    void trim(std::uint64_t keep = 300);
     std::size_t size() const { return m_entries.size(); }
 
 private:

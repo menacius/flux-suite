@@ -1,5 +1,7 @@
 # Flux Broadcaster plugin SDK
 
+New here? Start with the [developer guide](GUIDE.md), which also covers the remote control API.
+
 A plugin is a Windows DLL with a plain C interface. It can add:
 
 - **audio filters**, listed in a source's Filters page next to the built-in ones;

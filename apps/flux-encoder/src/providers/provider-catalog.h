@@ -4,7 +4,9 @@
 #include <QStringList>
 namespace flux {
 // Path of the Flux Motion renderer shared by the whole suite, or empty.
-QString sharedFluxMotionRenderer();
+/* The renderer that is installed with its own program, beside the Encoder;
+ * empty when it is not there or the provider has none. */
+QString sharedRenderer(const QString &providerId);
 struct ProviderManifest {
     QString id,name,version,vendor,executionMode,executable,executablePath,manifestPath;
     int abiVersion=0, protocolVersion=0;

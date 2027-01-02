@@ -78,7 +78,7 @@ Panel {
     function typeIcon(g) { return (g && g.meta && g.meta.typeIcon) || "" }
     function windowCount(g) { return g && g.meta && g.meta.masks ? g.meta.masks.length : 0 }
     function typeTip(g) {
-        const names = { "title-type-text": qsTr("Title"), "title-type-graphic": qsTr("Graphic"),
+        const names = { "title-type-text": qsTr("Text graphic"), "title-type-graphic": qsTr("Graphic"),
                         "title-type-mask": qsTr("Mask"), "title-type-stinger": qsTr("Stinger"),
                         "title-type-virtual-set": qsTr("Virtual set") }
         return names[typeIcon(g)] || ""
@@ -699,7 +699,7 @@ Panel {
             iconName: "visible"; compact: true; tone: "transparent"
             checked: dock.view.visibleOnly === true
             ToolTip.visible: hovered
-            ToolTip.text: qsTr("Show only titles and graphics used by currently visible or active sources")
+            ToolTip.text: qsTr("Show only graphics used by currently visible or active sources")
             onClicked: dock.setView({ visibleOnly: !dock.view.visibleOnly })
         },
         FluxButton {
@@ -710,7 +710,7 @@ Panel {
         FluxButton {
             id: addTitleButton
             iconName: "add"; compact: true; tone: "transparent"
-            ToolTip.visible: hovered; ToolTip.text: qsTr("Add a blank title or create one from a template")
+            ToolTip.visible: hovered; ToolTip.text: qsTr("Add a blank graphic or create one from a template")
             onClicked: dock.openMenu(addTitleButton, dock.addItems())
         }
     ]
@@ -1070,7 +1070,7 @@ Panel {
     }
     function addItems() {
         return [
-            { icon: "add", label: qsTr("Add blank title"), run: () => EngineController.newGraphic("") },
+            { icon: "add", label: qsTr("Add blank graphic"), run: () => EngineController.newGraphic("") },
             { icon: "template", label: qsTr("Add from templates library"), run: () => templateWindow.edit() },
             { icon: "file-import", label: qsTr("Import"), run: () => importDialog.open() }
         ]
@@ -1111,7 +1111,7 @@ Panel {
     FileDialog {
         id: exportDialog
         property string titleId
-        title: qsTr("Export the title")
+        title: qsTr("Export the graphic")
         fileMode: FileDialog.SaveFile
         defaultSuffix: "fxm"
         nameFilters: [qsTr("Graphic (*.fxm)")]
@@ -1197,7 +1197,7 @@ Panel {
                     mipmap: true
                 }
             }
-            FieldLabel { text: qsTr("Title") }
+            FieldLabel { text: qsTr("Graphic") }
             Field { id: nameField }
             FieldLabel { text: qsTr("Description") }
             TextArea {
@@ -1270,7 +1270,7 @@ Panel {
             SectionLabel {
                 Layout.fillWidth: true
                 text: deletePopup.graphics.length === 1 ? qsTr("Delete “%1”?").arg(deletePopup.graphics[0].name)
-                                                         : qsTr("Delete %1 selected titles?").arg(deletePopup.graphics.length)
+                                                         : qsTr("Delete %1 selected graphics?").arg(deletePopup.graphics.length)
             }
             FluxSwitch {
                 id: removeSources
@@ -1394,7 +1394,7 @@ Panel {
                     id: search
                     Layout.fillWidth: true
                     implicitHeight: 26
-                    placeholderText: qsTr("Search titles")
+                    placeholderText: qsTr("Search graphics")
                     placeholderTextColor: Theme.disabled
                     color: Theme.text
                     selectedTextColor: Theme.bright
@@ -1664,11 +1664,11 @@ Panel {
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
                     visible: dock.shown.length === 0
-                    text: EngineController.motionState === "loading" ? qsTr("Loading the titles…")
+                    text: EngineController.motionState === "loading" ? qsTr("Loading the graphics…")
                         : EngineController.motionState !== "" ? EngineController.motionState
-                        : dock.graphics.length === 0 ? qsTr("No titles yet: add one with +")
-                        : dock.view.visibleOnly ? qsTr("No visible title matches")
-                        : qsTr("No title matches")
+                        : dock.graphics.length === 0 ? qsTr("No graphics yet: add one with +")
+                        : dock.view.visibleOnly ? qsTr("No visible graphic matches")
+                        : qsTr("No graphic matches")
                     color: Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.smallFontSize
@@ -1685,8 +1685,8 @@ Panel {
                     Layout.fillWidth: true
                     text: {
                         if (dock.notice !== "") return dock.notice
-                        if (dock.pickedIds.length > 1) return qsTr("%1 titles selected").arg(dock.pickedIds.length)
-                        if (!dock.selected) return qsTr("No title selected")
+                        if (dock.pickedIds.length > 1) return qsTr("%1 graphics selected").arg(dock.pickedIds.length)
+                        if (!dock.selected) return qsTr("No graphic selected")
                         const meta = dock.selected.meta
                         if (!meta || meta.layers === undefined) return ""
                         return qsTr("%1 layers  ·  %2s").arg(meta.layers).arg(Number(meta.duration).toFixed(1))
@@ -1747,7 +1747,7 @@ Panel {
                 Layout.leftMargin: 8
                 Layout.rightMargin: 8
                 SectionLabel {
-                    text: dock.selected ? dock.selected.name : qsTr("Live Text (select a title)")
+                    text: dock.selected ? dock.selected.name : qsTr("Live Text (select a graphic)")
                     Layout.fillWidth: true
                 }
                 Text {
@@ -1796,7 +1796,7 @@ Panel {
                     width: dock.tableWidth(cueList.width) - dock.fixedWidth - 4
                     spacing: 0
                     Repeater {
-                        model: dock.hasRows ? dock.columns : [qsTr("Title")]
+                        model: dock.hasRows ? dock.columns : [qsTr("Graphic")]
                         delegate: Item {
                             id: heading
                             required property string modelData
@@ -2066,7 +2066,7 @@ Panel {
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
                     visible: !dock.selected || (dock.hasRows && dock.rowCount === 0)
-                    text: !dock.selected ? qsTr("Select a title")
+                    text: !dock.selected ? qsTr("Select a graphic")
                         : qsTr("No cue rows: add one with +")
                     color: Theme.muted
                     font.family: Theme.fontFamily

@@ -190,10 +190,17 @@ const ACTIONS = {
         async view(ask, settings) {
             if (!settings.scene) return { image: keyImage("scene", { color: DIM }), title: null };
             const list = await ask("GetSceneList");
-            const program = list.currentProgramSceneName === settings.scene;
-            const preview = list.currentPreviewSceneName === settings.scene;
+            let program = list.currentProgramSceneName === settings.scene;
+            let preview = list.currentPreviewSceneName === settings.scene;
+            let title = settings.scene;
+            if (settings.input && settings.camera) { /* lit only with its camera */
+                const { camera } = await cameraOf(ask, settings);
+                program &&= camera.inProgram;
+                preview &&= camera.inPreview;
+                title += `\n${camera.cameraName}`;
+            }
             const look = program ? { color: "#ffffff", border: RED } : preview ? { color: "#ffffff", border: GREEN } : {};
-            return { image: keyImage("scene", look), title: settings.scene };
+            return { image: keyImage("scene", look), title };
         },
         async press(ask, settings) {
             const sceneName = need(settings.scene, "a scene");
@@ -201,6 +208,11 @@ const ACTIONS = {
             const to = settings.target || "auto";
             const preview = (to === "auto" || to === "preview") && (await studioMode(ask));
             if (to === "preview" && !preview) throw new Error("Studio mode is off.");
+            if (settings.input && settings.camera) {
+                const { camera } = await cameraOf(ask, settings);
+                await ask("FluxShowSceneCamera", { sceneName, ...cameraRef(camera), cameraTarget: preview ? "preview" : "program" });
+                return;
+            }
             await ask(preview ? "SetCurrentPreviewScene" : "SetCurrentProgramScene", { sceneName });
         },
     },
@@ -496,6 +508,20 @@ async function lists(ask, settings) {
     await attempt("titles", async () => named((await ask("FluxGetTitleList")).titles.map((t) => t.inputName)));
     const cameraList = () => ask("FluxGetCameraList");
     await attempt("sets", async () => named([...new Set((await cameraList()).cameras.map((c) => c.inputName))]));
+    /* Those a scene shows, itself or through the scenes in it. */
+    await attempt("sceneSets", async () => {
+        if (!settings.scene) return [];
+        const sets = new Set((await cameraList()).cameras.map((c) => c.inputName));
+        const scenes = new Set((await ask("GetSceneList")).scenes.map((s) => s.sceneName));
+        const found = new Set();
+        const seen = new Set([settings.scene]);
+        for (const sceneName of seen)
+            for (const { sourceName } of (await ask("GetSceneItemList", { sceneName })).sceneItems) {
+                if (sets.has(sourceName)) found.add(sourceName);
+                else if (scenes.has(sourceName)) seen.add(sourceName);
+            }
+        return named([...found]);
+    });
     await attempt("cameras", async () => (await cameraList()).cameras.filter((c) => c.inputName === settings.input)
         .map((c) => ({ value: c.cameraId, label: c.cameraName })));
     await attempt("cameraFields", async () => (await cameraList()).cameraAdjustFields.map((f) => ({ value: f.id, label: f.label })));

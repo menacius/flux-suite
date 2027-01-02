@@ -13,6 +13,7 @@
 #include "effects_ps_blur_composite.h"
 #include "effects_ps_shape_mask.h"
 #include "effects_ps_inset.h"
+#include "effects_ps_window.h"
 #include "effects_ps_sdf_seed.h"
 #include "effects_ps_sdf_flood.h"
 #include "effects_ps_sdf_distance.h"
@@ -118,9 +119,14 @@ enum class Style {
     DynamicMask,
 };
 
+thread_local double t_moment = -1;
+thread_local bool t_wait = false;
+
 /* Seconds for the effects that move; wraps hourly, so floats stay fine. */
 float clock_seconds()
 {
+    if (t_moment >= 0)
+        return float(std::fmod(t_moment, 3600.0));
     static const auto start = std::chrono::steady_clock::now();
     return float(std::fmod(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), 3600.0));
 }
@@ -218,6 +224,7 @@ VideoEffects::VideoEffects(ID3D12Device *device) : m_device(device)
     create(Shader::BlurComposite, g_ps_blur_composite, sizeof(g_ps_blur_composite));
     create(Shader::ShapeMask, g_ps_shape_mask, sizeof(g_ps_shape_mask));
     create(Shader::Inset, g_ps_inset, sizeof(g_ps_inset));
+    create(Shader::Window, g_ps_window, sizeof(g_ps_window));
     create(Shader::SdfSeed, g_ps_sdf_seed, sizeof(g_ps_sdf_seed));
     create(Shader::SdfFlood, g_ps_sdf_flood, sizeof(g_ps_sdf_flood));
     create(Shader::SdfDistance, g_ps_sdf_distance, sizeof(g_ps_sdf_distance));
@@ -247,6 +254,12 @@ ComPtr<ID3D12PipelineState> VideoEffects::createPipeline(const void *code, std::
     return pipeline;
 }
 
+void VideoEffects::setMoment(double seconds, bool wait)
+{
+    t_moment = seconds;
+    t_wait = wait;
+}
+
 bool VideoEffects::handles(const std::string &kind)
 {
     static const char *const kinds[] = {
@@ -258,7 +271,7 @@ bool VideoEffects::handles(const std::string &kind)
 }
 
 RGHandle VideoEffects::apply(RenderGraph &graph, const VideoFilter &filter, RGHandle from, const RGTextureDesc &desc,
-                             const std::string &name, RGHandle mask)
+                             const std::string &name, RGHandle mask, std::uint32_t padX, std::uint32_t padY)
 {
     if (filter.kind == "blur")
         return blur(graph, filter, from, desc, name);
@@ -269,7 +282,7 @@ RGHandle VideoEffects::apply(RenderGraph &graph, const VideoFilter &filter, RGHa
     if (filter.kind == "color_grade")
         return colorGrade(graph, filter, from, desc, name);
     if (filter.kind == "transform_3d")
-        return transform(graph, filter, from, desc, name);
+        return transform(graph, filter, from, desc, name, padX, padY);
     if (filter.kind == "bloom")
         return bloom(graph, filter, from, desc, name);
     if (filter.kind == "custom_shader")
@@ -512,8 +525,10 @@ RGHandle VideoEffects::colorGrade(RenderGraph &graph, const VideoFilter &filter,
     return pass(graph, name + " grade", Shader::ColorGrade, desc, k, from);
 }
 
-RGHandle VideoEffects::transform(RenderGraph &graph, const VideoFilter &filter, RGHandle from,
-                                 const RGTextureDesc &desc, const std::string &name)
+/* (u, v, 1), the picture's points at -1..1, to (x w, y w, w) on the screen,
+ * x across by the aspect. */
+static std::array<std::array<float, 3>, 3> transform_map(const VideoFilter &filter, std::uint32_t innerWidth,
+                                                       std::uint32_t innerHeight)
 {
     const float rad = kPi / 180.0f;
     const float rx = value(filter, "rotation_x", 0.0, -180, 180) * rad;
@@ -523,7 +538,7 @@ RGHandle VideoEffects::transform(RenderGraph &graph, const VideoFilter &filter, 
     const float shearX = value(filter, "shear_x", 0.0, -100, 100) / 100.0f;
     const float shearY = value(filter, "shear_y", 0.0, -100, 100) / 100.0f;
     const float fov = value(filter, "fov", 45.0, 0, 120);
-    const float aspect = float(desc.width) / float(desc.height);
+    const float aspect = float(innerWidth) / float(innerHeight);
     const float tx = value(filter, "position_x", 0.0, -200, 200) / 100.0f * 2.0f * aspect;
     const float ty = value(filter, "position_y", 0.0, -200, 200) / 100.0f * 2.0f;
 
@@ -541,7 +556,7 @@ RGHandle VideoEffects::transform(RenderGraph &graph, const VideoFilter &filter, 
 
     /* (u, v, 1) to (x w, y w, w) on the screen. A camera in front at the
      * distance that shows the untouched picture full frame; fov 0: none. */
-    float m[3][3] = {{a[0], b[0], tx}, {a[1], b[1], ty}, {0, 0, 1}};
+    std::array<std::array<float, 3>, 3> m{{{a[0], b[0], tx}, {a[1], b[1], ty}, {0, 0, 1}}};
     if (fov >= 1.0f) {
         const float d = 1.0f / std::tan(fov * rad * 0.5f);
         for (int row = 0; row < 2; ++row)
@@ -551,6 +566,15 @@ RGHandle VideoEffects::transform(RenderGraph &graph, const VideoFilter &filter, 
         m[2][1] = b[2];
         m[2][2] = d;
     }
+    return m;
+}
+
+RGHandle VideoEffects::transform(RenderGraph &graph, const VideoFilter &filter, RGHandle from,
+                                 const RGTextureDesc &desc, const std::string &name, std::uint32_t padX,
+                                 std::uint32_t padY)
+{
+    const std::uint32_t innerWidth = desc.width - 2 * padX, innerHeight = desc.height - 2 * padY;
+    const auto m = transform_map(filter, innerWidth, innerHeight);
     const float det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
                       m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
                       m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
@@ -564,8 +588,87 @@ RGHandle VideoEffects::transform(RenderGraph &graph, const VideoFilter &filter, 
                 k.f[row][column] = (m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0]) / det;
             }
     }
-    k.f[3][0] = aspect;
+    k.f[3][0] = float(innerWidth) / float(innerHeight);
+    k.f[3][1] = float(padX);
+    k.f[3][2] = float(padY);
     return pass(graph, name + " 3D", Shader::Transform, desc, k, from);
+}
+
+std::pair<std::uint32_t, std::uint32_t> VideoEffects::spread(const VideoFilter &filter, std::uint32_t innerWidth,
+                                                             std::uint32_t innerHeight, std::uint32_t padX,
+                                                             std::uint32_t padY)
+{
+    constexpr float kMost = 2048.0f;
+    float x = float(padX), y = float(padY);
+    const auto reach = [&](float across, float down) {
+        x = std::max(x, std::min(std::ceil(across), kMost));
+        y = std::max(y, std::min(std::ceil(down), kMost));
+    };
+    if (filter.kind == "sdf_effects") {
+        /* The inset, when there is one, is room the effects already have. */
+        const float inset = value(filter, "padding", 0.0, 0, 45) / 100.0f;
+        const float roomX = inset * float(innerWidth), roomY = inset * float(innerHeight);
+        float across = 0.0f, down = 0.0f;
+        if (value(filter, "shadow", 1.0, 0, 1) > 0.0f && value(filter, "shadow_opacity", 0.6, 0, 1) > 0.0f) {
+            const float distance = value(filter, "shadow_distance", 16.0, 0, 500);
+            const float angle = value(filter, "shadow_angle", 45.0, -180, 180) * kPi / 180.0f;
+            const float soft = value(filter, "shadow_spread", 0.0, 0, 100) +
+                               value(filter, "shadow_softness", 16.0, 0, 200);
+            across = std::fabs(std::cos(angle)) * distance + soft;
+            down = std::fabs(std::sin(angle)) * distance + soft;
+        }
+        float around = 0.0f;
+        if (value(filter, "glow", 0.0, 0, 1) > 0.0f)
+            around = value(filter, "glow_size", 30.0, 0, 300);
+        const int position = choice(filter, "outline_position", 0, 3);
+        if (value(filter, "outline", 0.0, 0, 1) > 0.0f && position != 2)
+            around = std::max(around, value(filter, "outline_width", 4.0, 0, 100) * (position == 1 ? 0.5f : 1.0f));
+        across = std::max(across, around);
+        down = std::max(down, around);
+        /* What is there already (an earlier effect's) casts them too. */
+        if (across > 0.0f || down > 0.0f)
+            reach(float(padX) + across + 2.0f - roomX, float(padY) + down + 2.0f - roomY);
+    } else if (filter.kind == "blur") {
+        /* A blur through a shape stays inside the picture. */
+        const int type = choice(filter, "type", 0, 4);
+        const float radius = value(filter, "radius", 4.0, 0, 250);
+        if (choice(filter, "mask", 0, 3) == 0 && value(filter, "mix", 1.0, 0, 1) > 0.0f && radius >= 0.05f &&
+            (type == 0 || type == 1)) {
+            const float angle = value(filter, "angle", 0.0, -180, 180) * kPi / 180.0f;
+            reach(float(padX) + (type == 1 ? std::fabs(std::cos(angle)) * radius : radius),
+                  float(padY) + (type == 1 ? std::fabs(std::sin(angle)) * radius : radius));
+        }
+    } else if (filter.kind == "transform_3d") {
+        const auto m = transform_map(filter, innerWidth, innerHeight);
+        const float aspect = float(innerWidth) / float(innerHeight);
+        const float u = 1.0f + 2.0f * float(padX) / float(innerWidth);
+        const float v = 1.0f + 2.0f * float(padY) / float(innerHeight);
+        float right = 1.0f, bottom = 1.0f;
+        for (const auto &[a, b] : {std::pair{-u, -v}, std::pair{u, -v}, std::pair{-u, v}, std::pair{u, v}}) {
+            const float w = m[2][0] * a + m[2][1] * b + m[2][2];
+            /* A corner behind the camera: as far as it may go. */
+            if (w <= 1e-3f) {
+                right = bottom = 5.0f;
+                break;
+            }
+            right = std::max(right, std::fabs((m[0][0] * a + m[0][1] * b + m[0][2]) / w) / aspect);
+            bottom = std::max(bottom, std::fabs((m[1][0] * a + m[1][1] * b + m[1][2]) / w));
+        }
+        /* A turned picture inside its own frame needs none. */
+        if (right > 1.001f || bottom > 1.001f)
+            reach((std::min(right, 5.0f) - 1.0f) * 0.5f * float(innerWidth),
+                  (std::min(bottom, 5.0f) - 1.0f) * 0.5f * float(innerHeight));
+    }
+    return {std::uint32_t(x), std::uint32_t(y)};
+}
+
+RGHandle VideoEffects::window(RenderGraph &graph, RGHandle from, const RGTextureDesc &desc, int x, int y,
+                              const std::string &name)
+{
+    Constants k{};
+    k.f[0][0] = float(x);
+    k.f[0][1] = float(y);
+    return pass(graph, name, Shader::Window, desc, k, from);
 }
 
 RGHandle VideoEffects::stylize(RenderGraph &graph, const VideoFilter &filter, RGHandle from, const RGTextureDesc &desc,
@@ -759,6 +862,11 @@ RGHandle VideoEffects::custom(RenderGraph &graph, const VideoFilter &filter, RGH
                 return compiled;
             });
         }
+    }
+    if (t_wait && !shader.pipeline && shader.compiling.valid()) {
+        CustomShader::Compiled compiled = shader.compiling.get();
+        shader.pipeline = compiled.pipeline;
+        set_shader_error(filter.file, compiled.error);
     }
     if (!shader.pipeline)
         return from;

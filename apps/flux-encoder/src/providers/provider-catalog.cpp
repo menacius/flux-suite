@@ -10,12 +10,16 @@
 #include <QJsonObject>
 #include <QStandardPaths>
 namespace flux {
-QString sharedFluxMotionRenderer(){
-    // One renderer for the whole suite: the one installed with Flux Motion
-    // (sibling folder of the Encoder), so the editor, the OBS plugin and the
-    // Encoder always composite with the same code.
+QString sharedRenderer(const QString &providerId){
+    // One renderer for the whole suite: the one installed with the program
+    // itself (sibling folder of the Encoder), so the editor, the OBS plugin and
+    // the Encoder always composite with the same code.
+    QString program;
+    if(providerId==QStringLiteral("org.fluxmotion.renderer"))program=QStringLiteral("../Flux Motion/flux-motion-renderer");
+    else if(providerId==QStringLiteral("org.fluxvision.renderer"))program=QStringLiteral("../Flux Vision/flux-vision-renderer");
+    else return {};
     const QDir appDir(QCoreApplication::applicationDirPath());
-    for(const QString &name:{QStringLiteral("../Flux Motion/flux-motion-renderer.exe"),QStringLiteral("../Flux Motion/flux-motion-renderer")}){
+    for(const QString &name:{program+QStringLiteral(".exe"),program}){
         const QFileInfo info(appDir.absoluteFilePath(name));
         if(info.isFile()&&info.isExecutable())return info.canonicalFilePath();
     }
@@ -28,7 +32,7 @@ p.executable=j.value("executable").toString();
 #else
 p.executable=j.value("linuxExecutable").toString(j.value("executable").toString());
 #endif
-p.executablePath=QFileInfo(dir.filePath(folder+QLatin1Char('/')+p.executable)).absoluteFilePath();if(p.id==QStringLiteral("org.fluxmotion.renderer")){const QString shared=sharedFluxMotionRenderer();if(!shared.isEmpty())p.executablePath=shared;}p.manifestPath=path;for(const auto &v:j.value("projectExtensions").toArray())p.projectExtensions<<v.toString();if(p.abiVersion!=int(FLUX_ENCODER_RENDER_PROVIDER_ABI_VERSION))p.unavailableReason=flux_text("FluxEncoder.ProviderABIIsIncompatibleWithHostABI").arg(p.abiVersion).arg(FLUX_ENCODER_RENDER_PROVIDER_ABI_VERSION);else if(p.executionMode!=QStringLiteral("out-of-process"))p.unavailableReason=flux_text("FluxEncoder.OnlyOutOfProcessProvidersAreAccepted");else if(p.executable.isEmpty()||!QFileInfo(p.executablePath).isExecutable())p.unavailableReason=flux_text("FluxEncoder.ProviderExecutableIsNotInstalled");else p.usable=true;if(!p.id.isEmpty())providers_<<p;}}}
+p.executablePath=QFileInfo(dir.filePath(folder+QLatin1Char('/')+p.executable)).absoluteFilePath();if(const QString shared=sharedRenderer(p.id);!shared.isEmpty())p.executablePath=shared;p.manifestPath=path;for(const auto &v:j.value("projectExtensions").toArray())p.projectExtensions<<v.toString();if(p.abiVersion!=int(FLUX_ENCODER_RENDER_PROVIDER_ABI_VERSION))p.unavailableReason=flux_text("FluxEncoder.ProviderABIIsIncompatibleWithHostABI").arg(p.abiVersion).arg(FLUX_ENCODER_RENDER_PROVIDER_ABI_VERSION);else if(p.executionMode!=QStringLiteral("out-of-process"))p.unavailableReason=flux_text("FluxEncoder.OnlyOutOfProcessProvidersAreAccepted");else if(p.executable.isEmpty()||!QFileInfo(p.executablePath).isExecutable())p.unavailableReason=flux_text("FluxEncoder.ProviderExecutableIsNotInstalled");else p.usable=true;if(!p.id.isEmpty())providers_<<p;}}}
 bool ProviderCatalog::hasUsableProvider() const{for(const auto &p:providers_)if(p.usable)return true;return false;}
 const ProviderManifest *ProviderCatalog::providerForPath(const QString &path) const{const QString suffix=QStringLiteral("*.%1").arg(QFileInfo(path).suffix().toLower());for(const auto &p:providers_)if(p.usable)for(const QString &pattern:p.projectExtensions)if(pattern.toLower()==suffix)return &p;return nullptr;}
 const ProviderManifest *ProviderCatalog::providerById(const QString &id) const{for(const auto &p:providers_)if(p.id==id)return &p;return nullptr;}

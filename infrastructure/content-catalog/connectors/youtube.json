@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "name": "YouTube",
+  "color": "#FF0033",
+  "short": "YT",
+  "note": {
+    "en": "The chat is one broadcast’s: paste its address each time. The control room has the chat of the current one.",
+    "el": "Η συνομιλία ανήκει σε μία μετάδοση: επικολλήστε τη διεύθυνσή της κάθε φορά. Το control room δείχνει τη συνομιλία της τρέχουσας."
+  },
+  "fields": [
+    {
+      "id": "video",
+      "label": {
+        "en": "Broadcast address or video ID (for the chat)",
+        "el": "Διεύθυνση μετάδοσης ή ID video (για το chat)"
+      },
+      "match": "(?:[?&]v=|youtu\\.be/|/live/|/video/)([A-Za-z0-9_-]{11})"
+    }
+  ],
+  "docks": [
+    {
+      "id": "control",
+      "title": {
+        "en": "Control room",
+        "el": "Control room"
+      },
+      "url": "https://www.youtube.com/live_dashboard",
+      "icon": "source-browser"
+    },
+    {
+      "id": "chat",
+      "title": {
+        "en": "Chat",
+        "el": "Chat"
+      },
+      "url": "https://www.youtube.com/live_chat?is_popout=1&v={video}",
+      "icon": "source-browser"
+    }
+  ],
+  "stream": {
+    "server": "rtmps://a.rtmps.youtube.com:443/live2",
+    "keyUrl": "https://www.youtube.com/live_dashboard"
+  }
+}

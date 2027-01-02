@@ -16,6 +16,7 @@
 #include <list>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 namespace flux::broadcaster::engine {
 
@@ -95,6 +96,7 @@ Closing &closing()
 constexpr UINT kMessageRefresh = WM_APP + 1;
 constexpr UINT kMessageWindow = WM_APP + 2;
 constexpr UINT kMessageReopen = WM_APP + 3;
+constexpr UINT kMessageDevtools = WM_APP + 4;
 constexpr UINT_PTR kRetryTimer = 1;
 
 } // namespace
@@ -130,6 +132,8 @@ struct BrowserSource::Page : std::enable_shared_from_this<BrowserSource::Page> {
     bool quit = false;
     std::string status = "Starting the browser";
     wgc::GraphicsCaptureItem item{nullptr};
+    /* Calls waiting for the page's thread: method and parameters. */
+    std::vector<std::pair<std::wstring, std::wstring>> calls;
 
     ComPtr<ICoreWebView2Environment> environment;
     ComPtr<ICoreWebView2CompositionController> composition;
@@ -524,6 +528,17 @@ LRESULT CALLBACK BrowserSource::Page::hostProcedure(HWND hwnd, UINT message, WPA
             page->close();
             page->open();
             return 0;
+        case kMessageDevtools: {
+            std::vector<std::pair<std::wstring, std::wstring>> calls;
+            {
+                std::lock_guard lock(page->mutex);
+                calls.swap(page->calls);
+            }
+            if (page->view)
+                for (const auto &[method, parameters] : calls)
+                    page->view->CallDevToolsProtocolMethod(method.c_str(), parameters.c_str(), nullptr);
+            return 0;
+        }
         case kMessageWindow:
             page->openWindow();
             return 0;
@@ -617,6 +632,15 @@ void BrowserSource::setOnAir(OnAir state, double)
 void BrowserSource::refresh()
 {
     m_page->post(kMessageRefresh);
+}
+
+void BrowserSource::devtools(const std::string &method, const std::string &parameters)
+{
+    {
+        std::lock_guard lock(m_page->mutex);
+        m_page->calls.emplace_back(widen(method), widen(parameters));
+    }
+    m_page->post(kMessageDevtools);
 }
 
 void BrowserSource::openWindow()

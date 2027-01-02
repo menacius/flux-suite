@@ -2286,6 +2286,82 @@ static bool prepare_runtime_scene_mask_rasters(
     return true;
 }
 
+bool title_gpu_render_session_set_scene_inputs(
+    TitleGpuRenderSession *session, const Title &title, double time,
+    uint64_t model_revision, const std::vector<TitleSceneInput> &inputs)
+{
+    if (!session)
+        return false;
+    const auto config = [](const std::string &id) {
+        TitleSourceData::SceneMaskConfig cfg;
+        cfg.layer_id = id;
+        cfg.scene_name = "input";
+        return cfg;
+    };
+    std::vector<std::pair<const Layer *, gs_texture_t *>> masks;
+    std::vector<std::string> mask_ids;
+    std::unordered_map<std::string, TitleGpuRenderSession::SceneSurfacePicture> surfaces;
+    for (const TitleSceneInput &input : inputs) {
+        if (!input.texture)
+            continue;
+        const Layer *layer = find_layer_by_id(title, input.id);
+        if (!layer) {
+            auto cfg = config(input.id);
+            cfg.surface_layer_id = input.id;
+            surfaces[input.id] = {input.texture, cfg};
+        } else if (layer->use_as_scene_mask && layer_type_can_be_scene_mask(layer->type) &&
+                   gpu_layer_chain_visible(title, *layer, time)) {
+            masks.emplace_back(layer, input.texture);
+            mask_ids.push_back(layer->id);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(session->mutex);
+        if (!surfaces.empty() || !session->scene_surfaces.empty()) {
+            session->scene_surfaces = std::move(surfaces);
+            session->use_submitted_final = false;
+            session->use_gpu_cached_final = false;
+            session->frame_dirty = true;
+        }
+    }
+    if (masks.empty()) {
+        clear_runtime_scene_mask_rasters(session);
+        return true;
+    }
+    title_gpu_render_session_prepare_auxiliary_layers(session, title, time, model_revision, mask_ids);
+    std::string camera_id;
+    uint32_t output_width = 0, output_height = 0;
+    {
+        std::lock_guard<std::mutex> lock(session->mutex);
+        camera_id = session->camera_override_id;
+        output_width = session->width;
+        output_height = session->height;
+    }
+    bool ready = true;
+    for (const auto &[layer, texture] : masks) {
+        const double local_time = std::max(0.0, time - layer->in_time);
+        const double box_width = eval_box_width(*layer, local_time);
+        const double box_height = eval_box_height(*layer, local_time);
+        if (box_width <= 0.0 || box_height <= 0.0)
+            continue;
+        const auto cfg = config(layer->id);
+        const double scene_width = std::max(1u, gs_texture_get_width(texture));
+        const double scene_height = std::max(1u, gs_texture_get_height(texture));
+        const SceneMaskBoxLayout layout =
+            scene_mask_box_layout(cfg, box_width, box_height, scene_width, scene_height);
+        const QRectF box(-eval_origin_x(*layer, local_time) * box_width,
+                         -eval_origin_y(*layer, local_time) * box_height, box_width, box_height);
+        const double density = scene_mask_raster_density(title, *layer, time, box, layout, camera_id,
+                                                         output_width, output_height);
+        const SceneMaskCapturePlan capture = scene_mask_capture_plan(
+            session, *layer, time, layout, density, output_width, output_height,
+            QSizeF(scene_width, scene_height));
+        ready = set_runtime_scene_mask_raster(session, title, *layer, time, texture, cfg, scene_width,
+                                              scene_height, capture, density) && ready;
+    }
+    return ready;
+}
+
 static void render_scene_masks_gpu(TitleSourceData *data, const Title &title, double title_time,
                                    bool *complete = nullptr)
 {

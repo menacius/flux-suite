@@ -6,7 +6,7 @@ Every source is CC0 (public domain), so the results may be shipped: Poly Haven
 library, not in the repository; only the converted results in
 data/virtual-sets/textures are. Run:
 
-    python import_stock_textures.py <stock folder> <converted EXR folder> <output folder>
+    python import_stock_textures.py <stock folder> <converted EXR folder> <output folder> [material...]
 
 The converted EXR folder holds the .exr maps as .png; see convert_exr.py.
 `--list-exr <stock folder>` prints the files it needs.
@@ -31,6 +31,7 @@ LIST = sys.argv[1:2] == ["--list-exr"]
 STOCK = sys.argv[2 if LIST else 1]
 EXR = "" if LIST else sys.argv[2]
 OUT = "" if LIST else sys.argv[3]
+ONLY = [] if LIST else sys.argv[4:]
 
 
 def path(relative):
@@ -39,11 +40,11 @@ def path(relative):
     return os.path.join(STOCK, relative)
 
 
-def poly(name, prefix=None, normal="exr", rough="exr", color="jpg", metal=None):
-    """The maps of a Poly Haven asset."""
+def poly(name, prefix=None, normal="exr", rough="exr", color="jpg", metal=None, words=("rough", "metal")):
+    """The maps of a Poly Haven asset. `words`: how its files name the last two."""
     base = f"Poly Haven/{name}/textures/{prefix or name}_"
     return dict(color=f"{base}diff_1k.{color}", normal=f"{base}nor_gl_1k.{normal}",
-                rough=f"{base}rough_1k.{rough}", metal=f"{base}metal_1k.{metal}" if metal else None)
+                rough=f"{base}{words[0]}_1k.{rough}", metal=f"{base}{words[1]}_1k.{metal}" if metal else None)
 
 
 def ambient(folder, normal="NormalGL"):
@@ -82,11 +83,35 @@ TILES = {
     "table_round": (poly("coffee_table_round_01", metal="exr"), 1024, 512, None),
     "vase_tall": (poly("ceramic_vase_01", rough="jpg"), 512, 512, None),
     "vase_wide": (poly("ceramic_vase_02", rough="jpg"), 512, 512, None),
+    # The two podcast rooms.
+    "brick_warm": (poly("red_bricks_04", rough="jpg"), 1024, 1024, grade(1.18, 0.5, (1.03, 1.0, 0.96), 0.9)),
+    "parquet": (poly("herringbone_parquet"), 1024, 1024, grade(1.0, 0.95)),
+    "leather_cognac": (poly("leather_white"), 512, 512, grade(1.0, 0.2, (0.88, 0.52, 0.31), 1.6)),
+    "cabinet_walnut": (poly("modern_wooden_cabinet"), 1024, 1024, grade(1.25, 0.9)),
+    "cabinet_drawers": (poly("drawer_cabinet", rough="jpg", metal="exr", words=("roughness", "metallic")), 1024, 512, None),
+    "television": (poly("Television_01", rough="jpg", metal="exr", words=("roughness", "metallic")), 1024, 512, None),
+    "boombox": (poly("boombox", metal="exr"), 1024, 512, None),
+    "boombox_speakers": (dict(color="Poly Haven/boombox/textures/boombox_speakers_diff_1k.png", normal=None,
+                              rough="Poly Haven/boombox/textures/boombox_speakers_rough_1k.png", metal=None), 512, 512, None),
+    "ukulele": (poly("Ukulele_01", rough="jpg", metal="exr", words=("roughness", "metallic")), 1024, 512, None),
+    "basket": (poly("wicker_basket_02"), 512, 512, None),
+    "succulent": (poly("potted_plant_04"), 512, 512, None),
+}
+
+
+# Another colour of a surface above: only the colour map, the rest is shared.
+PAINTED = {
+    "plaster_olive": ("plaster", grade(1.0, 0.0, (0.60, 0.63, 0.49), 0.8)),
+    "plaster_sand": ("plaster", grade(1.0, 0.25, (1.42, 1.30, 1.13), 0.8)),
+    "fabric_rust": ("fabric_cream", grade(1.0, 0.0, (0.61, 0.355, 0.26), 1.2)),
+    "fabric_mustard": ("fabric_cream", grade(1.0, 0.0, (0.82, 0.60, 0.29), 1.2)),
+    "rug_clay": ("lounge_rug", grade(1.0, 0.0, (0.64, 0.38, 0.27), 1.3)),
 }
 
 
 # Scans that shine too much for a lit studio: 0 leaves them, 1 makes them matt.
-MATTER = {"chair_leather": 0.45, "oak": 0.4, "fabric_black": 0.7, "fabric_cream": 0.5}
+MATTER = {"chair_leather": 0.45, "oak": 0.4, "fabric_black": 0.7, "fabric_cream": 0.5, "leather_cognac": 0.3,
+          "parquet": 0.25}
 
 
 def read(relative, size, mode):
@@ -106,9 +131,11 @@ def tile(name, source, color_size, data_size, change):
     if change:
         color = Image.fromarray(np.clip(change(np.asarray(color, np.float32)), 0, 255).astype(np.uint8))
     save(name, color, 88)
-    save(name + "_normal", read(source["normal"], data_size, "RGB"), 90)
+    if source["normal"]:
+        save(name + "_normal", read(source["normal"], data_size, "RGB"), 90)
     keep = 1 - MATTER.get(name, 0)
-    save(name + "_roughness", read(source["rough"], data_size, "L").point(lambda v: 255 - (255 - v) * keep), 88)
+    if source["rough"]:
+        save(name + "_roughness", read(source["rough"], data_size, "L").point(lambda v: 255 - (255 - v) * keep), 88)
     if source["metal"]:
         save(name + "_metallic", read(source["metal"], data_size, "L"), 88)
 
@@ -163,9 +190,16 @@ if LIST:
 else:
     os.makedirs(OUT, exist_ok=True)
     for name, options in TILES.items():
-        tile(name, *options)
-    brushed_metal()
-    polished_floor("news_floor", (0.20, 0.215, 0.245), 11)
-    polished_floor("stage_floor", (0.13, 0.13, 0.145), 23)
-    polished_floor("studio_floor", (0.60, 0.59, 0.57), 37, (14, 11))
+        if not ONLY or name in ONLY:
+            tile(name, *options)
+    for name, (surface, paint) in PAINTED.items():
+        if not ONLY or name in ONLY:
+            source, size, _, change = TILES[surface]
+            tile(name, dict(source, normal=None, rough=None, metal=None), size, 0,
+                 (lambda a: paint(change(a))) if change else paint)
+    if not ONLY:
+        brushed_metal()
+        polished_floor("news_floor", (0.20, 0.215, 0.245), 11)
+        polished_floor("stage_floor", (0.13, 0.13, 0.145), 23)
+        polished_floor("studio_floor", (0.60, 0.59, 0.57), 37, (14, 11))
     print("textures written to", OUT)

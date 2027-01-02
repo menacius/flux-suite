@@ -68,10 +68,8 @@ assert "class StandaloneApplicationWindow final : public QMainWindow" in welcome
 assert "QStackedWidget" in welcome_header
 for label in (
     "Recent Projects",
-    "Create New Project",
-    "Open Project",
-    "Open Recent",
-    "Import Project  (Coming Soon)",
+    "New project",
+    "Open project",
     "Search projects",
 ):
     assert label in welcome

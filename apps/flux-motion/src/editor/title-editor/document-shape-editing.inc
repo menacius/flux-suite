@@ -1213,7 +1213,9 @@ void TitleEditor::build_toolbar()
     corner_toolbar_layout->addWidget(corner_toolbar_sync_);
     dynamic_toolbar_layout->addWidget(corner_toolbar_widget_);
 
-    /* Insert exactly between Rotate and Undo/Redo. */
+    /* After Rotate, with its own separator; undo and redo are in the header. */
+    dynamic_toolbar_separator_ = toolbar_->addSeparator();
+    dynamic_toolbar_separator_->setVisible(false);
     dynamic_toolbar_action_ = toolbar_->addWidget(dynamic_toolbar_widget_);
     dynamic_toolbar_action_->setPriority(QAction::HighPriority);
     dynamic_toolbar_action_->setVisible(false);
@@ -1223,10 +1225,6 @@ void TitleEditor::build_toolbar()
     point_toolbar_widget_->setVisible(false);
     corner_toolbar_widget_->setVisible(false);
 
-    dynamic_toolbar_separator_ = toolbar_->addSeparator();
-    dynamic_toolbar_separator_->setVisible(false);
-    toolbar_->addAction(act_undo_);
-    toolbar_->addAction(act_redo_);
     update_undo_redo_actions();
 
     auto *toolbar_spacer = new QWidget(toolbar_);

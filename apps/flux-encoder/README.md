@@ -1,6 +1,6 @@
 # Flux Encoder
 
-**Current version:** `2027 - v.0.8.50-alpha`
+**Current version:** `2027 - v0.9.0`
 
 Flux Encoder is a cross-platform, queue-based media encoder and renderer for Windows and Linux. Its workflow is inspired by professional queue applications such as Adobe Media Encoder, while its compact Qt interface reuses the widget language developed for Flux Motion.
 

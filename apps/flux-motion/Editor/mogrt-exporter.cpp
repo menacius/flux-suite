@@ -745,8 +745,8 @@ QJsonObject describe_shape(const Title &title, const Layer &layer,
         const double radians = layer.gradient_angle * 3.14159265358979323846 / 180.0;
         const QPointF c(box.left() + layer.gradient_center_x * w,
                         box.top() + layer.gradient_center_y * h);
-        const double half = 0.5 * layer.gradient_scale *
-            (std::abs(std::cos(radians)) * w + std::abs(std::sin(radians)) * h);
+        /* The renderer lays a gradient along the longer side of the box. */
+        const double half = 0.5 * layer.gradient_scale * std::max(w, h);
         const QPointF delta(std::cos(radians) * half, std::sin(radians) * half);
         const bool radial = layer.gradient_type == 1;
         const QPointF start = radial ? c : c - delta;

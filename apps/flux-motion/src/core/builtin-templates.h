@@ -9,7 +9,10 @@
 #include <vector>
 
 /* Built-in template series: Minimal, Broadcast, Podcast, TV Panel, Events,
- * Live Events, Seminars and Virtual Sets, each with a Stinger transition.
+ * Live Events, Seminars and Virtual Sets, and the collections after television
+ * programmes (Evening News, Morning Show, Debate Night, Investigation, Sports
+ * Studio, Quiz Show, Talent Show, Cooking Show), Gaming and Retro, each with
+ * a Stinger transition.
  *
  * Every template is authored as ordinary Flux Motion layers with In/Out layer
  * transitions and a pause or loop position between them, so the same document

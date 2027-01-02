@@ -92,7 +92,7 @@ for token in (
     "const QColor disabled_field_text",
     "const QColor disabled_base",
     "const QColor highlighted_text",
-    "constexpr int kLayerFieldHeight = 16;",
+    "constexpr int kLayerFieldHeight = 18;",
     "auto make_row_combo_style = [&](const QColor &field_border)",
     "auto make_row_name_style = [&](const QColor &field_border)",
     "field_border.name(QColor::HexRgb)",

@@ -56,6 +56,16 @@ if (-not (Test-Path -LiteralPath $builtExe)) { throw "Not built: $builtExe" }
 if (Test-Path -LiteralPath $PackageDir) { Remove-Item -LiteralPath $PackageDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $PackageDir | Out-Null
 Copy-Item -LiteralPath $builtExe -Destination $PackageDir
+# The virtual camera's DirectShow filter; the program registers it itself.
+Copy-Item -LiteralPath (Join-Path $builtDir 'flux-virtualcam.dll') -Destination $PackageDir
+
+# Game capture's files (OBS Studio's, GPL-2.0 or later, with their SOURCE.txt):
+# the build put them beside the program.
+$gameCapture = Join-Path $builtDir 'game-capture'
+if (-not (Test-Path -LiteralPath (Join-Path $gameCapture 'graphics-hook64.dll'))) {
+    throw 'The game capture files are missing from the build (FLUX_GAME_CAPTURE_FILES).'
+}
+Copy-Item -LiteralPath $gameCapture -Destination $PackageDir -Recurse
 
 $windeployqt = Get-CacheValue 'FLUX_WINDEPLOYQT'
 if (-not $windeployqt -or -not (Test-Path -LiteralPath $windeployqt)) { throw 'windeployqt was not found (FLUX_WINDEPLOYQT).' }
@@ -86,6 +96,7 @@ $avformat = Get-CacheValue 'FLUX_avformat_LIBRARY'
 $ffmpegBin = Join-Path (Split-Path (Split-Path $avformat -Parent) -Parent) 'bin'
 $ffmpegDlls = @('avformat-62', 'avcodec-62', 'avutil-60', 'swresample-6', 'swscale-9')
 if (-not (Get-CacheValue 'FLUX_BROADCASTER_FFMPEG')) { $ffmpegDlls += @('zlib', 'librist', 'srt', 'libx264-164') }
+elseif (Test-Path -LiteralPath (Join-Path $ffmpegBin 'librist.dll')) { $ffmpegDlls += 'librist' }
 foreach ($dll in $ffmpegDlls) {
     $path = Join-Path $ffmpegBin "$dll.dll"
     if (-not (Test-Path -LiteralPath $path)) { throw "FFmpeg DLL missing: $path" }
@@ -123,6 +134,7 @@ Copy-Item -LiteralPath (Join-Path $SourceDir 'sdk\include\flux-broadcaster-plugi
 Copy-Item -LiteralPath (Join-Path $SourceDir 'sdk\examples\example-plugin.c') -Destination (Join-Path $sdk 'examples')
 Copy-Item -LiteralPath (Join-Path $SourceDir 'sdk\examples\effect-shader.hlsl') -Destination (Join-Path $sdk 'examples')
 Copy-Item -LiteralPath (Join-Path $SourceDir 'sdk\README.md') -Destination $sdk
+Copy-Item -LiteralPath (Join-Path $SourceDir 'sdk\GUIDE.md') -Destination $sdk
 # Debug symbols stay out.
 Get-ChildItem -LiteralPath $PackageDir -Recurse -File |
     Where-Object { @('.pdb', '.ilk', '.exp', '.lib') -contains $_.Extension } | Remove-Item -Force

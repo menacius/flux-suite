@@ -294,8 +294,8 @@ void FluxEncoderClient::setConfiguredExecutablePath(const QString &path)
 QJsonObject FluxEncoderClient::buildOpenExportRequest(
     const ExportRequest &request, const QString &request_id)
 {
-    QJsonObject source;
-    source.insert(QStringLiteral("application"), QStringLiteral("flux-motion"));
+    QJsonObject source = request.source;
+    source.insert(QStringLiteral("application"), request.application);
     source.insert(QStringLiteral("project_id"), request.project_id);
     source.insert(QStringLiteral("project_name"), request.project_name);
     source.insert(QStringLiteral("project_store_path"),
@@ -319,7 +319,7 @@ bool FluxEncoderClient::openExport(const ExportRequest &request, QString *error)
 {
     if (request.project_id.trimmed().isEmpty()) {
         if (error)
-            *error = QStringLiteral("Flux Motion has no saved project to export.");
+            *error = QStringLiteral("There is no saved project to export.");
         return false;
     }
 

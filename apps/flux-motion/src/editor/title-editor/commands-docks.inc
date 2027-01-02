@@ -45,22 +45,21 @@
     auto *help_menu = menu_bar->addMenu(fxm_tr("OBSTitles.HelpMenu"));
     QAction *about_action = help_menu->addAction(obs_icon("about.svg"), fxm_tr("OBSTitles.About"));
     connect(about_action, &QAction::triggered, this, &TitleEditor::show_about);
-    setMenuBar(menu_bar);
+    build_header(menu_bar);
 
-    editor_status_bar_ = new QStatusBar(this);
+    editor_status_bar_ = new flux::workspace::FooterBar(this);
     editor_status_bar_->setObjectName(QStringLiteral("FluxMotionEditorStatusBar"));
-    editor_status_bar_->setSizeGripEnabled(true);
     /* A set that is not ray traced looks and performs differently, and
      * nothing on the canvas says why. The layer's name selects it. */
     ray_tracing_warning_label_ = new QLabel(editor_status_bar_);
     ray_tracing_warning_label_->setObjectName(QStringLiteral("FluxMotionRayTracingWarning"));
     ray_tracing_warning_label_->setTextFormat(Qt::RichText);
     ray_tracing_warning_label_->setStyleSheet(QStringLiteral(
-        "QLabel { background: #f9a825; color: #1b1b1b; padding: 2px 8px; border-radius: 3px; font-weight: 600; }"));
+        "QLabel { background: #f9a825; color: #1b1b1b; padding: 1px 8px; border-radius: 4px; font-weight: 600; }"));
     ray_tracing_warning_label_->setText(QStringLiteral("X"));
     ray_tracing_warning_label_->ensurePolished();
     /* As tall as with the warning: showing it must not resize the canvas. */
-    editor_status_bar_->setMinimumHeight(ray_tracing_warning_label_->sizeHint().height() + 6);
+    editor_status_bar_->setMinimumHeight(std::max(26, ray_tracing_warning_label_->sizeHint().height() + 4));
     ray_tracing_warning_label_->clear();
     ray_tracing_warning_label_->hide();
     connect(ray_tracing_warning_label_, &QLabel::linkActivated, this, [this](const QString &layer_id) {
@@ -101,6 +100,7 @@
     status_activity_label_->setMinimumWidth(210);
     status_activity_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     editor_status_bar_->addPermanentWidget(status_activity_label_);
+    editor_status_bar_->addPermanentWidget(new QLabel(QStringLiteral(FXM_TITLEBAR_DISPLAY), editor_status_bar_));
     setStatusBar(editor_status_bar_);
 
     /* ── Toolbar ── */
@@ -113,7 +113,7 @@
     title_bar->setAttribute(Qt::WA_StyledBackground, true);
     title_bar->setProperty("fxmBar", QStringLiteral("top"));
     auto *title_bar_layout = new QHBoxLayout(title_bar);
-    title_bar_layout->setContentsMargins(0, 3, 0, 3);
+    title_bar_layout->setContentsMargins(0, 4, 0, 4);
     title_bar_layout->setSpacing(6);
     title_bar_layout->addStretch(1);
     dirty_indicator_ = new QLabel(title_bar);
@@ -673,7 +673,7 @@
     upper_split->addWidget(canvas_panel);
 
     props_ = new PropertiesPanel(this);
-    props_->setMinimumWidth(320);
+    props_->setMinimumWidth(400);
     upper_split->setStretchFactor(0, 1);
 
     if (execution_context_.host == fxm::editor::EditorHostKind::Standalone) {

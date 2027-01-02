@@ -45,6 +45,7 @@ enum class Pipeline {
     Filter,        /* one filter pass (compositor.hlsl ps_filter) */
     FsrEasu,       /* FSR 1 upscale: linear picture to perceptual, premultiplied */
     FsrRcas,       /* FSR 1 sharpen: back to a linear picture */
+    Resample,      /* one axis of a scale filter (ps_resample) */
     TestPattern,
     ConvertUyvy,   /* a UYVY frame (packed pixel pairs) to 8-bit sRGB, 1:1 */
     Copy,

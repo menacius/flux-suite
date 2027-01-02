@@ -34,6 +34,10 @@ class QJSEngine;
  * {kind, direction, ms}. */
 QVariantMap itemTransitionMap(const flux::broadcaster::engine::ItemTransition &item);
 flux::broadcaster::engine::ItemTransition item_transition_from_json(const QJsonObject &object);
+/* Audio filters as the scene collection and the profile keep them; kinds
+ * nobody knows are left out. */
+QJsonArray audio_filters_to_json(const std::vector<flux::broadcaster::media::AudioFilterSpec> &filters);
+std::vector<flux::broadcaster::media::AudioFilterSpec> audio_filters_from_json(const QJsonArray &array);
 
 class EngineController : public QObject {
     Q_OBJECT
@@ -193,8 +197,9 @@ public:
     Q_INVOKABLE void renameTransition(int id, const QString &name);
     /* color, colorPoint (%), direction, swipeIn, pattern, softness (%),
      * invert; all but a cut: audioFade (fade_out_in, crossfade, fade_cut,
-     * cut_fade); a stinger: path, point, pointType (ms, frame), audioMs (0:
-     * the whole transition), monitor (off, only, both), volumeDb. */
+     * cut_fade); a stinger: path, point, pointType (ms, frame), audioInMs
+     * and audioOutMs (from its start and before its end; 0: by the point),
+     * monitor (off, only, both), volumeDb. */
     Q_INVOKABLE void setTransitionSetting(int id, const QString &key, const QVariant &value);
     /* Back to the kind's own values (a stinger keeps its video). */
     Q_INVOKABLE void resetTransitionSettings(int id);
@@ -243,6 +248,10 @@ public:
     Q_INVOKABLE void adoptWindow(QQuickWindow *window);
     Q_INVOKABLE void setProjector(int id, const QString &kind, int sceneId, int canvas, int width, int height, int fps);
     Q_INVOKABLE void removeProjector(int id);
+    /* The program or the preview ("preview") as a PNG in `folder`; empty:
+     * Pictures/Flux Broadcaster. screenshotSaved or lastError follows. */
+    Q_INVOKABLE void takeScreenshot(const QString &which, const QString &folder = {});
+    Q_INVOKABLE QString screenshotFolder(const QString &chosen = {}) const;
     /* The canvas the monitors show. */
     Q_INVOKABLE double canvasAspectOf(int canvas) const;
     Q_INVOKABLE int viewCanvasId() const { return int(m_viewCanvas); }
@@ -278,6 +287,11 @@ public:
      * mode it goes into the preview, and to the program with the next take, as
      * a scene does; target "program": straight there, "preview": only there. */
     Q_INVOKABLE bool selectCamera(int source, const QString &camera, const QString &target = {});
+    /* A scene together with the camera of a set in it: into the preview in
+     * studio mode, else to the program with its transition, while the scene
+     * that leaves keeps its camera. False when the scene does not show the
+     * set, or the set has no such camera. Targets as selectCamera's. */
+    bool showSceneCamera(int index, int source, const QString &camera, const QString &target = {});
     /* The camera of one layer of the edited scene, or of a source in a scene;
      * "" is the source's. */
     Q_INVOKABLE void setLayerCamera(int index, const QString &camera);
@@ -305,7 +319,8 @@ public:
     QVariantMap collectionHotkeys() const { return m_hotkeys; }
     Q_INVOKABLE void setCollectionHotkey(const QString &id, const QStringList &keys);
     Q_INVOKABLE void resetCollectionHotkey(const QString &id);
-    /* {scenes: [{id, name, items: [{source, name}]}], media: [{source, name}]} */
+    /* {scenes: [{id, name, items: [{source, name}]}], media: [{source, name, slideshow,
+     * files: [a playlist's file names]}]} */
     Q_INVOKABLE QVariantMap hotkeyTargets() const;
     /* Every item of the source in the scene, on every canvas. */
     Q_INVOKABLE void setSceneItemVisible(int scene, int source, bool visible);
@@ -408,6 +423,9 @@ public:
     /* The driver's own window: "video", or "crossbar". */
     Q_INVOKABLE void openCameraDialog(int source, const QString &dialog);
     Q_INVOKABLE QVariantMap mediaState(int source) const;
+    /* The media and slideshow sources a scene shows, the ones in its nested
+     * scenes too. 0: the program's scene; -1: the preview's (Studio Mode). */
+    Q_INVOKABLE QVariantList sceneMedia(int scene) const;
     /* In the program now, by itself or inside a scene. */
     Q_INVOKABLE bool sourceOnAir(int source) const;
     /* A media file's {known, opened, duration, video, audio}, for a list of
@@ -420,6 +438,11 @@ public:
     /* Browser sources: action refresh, or window (the page in a window with
      * the same cookies, to sign in). */
     Q_INVOKABLE void browserControl(int source, const QString &action);
+    /* What is done in the Interact window, to a browser source's page. type:
+     * press, release, move, wheel (x, y in the page's pixels; button,
+     * buttons, modifiers as Qt has them; clicks; dx, dy), or keyDown, keyUp
+     * (key, text, modifiers). */
+    Q_INVOKABLE void browserInput(int source, const QVariantMap &event);
     /* Where a WHIP input is published to, one URL for each network. */
     Q_INVOKABLE QStringList whipUrls(int source) const;
     Q_INVOKABLE void copyText(const QString &text) const;
@@ -453,6 +476,21 @@ public:
     Q_INVOKABLE void pasteTransform();
     Q_INVOKABLE void copyFilters();
     Q_INVOKABLE void pasteFilters();
+
+    /* Files the collection names that are not where it says: {path, name,
+     * usedBy}. Media, images, slideshows, local pages, filters' files and
+     * stingers (not what is inside a graphic). */
+    Q_INVOKABLE QVariantList missingFiles() const;
+    /* Puts `file` wherever `path` is named, and takes with it the other
+     * missing files that lie in the same folder; how many were found. */
+    Q_INVOKABLE int replaceMissingFile(const QString &path, const QUrl &file);
+    /* Looks for every missing file by its name, under a folder. */
+    Q_INVOKABLE int findMissingFiles(const QUrl &folder);
+    /* Takes the collection's mentions of `path` away (no file is touched):
+     * the source, filter or stinger stays, without it; a playlist and a
+     * slideshow lose the entry. */
+    Q_INVOKABLE void removeMissingFile(const QString &path);
+    Q_INVOKABLE void removeAllMissingFiles();
     Q_INVOKABLE void transformSelected(const QString &action);
     Q_INVOKABLE void setSelectedColor(const QString &color);
     /* Blending modes (ids of scene.h kLayerBlendIds): of the chosen layers, or
@@ -514,7 +552,7 @@ public:
 
     /* Filters. target: "video:<source id>", "audio:<source id>" or
      * "scene:<scene index>" or "group:<scene index>:<group>" (the filters of
-     * a folder of the Sources list). Each filter: {kind, name, enabled, values {key:
+     * a folder of the Sources list) or "audio:master" (the profile's). Each filter: {kind, name, enabled, values {key:
      * number}, file}. setFilters replaces the whole list. filterKinds("video"
      * | "audio"): [{kind, label, params: [{key, label, type (number, color,
      * file), min, max, step, value (default), unit}]}]. live: a slider
@@ -638,9 +676,12 @@ public:
         std::uint32_t tracks = flux::broadcaster::media::kAllAudioTracks;
         bool mono = false;
         double pan = 0; /* -100 (left) to 100 (right) */
+        bool mixerHidden = false; /* kept out of the mixer; heard all the same */
         std::vector<flux::broadcaster::media::AudioFilterSpec> filters;
     };
     std::vector<AudioSourceInfo> audioSources() const;
+    /* What a VST3 filter's plugin keeps (by the filter's _uid). */
+    void setAudioFilterState(flux::broadcaster::engine::SourceId id, std::uint64_t uid, const std::string &state);
     /* The mixer's settings of a source (volumeDb, muted, monitor,
      * audioOffsetMs), kept in the collection; does not reopen it. */
     void setSourceAudio(flux::broadcaster::engine::SourceId id, const QString &key, const QString &value);
@@ -711,9 +752,12 @@ public:
      * template library, persistence, cue preview): a title server command
      * (protocol 3). Maps and lists go as JSON; the answer comes through
      * graphicsReply(token, ok, result), result decoded from JSON when it is. */
+    /* Shows an error where the engine's own are shown. */
+    Q_INVOKABLE void reportError(const QString &text) { setError(text); }
     Q_INVOKABLE int graphicsCall(const QString &command, const QVariantList &args = {});
 
 signals:
+    void screenshotSaved(const QString &path);
     void historyChanged();
     /* Another collection was opened: its teleprompter text. */
     void prompterTextLoaded();
@@ -751,18 +795,11 @@ signals:
     void audioSourcesChanged();
     void filtersChanged(const QString &target);
     void mediaFileRead(const QString &path);
+    /* A media source's playlist is another. */
+    void mediaListsChanged();
 
 private:
     /* The settings of the built-in effects (engine/video-effects.h). */
-    QVariantList blurParams() const;
-    QVariantList sdfEffectParams() const;
-    QVariantList shapeMaskParams() const;
-    QVariantList colorGradeParams() const;
-    QVariantList transformParams() const;
-    QVariantList sharpenParams() const;
-    QVariantList styleParams(const QString &kind) const;
-    QVariantList dynamicMaskParams() const;
-    QVariantList customShaderParams() const;
 
     QVariantMap m_pluginDockBadges;
     QVariantList m_pluginActions;
@@ -845,6 +882,8 @@ private:
     /* Studio mode: what the preview shows instead of the ones the sources are
      * on; what it shows after the running transition; and what the scene that
      * leaves the program keeps meanwhile. */
+    void takeSceneCamera(flux::broadcaster::engine::SceneId scene, flux::broadcaster::engine::SourceId source,
+                         const std::string &camera);
     CameraChoice m_previewCameras, m_previewCamerasAfter, m_leavingCameras;
     /* What a source's own picture is of, where that is not the camera it is
      * on: a take leaves both pictures as they are, on the cameras they had. */
@@ -966,6 +1005,7 @@ private:
     void openStinger(TransitionRecord &record);
     std::vector<flux::broadcaster::engine::SourceId> stingerSources() const;
     void addStingerAudio(std::vector<AudioSourceInfo> &list) const;
+    void hideStingerAudio(flux::broadcaster::engine::SourceId id, bool hidden);
     void saveTransitions(QJsonObject &root) const;
     void loadTransitions(const QJsonObject &root,
                          const std::map<flux::broadcaster::engine::SourceId, flux::broadcaster::engine::SourceId> &remap);
@@ -1043,6 +1083,9 @@ private:
 
     /* Pushes a snapshot to the engine and schedules a save. */
     void commit(bool layersToo = true);
+    /* Each file of the collection -> who names it. */
+    std::map<QString, QStringList> fileReferences() const;
+    void replaceFiles(const std::map<QString, QString> &found); /* to "": removed */
     QJsonObject contentJson(bool forHistory) const;
     /* The edit history (see undo()): called after every change. */
     struct HistoryState {
@@ -1064,6 +1107,8 @@ private:
     void load();
     void save() const;
     void createDefaultCollection();
+    /* The profile's canvas and modes into the members, as a collection opens. */
+    void loadProfileVideo(const QJsonObject &video);
     /* The collection's own Flux Motion store (title-store.h); adoptShared:
      * it starts as a copy of the one all collections used to share. */
     void useTitleScope(const QString &scope, bool adoptShared);

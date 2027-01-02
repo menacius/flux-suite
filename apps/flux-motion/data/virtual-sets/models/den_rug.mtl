@@ -1,0 +1,50 @@
+# Blender 4.2.14 LTS MTL File: 'None'
+# www.blender.org
+
+newmtl Clay_Rug
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd ../textures/rug_clay.jpg
+map_Pr ../textures/lounge_rug_roughness.jpg
+map_Bump -bm 1.000000 ../textures/lounge_rug_normal.jpg
+
+newmtl Cream_Fabric
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd ../textures/fabric_cream.jpg
+map_Pr ../textures/fabric_cream_roughness.jpg
+map_Bump -bm 0.500000 ../textures/fabric_cream_normal.jpg
+
+newmtl Wool_Rug
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd ../textures/lounge_rug.jpg
+map_Pr ../textures/lounge_rug_roughness.jpg
+map_Bump -bm 1.000000 ../textures/lounge_rug_normal.jpg

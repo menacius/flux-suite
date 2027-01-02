@@ -14,6 +14,7 @@
 
 #include "compositor-pipelines.h"
 #include "compositor.h"
+#include "sources/virtual-set-source.h"
 #include "d3d12/d3d11-bridge.h"
 #include "d3d12/d3d12-context.h"
 #include "late-frame-log.h"
@@ -203,6 +204,9 @@ public:
         std::vector<std::uint8_t> rgba;
         std::uint64_t serial = 0;
     };
+    /* The next program or preview frame as the monitor shows it, at the viewed
+     * canvas's size (RGBA, sRGB). `done` is called on the render thread. */
+    void takeScreenshot(EngineOutput output, std::function<void(SceneThumbnail &&)> done);
     void setSceneThumbnails(bool on);
     std::uint64_t thumbnailSerial() const { return m_thumbSerial.load(); }
     bool sceneThumbnail(SceneId id, SceneThumbnail &out) const;
@@ -399,6 +403,17 @@ private:
         bool pending = false;
     };
     std::array<ThumbSlot, 3> m_thumbSlots;
+    /* Screenshots, the program's and the preview's: asked for (m_shotMutex),
+     * then in flight (the render thread's). */
+    struct Shot {
+        ThumbSlot slot;
+        std::vector<std::function<void(SceneThumbnail &&)>> done;
+    };
+    std::array<Shot, 2> m_shots;
+    std::mutex m_shotMutex;
+    std::array<std::vector<std::function<void(SceneThumbnail &&)>>, 2> m_shotsWanted;
+    void collectScreenshots();
+    std::vector<const ThumbSlot *> addScreenshotPasses(RenderGraph &graph, const Compositor::Targets &targets);
     std::atomic<bool> m_thumbsOn{false};
     std::uint64_t m_thumbFrame = 0;
     std::size_t m_thumbNext = 0;

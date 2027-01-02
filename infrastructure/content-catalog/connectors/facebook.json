@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "name": "Facebook",
+  "color": "#1877F2",
+  "short": "Fb",
+  "auth": {
+    "clientId": "1780325163062693"
+  },
+  "note": {
+    "en": "For Facebook Pages. Every broadcast has a key of its own.",
+    "el": "Για Σελίδες Facebook. Κάθε μετάδοση έχει δικό της κλειδί."
+  },
+  "fields": [],
+  "docks": [
+    {
+      "id": "producer",
+      "title": {
+        "en": "Live Producer",
+        "el": "Live Producer"
+      },
+      "url": "https://www.facebook.com/live/producer",
+      "icon": "source-browser"
+    }
+  ],
+  "stream": {
+    "server": "rtmps://live-api-s.facebook.com:443/rtmp/",
+    "keyUrl": "https://www.facebook.com/live/producer"
+  }
+}

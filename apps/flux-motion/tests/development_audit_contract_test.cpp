@@ -49,7 +49,7 @@ int main(int argc, char **argv)
     bool ok = true;
     ok &= require_contains(cmake, "flux_generate_version_header", "version header generated from VERSION.txt");
     ok &= require_absent(cmake, "FXM_DEVELOPMENT_VERSION=", "no second development version source");
-    ok &= require_contains(build_info, "Development Version", "development version display");
+    ok &= require_absent(build_info, "\"Development Version", "development version is not displayed");
     ok &= require_absent(build_info, "FXM_PROMPT", "old prompt version macros");
     ok &= require_absent(readme, "Prompt p", "old prompt delivery label");
 

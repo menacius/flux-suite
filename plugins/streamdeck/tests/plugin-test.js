@@ -271,7 +271,35 @@ async function main() {
             appear("cam5", "camera", settings(two, { action: "select", target: "program" }));
             await key("cam5", "camera");
             await until("a key can go straight to the program", async () => (await camera(two)).inProgram);
+            /* A scene key with a camera: both together. */
+            const other = scenes.find((s) => s !== holds);
+            const at = async () => (await ask("GetSceneList"));
+            await ask("SetCurrentPreviewScene", { sceneName: other });
+            appear("scam1", "scene", { ...settings(one), scene: holds });
+            await until("a scene key shows its camera", () => latest("scam1", "setTitle")?.title === `${holds}\n${one.cameraName}`);
+            await key("scam1", "scene");
+            await until("a scene key puts scene and camera in the preview", async () =>
+                (await at()).currentPreviewSceneName === holds && (await camera(one)).inPreview
+                && !(await camera(one)).inProgram && (await camera(two)).inProgram);
             await ask("SetStudioModeEnabled", { studioModeEnabled: false });
+            await sleep(1500);
+            await ask("SetCurrentProgramScene", { sceneName: other });
+            await until("the set is off air", async () => !(await camera(two)).inProgram);
+            await key("scam1", "scene");
+            await until("a scene key puts scene and camera on the program", async () =>
+                (await at()).currentProgramSceneName === holds && (await camera(one)).inProgram, 10000);
+            check("and never the camera it was on", !(await camera(two)).inProgram);
+            const image = (context) => Buffer.from((latest(context, "setImage")?.image || "").split(",").pop(), "base64").toString();
+            appear("scam2", "scene", { ...settings(two), scene: holds });
+            await sleep(1500);
+            check("only the key of the camera on air is framed", image("scam1").includes("#d92d20") && !image("scam2").includes("#d92d20"));
+            await key("scam2", "scene");
+            await until("the same scene goes to another camera", async () => (await camera(two)).inProgram, 10000);
+            deck.send({ event: "propertyInspectorDidAppear", context: "scam1", action: full("scene"), payload: {} });
+            await until("the settings page lists the scene's sets and their cameras", () => {
+                const lists = sent.findLast((m) => m.event === "sendToPropertyInspector" && m.context === "scam1")?.payload.lists;
+                return lists?.sceneSets.some((s) => s.value === one.inputName) && lists.cameras.some((c) => c.value === one.cameraId);
+            });
         }
         appear("dof", "camera-adjust", settings(two, { field: "blur" }), "Encoder");
         await until("a dial shows the depth of field", () => /%/.test(latest("dof", "setFeedback")?.value || ""));

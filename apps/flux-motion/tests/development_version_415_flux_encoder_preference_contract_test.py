@@ -40,7 +40,7 @@ assert client.index("FluxEncoderClient::configuredExecutablePath()") < client.in
 )
 
 for token in [
-    'QStringLiteral("FLUX_ENCODER_EXECUTABLE")',
+    'fxm_tr("OBSTitles.FluxEncoderExecutable")',
     "FluxEncoderClient::configuredExecutablePath()",
     "FluxEncoderClient::setConfiguredExecutablePath(",
     "QFileDialog::getOpenFileName(",

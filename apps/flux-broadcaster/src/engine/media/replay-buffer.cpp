@@ -6,7 +6,7 @@
 
 namespace flux::broadcaster::media {
 
-ReplayBuffer::ReplayBuffer(double seconds, StreamInfo video, StreamInfo audio)
+ReplayBuffer::ReplayBuffer(double seconds, StreamInfo video, std::vector<StreamInfo> audio)
     : m_seconds(std::clamp(seconds, 5.0, 600.0)), m_video(std::move(video)), m_audio(std::move(audio))
 {
 }

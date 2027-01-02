@@ -7,6 +7,8 @@
  *   recordFolder    where new recording and replay outputs save (default:
  *                   the Videos folder)
  *   startMaximized  open the window maximised (default true)
+ *   windowScreen    the display the main window was last moved to
+ *                   (flux-window-screen.h); none: the system's main one
  *   keepAwake       while the app runs the computer does not sleep and the
  *                   screens stay on (default false)
  *   motionRayTracing  virtual sets of graphics are ray traced (default true)
@@ -28,6 +30,8 @@
  *                   what was open, for projectorRestore
  *   projectorScreens  what each display shows by itself (Screens.qml)
  *   timers...       the timers on projectors (ProjectorTimers)
+ *   peakClearSeconds  seconds after its last peak that a channel's peak mark
+ *                   in the mixer clears itself (default 0: only by a click)
  *   colorRecent     the colour selector's recent colours ("#RRGGBB[AA]")
  *   colorPickerMode the colour picker's numbers: 0 RGB, 1 HSB
  *   deviceNames     the user's names for devices, { id: name }: cameras by
@@ -36,6 +40,9 @@
  *   pluginsDisabled the plugins that are not loaded, by DLL name: {name:
  *                   {title, version, author, description, offers, icon}},
  *                   as they were when turned off (EngineController::plugins)
+ *   setupPending    the setup wizard opens with the window (SetupWizard.qml):
+ *                   set on a new install, cleared when it is finished or
+ *                   skipped
  *   speedTest       the last internet speed test: {downloadKbps, uploadKbps,
  *                   latencyMs, jitterMs, at} (SpeedTest)
  *   remoteEnabled, remotePort, remoteAuth, remotePassword
@@ -69,6 +76,9 @@ public:
     Q_INVOKABLE void setValue(const QString &key, const QVariant &value);
     Q_INVOKABLE void resetValue(const QString &key);
     Q_INVOKABLE void openDataFolder() const;
+    /* Once the program has closed, start it again: 1 as usual, 2 in safe
+     * mode (safe-mode.h), 0 not after all. */
+    Q_INVOKABLE void setRestart(int how);
 
 signals:
     void changed();

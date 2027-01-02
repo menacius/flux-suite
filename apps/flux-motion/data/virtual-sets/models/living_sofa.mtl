@@ -1,0 +1,66 @@
+# Blender 4.2.14 LTS MTL File: 'None'
+# www.blender.org
+
+newmtl Cream_Fabric
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd ../textures/fabric_cream.jpg
+map_Pr ../textures/fabric_cream_roughness.jpg
+map_Bump -bm 0.500000 ../textures/fabric_cream_normal.jpg
+
+newmtl Mustard_Fabric
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.920000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd ../textures/fabric_mustard.jpg
+map_Bump -bm 0.700000 ../textures/fabric_cream_normal.jpg
+
+newmtl Oak
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd ../textures/oak.jpg
+map_Pr ../textures/oak_roughness.jpg
+map_Bump -bm 0.800000 ../textures/oak_normal.jpg
+
+newmtl Rust_Fabric
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.920000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd ../textures/fabric_rust.jpg
+map_Bump -bm 0.700000 ../textures/fabric_cream_normal.jpg

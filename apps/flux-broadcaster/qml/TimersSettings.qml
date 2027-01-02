@@ -31,6 +31,7 @@ ColumnLayout {
         onToggled: (on) => AppSettings.setValue(key, on)
     }
     component Number_: NumberField {
+        wheelNeedsFocus: true
         property string key
         value: Number(AppSettings.values[key])
         onCommitted: (v) => AppSettings.setValue(key, Math.max(0, Math.round(v)))

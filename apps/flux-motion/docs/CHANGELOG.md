@@ -1,3 +1,35 @@
+# 2027 - v0.9.0 — Development Version 598
+
+- New look, like Flux Broadcaster and Flux Vision: one header with the project,
+  the menus and the main buttons, panels with tabs, and a Layout button.
+- One Settings window with its pages in a list at the side.
+- The start window lists the recent projects and can search them.
+- The renderer draws graphics and virtual sets for Flux Vision.
+
+# 2027 - v0.9.0-alpha — Development Version 597
+
+- Two new virtual sets for podcasts, casual and warm. Virtual Solo Podcast is a
+  brick den in the evening with one desk, records and lamps, and an old television
+  that can show a scene. Virtual Podcast with Guests is a sunny living room with a
+  desk for the host and one for each of two guests, and a framed screen that can
+  show a scene. The microphones, desks and chairs are layers of their own.
+- Two new template collections with seven graphics and a stinger each. Gaming:
+  player, match score, stream layout, starting soon, versus, new follower and
+  tournament bracket. Retro, after television of the seventies: name, programme
+  title, now playing, programme guide, stand by, two cameras and channel mark.
+- The template collections were drawn again with larger type, plainer shapes, one
+  idea for each collection and shared margins. Their texts come up from behind the
+  line, and the stingers follow the new look. The virtual sets stay as they were.
+- Gradients on wide or tall shapes export to Motion Graphics Templates as they are
+  drawn in Flux Motion.
+- Eight new template collections after kinds of television programmes: Evening
+  News, Morning Show, Debate Night, Investigation, Sports Studio, Quiz Show,
+  Talent Show and Cooking Show. Each has six graphics and a stinger.
+- Two new virtual sets after news and current affairs programmes. Virtual News
+  Centre has a desk with screens before a working newsroom, a presenter's screen
+  and five cameras. Virtual Current Affairs has a round table for a host and four
+  guests, a curved screen, windows on the city and five cameras.
+
 # 2027 - v0.8.90-alpha — Development Version 596
 
 - IES profiles for Point and Spot lights: a light can shine as a real lamp does,

@@ -1877,7 +1877,10 @@ void EffectsPanel::build_settings()
     combo_bindings_.clear();
     keyframe_bindings_.clear();
     while (QLayoutItem *item = settings_layout_->takeAt(0)) {
-        if (item->widget()) item->widget()->deleteLater();
+        if (QWidget *old = item->widget()) {
+            old->hide();
+            old->deleteLater();
+        }
         delete item;
     }
 }

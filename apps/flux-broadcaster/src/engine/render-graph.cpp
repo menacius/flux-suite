@@ -43,12 +43,12 @@ void TexturePool::endFrame(std::uint64_t fenceValue)
     m_acquired.clear();
 }
 
-void TexturePool::trim()
+void TexturePool::trim(std::uint64_t keep)
 {
-    /* Keep what the last few hundred frames used; the rest goes once idle. */
+    /* Keep what the last frames used; the rest goes once idle. */
     const std::uint64_t completed = m_context.completedFrameValue();
-    std::erase_if(m_entries, [completed](const std::unique_ptr<Entry> &entry) {
-        return !entry->inUse && entry->busyUntil + 300 < completed;
+    std::erase_if(m_entries, [completed, keep](const std::unique_ptr<Entry> &entry) {
+        return !entry->inUse && entry->busyUntil + keep < completed;
     });
 }
 

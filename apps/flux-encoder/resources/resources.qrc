@@ -13,6 +13,25 @@
     <file alias="player-play.svg">icons/player-play.svg</file>
     <file alias="player-stop.svg">icons/player-stop.svg</file>
     <file alias="player-pause.svg">icons/player-pause.svg</file>
+    <file alias="settings.svg">icons/settings.svg</file>
+    <file alias="layout.svg">icons/layout.svg</file>
+    <file alias="folder.svg">icons/folder.svg</file>
+    <file alias="lock.svg">icons/lock.svg</file>
+    <file alias="check.svg">icons/check.svg</file>
+    <file alias="database.svg">icons/database.svg</file>
+    <file alias="output.svg">icons/output.svg</file>
+    <file alias="stack-2.svg">icons/stack-2.svg</file>
+    <file alias="photo.svg">icons/photo.svg</file>
+    <file alias="encode.svg">icons/encode.svg</file>
+    <file alias="eye.svg">icons/eye.svg</file>
+    <file alias="table.svg">icons/table.svg</file>
+    <file alias="undo.svg">icons/undo.svg</file>
+    <file alias="redo.svg">icons/redo.svg</file>
+    <file alias="app-window.svg">icons/app-window.svg</file>
+    <file alias="edit.svg">icons/edit.svg</file>
+    <file alias="clock.svg">icons/clock.svg</file>
+    <file alias="playlist.svg">icons/playlist.svg</file>
+    <file alias="remove.svg">icons/remove.svg</file>
   </qresource>
   <qresource prefix="/fonts">
     <file alias="fonts/Satoshi-Regular.otf">../../../packages/flux-common/resources/fonts/Satoshi-Regular.otf</file>

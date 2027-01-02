@@ -10,10 +10,12 @@
     <file alias="icons/flux-broadcaster-streamdeck.svg">icons/flux-broadcaster-streamdeck.svg</file>
     <file alias="icons/flux-motion.svg">icons/flux-motion.svg</file>
     <file alias="icons/flux-motion-obs.svg">icons/flux-motion-obs.svg</file>
+    <file alias="icons/flux-vision.svg">icons/flux-vision.svg</file>
     <file alias="icons/flux-suite.svg">icons/flux-suite.svg</file>
     <file alias="icons/mime-flux-motion-title-graphics.svg">icons/mime-flux-motion-title-graphics.svg</file>
     <file alias="icons/mime-flux-motion-project.svg">icons/mime-flux-motion-project.svg</file>
     <file alias="icons/mime-flux-encoder-queue.svg">icons/mime-flux-encoder-queue.svg</file>
+    <file alias="icons/mime-flux-vision-project.svg">icons/mime-flux-vision-project.svg</file>
     <file alias="fonts/Satoshi-Regular.otf">../../../packages/flux-common/resources/fonts/Satoshi-Regular.otf</file>
     <file alias="fonts/Satoshi-Medium.otf">../../../packages/flux-common/resources/fonts/Satoshi-Medium.otf</file>
     <file alias="fonts/Satoshi-Bold.otf">../../../packages/flux-common/resources/fonts/Satoshi-Bold.otf</file>

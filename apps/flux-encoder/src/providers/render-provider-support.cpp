@@ -81,8 +81,10 @@ RenderProviderSourceFormat readRenderProviderSourceFormat(const QueueJob &job)
 
 QString locateRenderProviderExecutable(const QString &providerId)
 {
-    const QString override =
-        qEnvironmentVariable("FLUX_MOTION_RENDERER_EXECUTABLE").trimmed();
+    const QString override = qEnvironmentVariable(
+        providerId == QStringLiteral("org.fluxvision.renderer")
+            ? "FLUX_VISION_RENDERER_EXECUTABLE"
+            : "FLUX_MOTION_RENDERER_EXECUTABLE").trimmed();
     if (!override.isEmpty() && QFileInfo(override).isExecutable())
         return QFileInfo(override).absoluteFilePath();
     ProviderCatalog catalog;
@@ -98,7 +100,7 @@ RenderProviderProjectInspection inspectRenderProviderProject(
     const QString executable = locateRenderProviderExecutable(providerId);
     if (executable.isEmpty()) {
         if (error)
-            *error = QStringLiteral("Flux Motion renderer is not installed");
+            *error = QStringLiteral("The renderer for this project is not installed");
         return inspection;
     }
     QStringList arguments{QStringLiteral("--inspect-project-file"), projectPath,
@@ -114,7 +116,7 @@ RenderProviderProjectInspection inspectRenderProviderProject(
         process.kill();
         process.waitForFinished();
         if (error)
-            *error = QStringLiteral("Flux Motion project inspection timed out");
+            *error = QStringLiteral("Reading the project timed out");
         return inspection;
     }
     const QByteArray output = process.readAllStandardOutput().trimmed();
@@ -125,7 +127,7 @@ RenderProviderProjectInspection inspectRenderProviderProject(
         !document.isObject()) {
         if (error)
             *error = diagnostics.isEmpty()
-                ? QStringLiteral("Flux Motion could not open this project")
+                ? QStringLiteral("The project could not be opened")
                 : diagnostics.right(1000);
         return inspection;
     }
@@ -141,7 +143,7 @@ RenderProviderProjectInspection inspectRenderProviderProject(
         inspection.format.width > 0 && inspection.format.height > 0 &&
         inspection.format.frameRate > 0.0 && inspection.format.durationMs > 0;
     if (!inspection.valid && error)
-        *error = QStringLiteral("Flux Motion project metadata is incomplete");
+        *error = QStringLiteral("The project says too little about itself");
     return inspection;
 }
 

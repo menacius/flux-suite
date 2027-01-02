@@ -1,0 +1,279 @@
+{
+    "name": "Flux Extras",
+    "version": "1.1",
+    "author": "Flux Suite",
+    "description": "A transition and nine effects written as shaders. Copy this folder to make your own.",
+    "transitions": [
+        {
+            "id": "ink",
+            "name": "Ink",
+            "shader": "ink.hlsl",
+            "params": [
+                {
+                    "key": "size",
+                    "label": "Drop size",
+                    "min": 1,
+                    "max": 20,
+                    "step": 0.5,
+                    "value": 6
+                },
+                {
+                    "key": "soft",
+                    "label": "Softness",
+                    "min": 0,
+                    "max": 100,
+                    "step": 1,
+                    "value": 20,
+                    "unit": "%"
+                }
+            ]
+        }
+    ],
+    "effects": [
+        {
+            "id": "old-film",
+            "name": "Old film",
+            "shader": "old-film.hlsl",
+            "params": [
+                {
+                    "label": "Fading",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.7
+                },
+                {
+                    "label": "Grain",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.4
+                },
+                {
+                    "label": "Shake",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.3
+                }
+            ]
+        },
+        {
+            "id": "halftone",
+            "name": "Halftone",
+            "shader": "halftone.hlsl",
+            "params": [
+                {
+                    "label": "Dot size",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.3
+                },
+                {
+                    "label": "Amount",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 1
+                }
+            ]
+        },
+        {
+            "id": "curves",
+            "name": "Curves",
+            "shader": "curves.hlsl",
+            "params": [
+                {
+                    "label": "Shadows",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.5
+                },
+                {
+                    "label": "Darks",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.5
+                },
+                {
+                    "label": "Lights",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.5
+                },
+                {
+                    "label": "Highlights",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.5
+                }
+            ]
+        },
+        {
+            "id": "one-colour",
+            "name": "Change one colour",
+            "shader": "one-colour.hlsl",
+            "params": [
+                {
+                    "label": "Which colour",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0
+                },
+                {
+                    "label": "How wide",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.35
+                },
+                {
+                    "label": "To another colour",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.5
+                },
+                {
+                    "label": "Saturation",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.5
+                }
+            ]
+        },
+        {
+            "id": "lens",
+            "name": "Lens distortion",
+            "shader": "lens.hlsl",
+            "params": [
+                {
+                    "label": "Bend",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.3
+                },
+                {
+                    "label": "Zoom",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.5
+                }
+            ]
+        },
+        {
+            "id": "two-tones",
+            "name": "Two tones",
+            "shader": "two-tones.hlsl",
+            "params": [
+                {
+                    "label": "Darks' colour",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.62
+                },
+                {
+                    "label": "Lights' colour",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.1
+                },
+                {
+                    "label": "Lights' whiteness",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.5
+                },
+                {
+                    "label": "Amount",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 1
+                }
+            ]
+        },
+        {
+            "id": "keystone",
+            "name": "Keystone",
+            "shader": "keystone.hlsl",
+            "params": [
+                {
+                    "label": "Top",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.5
+                },
+                {
+                    "label": "Bottom",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.5
+                },
+                {
+                    "label": "Left",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.5
+                },
+                {
+                    "label": "Right",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.5
+                }
+            ]
+        },
+        {
+            "id": "film-bars",
+            "name": "Film bars",
+            "shader": "film-bars.hlsl",
+            "params": [
+                {
+                    "label": "How wide",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.6
+                }
+            ]
+        },
+        {
+            "id": "wall",
+            "name": "Wall of pictures",
+            "shader": "wall.hlsl",
+            "params": [
+                {
+                    "label": "How many",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.28
+                },
+                {
+                    "label": "Gap",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01,
+                    "value": 0.1
+                }
+            ]
+        }
+    ]
+}

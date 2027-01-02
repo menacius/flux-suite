@@ -2,6 +2,8 @@
 
 #include "workspace.h"
 
+#include <QJSValue>
+#include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -25,6 +27,7 @@ QVariantMap defaults()
         {QStringLiteral("confirmExit"), true},
         {QStringLiteral("recordFolder"), QStandardPaths::writableLocation(QStandardPaths::MoviesLocation)},
         {QStringLiteral("startMaximized"), true},
+        {QStringLiteral("fullScreenDockWindows"), false}, /* Main.toggleFullScreen takes the dock windows too */
         {QStringLiteral("keepAwake"), false},
         {QStringLiteral("theme"), QStringLiteral("dark")}, /* ThemeManager: system, dark, light, user:<name> */
         {QStringLiteral("uiScale"), 1.0},                 /* the interface's size, from the next start */
@@ -39,6 +42,10 @@ QVariantMap defaults()
         {QStringLiteral("previewLocked"), false},     /* nothing on the preview is moved */
         {QStringLiteral("addSourceView"), QString()}, /* ViewButton: JSON {mode, listSize, gridSize} */
         {QStringLiteral("templateView"), QString()},
+        {QStringLiteral("webDocks"), QVariantList()}, /* browser docks: {id, title, url} */
+        {QStringLiteral("peakClearSeconds"), 0},      /* the mixer's peak lamps go out so long after the last peak; 0: by a click */
+        {QStringLiteral("statusClock"), false},       /* date and time at the right of the status bar */
+        {QStringLiteral("statusClockFullScreenOnly"), false},
         {QStringLiteral("previewGuides"), QString()},  /* Monitor: the guides drawn over the picture, comma separated (GuidesOverlay) */
         {QStringLiteral("guideStyles"), QStringLiteral("{}")}, /* GuideCatalog: how each guide is drawn */
         {QStringLiteral("guidesPreview"), true},      /* guides on the Preview monitor */
@@ -57,6 +64,13 @@ QVariantMap defaults()
         {QStringLiteral("projectorRestore"), false},
         {QStringLiteral("projectorsOpen"), QString()},
         {QStringLiteral("projectorScreens"), QString()},   /* JSON: Screens.qml */
+        {QStringLiteral("multiviewLayout"), QStringLiteral("top8")},
+        {QStringLiteral("multiviewSceneFps"), 15},          /* 0: the program's */
+        {QStringLiteral("multiviewLabels"), true},
+        {QStringLiteral("multiviewTally"), true},
+        {QStringLiteral("multiviewClick"), true},
+        {QStringLiteral("multiviewExcluded"), QString()},   /* JSON: scene names */
+        {QStringLiteral("screenshotFolder"), QString()},    /* empty: Pictures/Flux Broadcaster */
         {QStringLiteral("timersEnabled"), false},
         {QStringLiteral("timersHiddenTargets"), QString()}, /* JSON: screens without it */
         {QStringLiteral("timersFont"), QStringLiteral("Segoe UI")},
@@ -94,6 +108,7 @@ QVariantMap defaults()
         {QStringLiteral("reconnectOnPoor"), false},
         {QStringLiteral("reconnectPoorSeconds"), 20},
         {QStringLiteral("pluginsDisabled"), QVariantMap{}},
+        {QStringLiteral("setupPending"), false},      /* the setup wizard opens with the window: a new install, until it ends */
         {QStringLiteral("speedTest"), QVariantMap{}}, /* the last one: SpeedTest */
         {QStringLiteral("remoteEnabled"), false},
         {QStringLiteral("remotePort"), 4455},
@@ -133,6 +148,7 @@ AppSettings::AppSettings()
     } else if (Workspace::instance()->freshInstall()) {
         /* A new install has no hotkeys until one is set. */
         m_values.insert(QStringLiteral("standardHotkeys"), false);
+        m_values.insert(QStringLiteral("setupPending"), true);
         save();
     }
     apply_keep_awake(value(QStringLiteral("keepAwake")).toBool());
@@ -156,8 +172,11 @@ QVariantMap AppSettings::values() const
     return all;
 }
 
-void AppSettings::setValue(const QString &key, const QVariant &value)
+void AppSettings::setValue(const QString &key, const QVariant &given)
 {
+    /* A list or object from QML arrives as a script value, which JSON would
+     * write as null. */
+    const QVariant value = given.metaType() == QMetaType::fromType<QJSValue>() ? given.value<QJSValue>().toVariant() : given;
     if (values().value(key) == value)
         return;
     if (defaults().value(key) == value)
@@ -178,6 +197,11 @@ void AppSettings::resetValue(const QString &key)
     if (key == QLatin1String("keepAwake"))
         apply_keep_awake(value(key).toBool());
     emit changed();
+}
+
+void AppSettings::setRestart(int how)
+{
+    qApp->setProperty("fluxRestart", how);
 }
 
 void AppSettings::openDataFolder() const

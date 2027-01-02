@@ -1894,7 +1894,6 @@ flux::brand::CardSpec fxm_brand_card_spec()
     spec.product = fxm_tr("OBSTitles.DockName");
     spec.tagline = fxm_tr("OBSTitles.MotionGraphicsForOBSStudio");
     spec.version = QStringLiteral(FXM_VERSION_LABEL);
-    spec.build = QStringLiteral(FXM_DEVELOPMENT_DISPLAY);
     spec.copyright = QStringLiteral("© 2026 OMNIATV. All rights reserved.");
     spec.aboutTitle = fxm_tr("OBSTitles.About2");
     spec.iconPath = fxm_asset_path("icons/flux-motion-icon.svg");

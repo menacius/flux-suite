@@ -205,7 +205,30 @@ float4 ps_scrgb(VSOut i) : SV_Target
 
 // NV12 camera and media frames: Y in tex0 (R8), CbCr in tex1 (R8G8). color.z
 // holds the picture's flags (SourcePicture::yuv): 1 full range, 2 BT.601,
-// 4 upside down; none is BT.709 limited range.
+// 4 upside down, 8 BT.2020, 16 PQ, 32 HLG; none is BT.709 limited range. The
+// planes of P010 are read the same way (R16, R16G16). HDR pictures are tone
+// mapped into SDR range.
+float3 hdr_to_linear(float3 e, uint flags)
+{
+    float3 nits;
+    if (flags & 16) {
+        nits = float3(nits_from_pq(e.r), nits_from_pq(e.g), nits_from_pq(e.b));
+    } else {
+        const float a = 0.17883277, b = 0.28466892, c = 0.55991073;
+        e = saturate(e);
+        float3 light = float3(e.r <= 0.5 ? e.r * e.r / 3.0 : (exp((e.r - c) / a) + b) / 12.0,
+                              e.g <= 0.5 ? e.g * e.g / 3.0 : (exp((e.g - c) / a) + b) / 12.0,
+                              e.b <= 0.5 ? e.b * e.b / 3.0 : (exp((e.b - c) / a) + b) / 12.0);
+        float y = dot(light, float3(0.2627, 0.6780, 0.0593));
+        nits = 1000.0 * light * pow(max(y, 1e-6), 0.2);
+    }
+    const float3x3 k2020To709 = {
+        1.6604910, -0.5876411, -0.0728499,
+        -0.1245505, 1.1328999, -0.0083494,
+        -0.0181508, -0.1005789, 1.1187297 };
+    return tone_map_sdr(max(mul(k2020To709, nits / 203.0), 0.0), 1000.0 / 203.0);
+}
+
 float4 ps_nv12(VSOut i) : SV_Target
 {
     uint flags = uint(color.z + 0.5);
@@ -218,6 +241,10 @@ float4 ps_nv12(VSOut i) : SV_Target
     }
     float3 rgb = (flags & 2) ? float3(y + 1.4020 * cbcr.y, y - 0.3441 * cbcr.x - 0.7141 * cbcr.y, y + 1.7720 * cbcr.x)
                              : float3(y + 1.5748 * cbcr.y, y - 0.1873 * cbcr.x - 0.4681 * cbcr.y, y + 1.8556 * cbcr.x);
+    if (flags & 8)
+        rgb = float3(y + 1.4746 * cbcr.y, y - 0.16455 * cbcr.x - 0.57135 * cbcr.y, y + 1.8814 * cbcr.x);
+    if (flags & 48)
+        return layer_output(hdr_to_linear(rgb, flags), params.x);
     return layer_output(srgb_to_linear(rgb), params.x);
 }
 
@@ -263,6 +290,82 @@ float4 ps_unpremultiply(VSOut i) : SV_Target
 float4 ps_zero(VSOut i) : SV_Target
 {
     return 0.0.xxxx;
+}
+
+// ---- Scale filtering (point, bicubic, Lanczos, area) ----
+// Two passes, one per axis, on sRGB values with premultiplied alpha, as OBS
+// scales; values above white keep their curve. uvRect: the part read (x, y,
+// w, h, in texels); params.xy: the size written; params.z: 1 for the vertical
+// (second) pass; color.w: 1 point, 2 bicubic, 3 Lanczos, 4 area.
+
+float3 to_perceptual(float3 c) { c = max(c, 0.0); return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1.0 / 2.4) - 0.055; }
+float3 from_perceptual(float3 c) { c = max(c, 0.0); return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
+
+float scale_weight(float x, int mode)
+{
+    float result = 0.0;
+    x = abs(x);
+    if (mode == 2) { // Catmull-Rom
+        if (x < 1.0)
+            result = (1.5 * x - 2.5) * x * x + 1.0;
+        else if (x < 2.0)
+            result = ((-0.5 * x + 2.5) * x - 4.0) * x + 2.0;
+    } else if (x < 1e-4) {
+        result = 1.0;
+    } else if (x < 3.0) {
+        float a = 3.14159265 * x;
+        result = 3.0 * sin(a) * sin(a / 3.0) / (a * a);
+    }
+    return result;
+}
+
+float4 ps_resample(VSOut i) : SV_Target
+{
+    int mode = int(color.w + 0.5);
+    bool vertical = params.z > 0.5;
+    int axisStart = int(vertical ? uvRect.y : uvRect.x);
+    int axisSize = int(vertical ? uvRect.w : uvRect.z);
+    int2 out_ = int2(i.position.xy);
+    // Texels of the source for one pixel written, and its centre in them.
+    float ratio = (vertical ? uvRect.w : uvRect.z) / (vertical ? params.y : params.x);
+    float centre = (vertical ? i.position.y : i.position.x) * ratio;
+    // The vertical pass reads what the horizontal one wrote: from the origin.
+    int2 other = vertical ? int2(out_.x, 0) : int2(0, out_.y + int(uvRect.y));
+    int2 step_ = vertical ? int2(0, 1) : int2(1, 0);
+    if (vertical)
+        axisStart = 0;
+    float4 sum = 0.0;
+    float total = 0.0;
+    if (mode == 1) {
+        int at = clamp(int(centre), 0, axisSize - 1);
+        sum = tex0.Load(int3(other + step_ * (axisStart + at), 0));
+        if (!vertical)
+            sum = float4(to_perceptual(sum.rgb) * sum.a, sum.a);
+        total = 1.0;
+    } else {
+        // Shrinking widens the filter, so that nothing between is skipped
+        // (to four times: further down it is a matter of taste).
+        float wide = clamp(ratio, 1.0, 4.0);
+        float radius = mode == 4 ? max(ratio, 1.0) * 0.5 : (mode == 2 ? 2.0 : 3.0) * wide;
+        radius = min(radius, 12.0);
+        int first = int(floor(centre - radius)), last = int(ceil(centre + radius));
+        [loop] for (int n = first; n < last; ++n) {
+            float w = mode == 4 ? max(0.0, min(n + 1.0, centre + radius) - max(float(n), centre - radius))
+                                : scale_weight((n + 0.5 - centre) / wide, mode);
+            if (w == 0.0)
+                continue;
+            float4 c = tex0.Load(int3(other + step_ * (axisStart + clamp(n, 0, axisSize - 1)), 0));
+            if (!vertical)
+                c = float4(to_perceptual(c.rgb) * c.a, c.a);
+            sum += c * w;
+            total += w;
+        }
+    }
+    sum /= max(total, 1e-5);
+    if (!vertical)
+        return sum;
+    float a = saturate(sum.a);
+    return float4(from_perceptual(a > 1e-5 ? sum.rgb / a : 0.0.xxx), a);
 }
 
 // ---- Filters ----

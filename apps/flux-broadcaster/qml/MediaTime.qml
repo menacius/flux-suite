@@ -14,6 +14,8 @@ QtObject {
         const tenths = Math.round(Math.max(0, seconds || 0) * 10)
         return clock(tenths / 10) + (tenths % 10 ? "." + tenths % 10 : "")
     }
+    /* 0:03 – 0:09.5, a section; to 0: to the end of the file. */
+    function section(from, to) { return brief(from) + " – " + (to > 0 ? brief(to) : qsTr("end")) }
     /* 01:02:03.456 */
     function code(seconds) {
         const ms = Math.round(Math.max(0, seconds || 0) * 1000)

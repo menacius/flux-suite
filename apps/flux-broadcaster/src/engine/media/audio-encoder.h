@@ -24,7 +24,8 @@ namespace flux::broadcaster::media {
 class AudioEncoder {
 public:
     /* codec: "aac" or "opus". Throws std::runtime_error. */
-    AudioEncoder(const std::string &codec, std::uint32_t bitrateKbps, PacketCallback onPacket);
+    /* track: which audio stream of its outputs the packets are. */
+    AudioEncoder(const std::string &codec, std::uint32_t bitrateKbps, PacketCallback onPacket, int track = 0);
     ~AudioEncoder();
 
     AudioEncoder(const AudioEncoder &) = delete;
@@ -43,6 +44,7 @@ private:
     void drain();
 
     PacketCallback m_onPacket;
+    int m_track = 0;
     StreamInfo m_info;
     AVCodecContext *m_codec = nullptr;
     AVFrame *m_frame = nullptr;

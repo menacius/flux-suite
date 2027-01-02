@@ -9,7 +9,7 @@ import Flux.Broadcaster
 ApplicationWindow {
     id: win
     required property int number    /* the engine's projector id */
-    required property string kind   /* program, preview, scene */
+    required property string kind   /* program, preview, scene, multiview */
     required property int sceneId
     required property int canvas
     required property int screenIndex /* full screen there; -1: a window */
@@ -34,7 +34,9 @@ ApplicationWindow {
     /* A window of its own: it does not stay above the main one. */
     transientParent: null
     color: "black"
+    readonly property bool multi: kind === "multiview"
     title: qsTr("Projector — %1").arg(kind === "scene" ? sceneName
+                                      : multi ? qsTr("Multiview")
                                       : kind === "preview" ? qsTr("Preview") : qsTr("Program"))
     flags: Qt.Window | (values.projectorOnTop === true ? Qt.WindowStaysOnTopHint : 0)
            | (values.projectorBorderless === true && !fullScreen ? Qt.FramelessWindowHint : 0)
@@ -42,6 +44,7 @@ ApplicationWindow {
     minimumHeight: 135
 
     function push() {
+        if (multi) return /* its cells have their own projectors */
         EngineController.setProjector(number, kind, sceneId, canvas, box.width, box.height,
                                       Number(values.projectorFps || 0))
     }
@@ -76,14 +79,20 @@ ApplicationWindow {
         width: Math.min(parent.width, parent.height * win.aspect)
         height: width / win.aspect
         projector: win.number
+        visible: !win.multi
     }
     FrameAnimation {
         running: win.visible
-        onTriggered: video.update()
+        onTriggered: win.multi ? (multiview.item && multiview.item.refresh()) : video.update()
     }
     TimersOverlay {
         anchors.fill: parent
         visible: Screens.timersOn(win.timersTarget)
+    }
+    function toggleFullScreen() {
+        /* Back to a window, or full screen on the screen it is on. */
+        const at = Qt.application.screens.findIndex(s => s.name === win.screen.name)
+        win.fullScreenRequested(win.fullScreen ? -1 : Math.max(0, at))
     }
     MouseArea {
         anchors.fill: parent
@@ -95,11 +104,19 @@ ApplicationWindow {
                 win.startSystemMove()
         }
         onClicked: (mouse) => { if (mouse.button === Qt.RightButton) menu.popup() }
-        onDoubleClicked: (mouse) => {
-            if (mouse.button !== Qt.LeftButton) return
-            /* Back to a window, or full screen on the screen it is on. */
-            const at = Qt.application.screens.findIndex(s => s.name === win.screen.name)
-            win.fullScreenRequested(win.fullScreen ? -1 : Math.max(0, at))
+        onDoubleClicked: (mouse) => { if (mouse.button === Qt.LeftButton) win.toggleFullScreen() }
+    }
+    /* Over the mouse area: a click on a scene is its own, a right click goes
+     * through to the menu. */
+    Loader {
+        id: multiview
+        active: win.multi
+        anchors.fill: video
+        sourceComponent: MultiviewView {
+            baseNumber: 200100 + win.number * 40
+            canvas: win.canvas
+            onOtherDoubleClicked: win.toggleFullScreen()
+            onOtherPressed: if (!win.fullScreen && win.values.projectorBorderless === true) win.startSystemMove()
         }
     }
     FluxMenu {

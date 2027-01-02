@@ -3,6 +3,7 @@
 #include <cstdio>
 
 #include "media-clock.h"
+#include "vst3-host.h"
 
 #include <windows.h>
 
@@ -19,6 +20,8 @@ AudioMixer::AudioMixer()
     m_mix.resize(std::size_t(kAudioBlock) * kAudioChannels);
     m_scratch.resize(m_mix.size());
     m_fadeScratch.resize(m_mix.size());
+    m_silence.resize(m_mix.size());
+    m_monitorProgram.resize(m_mix.size());
     for (auto &mix : m_monitorMix)
         mix.resize(m_mix.size());
     for (auto &track : m_trackMix)
@@ -48,6 +51,48 @@ void change_filters(AudioChannel &channel, std::shared_ptr<AudioFilterChain> fil
     channel.filters = std::move(filters);
 }
 
+/* The sound of the filters replaced fades into the new ones'. */
+void cross_fade(std::vector<float> &sound, const std::vector<float> &old, std::uint32_t &fadeLeft)
+{
+    for (std::uint32_t f = 0; f < kAudioBlock; ++f) {
+        const std::uint32_t left = fadeLeft > f ? fadeLeft - f : 0;
+        const float share = float(left) / float(kFilterFade);
+        for (std::uint32_t c = 0; c < kAudioChannels; ++c) {
+            const std::size_t i = std::size_t(f) * kAudioChannels + c;
+            sound[i] += (old[i] - sound[i]) * share;
+        }
+    }
+    fadeLeft = fadeLeft > kAudioBlock ? fadeLeft - kAudioBlock : 0;
+}
+
+/* Whether two mixes (a track, or from kAudioTracks on the whole) are made of
+ * the same channels. */
+bool same_mix(const std::vector<AudioChannel> &channels, int a, int b)
+{
+    const auto in = [](const AudioChannel &channel, int mix) {
+        return mix >= kAudioTracks || (channel.tracks & (1u << mix)) != 0;
+    };
+    return std::all_of(channels.begin(), channels.end(), [&](const AudioChannel &channel) {
+        return channel.monitor == MonitorMode::MonitorOnly || in(channel, a) == in(channel, b);
+    });
+}
+
+/* Whether a tap hears just what the outputs do. */
+bool tap_is_program(const std::vector<AudioChannel> &channels, const AudioTapSpec &spec)
+{
+    return !spec.listedOnly && std::none_of(channels.begin(), channels.end(), [&](const AudioChannel &channel) {
+        return channel.monitor != MonitorMode::MonitorOnly && spec.exclude.count(channel.id);
+    });
+}
+
+/* Whether all the outputs hear may play on the main monitoring device. */
+bool monitor_is_program(const std::vector<AudioChannel> &channels)
+{
+    return std::all_of(channels.begin(), channels.end(), [](const AudioChannel &channel) {
+        return channel.monitor == MonitorMode::MonitorOnly || (channel.monitorAllowed & 1u);
+    });
+}
+
 /* A block is mixed in steps of this many samples: within one, the level a
  * source has in the program and preview moves in a straight line. */
 constexpr std::uint32_t kLevelStep = 64;
@@ -68,6 +113,7 @@ void AudioMixer::setChannels(std::vector<AudioChannel> channels)
     /* The channels replaced are let go after the lock: the last hold on an
      * input stops its capture thread, which must not keep the mixer waiting. */
     std::vector<AudioChannel> replaced;
+    const MasterPlan plan = planMaster(&channels, false);
     std::lock_guard lock(m_mutex);
     /* A channel that stays keeps its fade and gain; new filters fade in. */
     for (AudioChannel &channel : channels) {
@@ -86,6 +132,7 @@ void AudioMixer::setChannels(std::vector<AudioChannel> channels)
     }
     replaced.swap(m_channels);
     m_channels = std::move(channels);
+    applyMaster(plan);
     std::map<std::string, AudioLevels> levels;
     for (const AudioChannel &channel : m_channels)
         levels[channel.id] = {};
@@ -149,8 +196,146 @@ void AudioMixer::setMasterGain(float gain)
 
 void AudioMixer::setMonitorMaster(bool on)
 {
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_monitorMaster == on)
+            return;
+        m_monitorMaster = on;
+    }
+    updateMaster();
+}
+
+void AudioMixer::setMasterFilters(std::vector<AudioFilterSpec> specs)
+{
+    const bool same = same_audio_filters(specs, m_masterSpecs);
+    m_masterSpecs = std::move(specs);
+    if (same)
+        return;
+    /* New values of the same filters go to the running ones. */
+    std::vector<std::shared_ptr<AudioFilterChain>> chains;
+    {
+        std::lock_guard lock(m_mutex);
+        const auto add = [&](const MasterBus &bus) {
+            if (bus.filters)
+                chains.push_back(bus.filters);
+        };
+        for (const MasterBus &bus : m_masterBuses)
+            add(bus);
+        add(m_monitorBus);
+        for (const auto &[id, tap] : m_taps)
+            add(tap.bus);
+    }
+    if (!chains.empty() && std::all_of(chains.begin(), chains.end(),
+                                       [&](const auto &chain) { return chain->canUpdate(m_masterSpecs); })) {
+        for (const auto &chain : chains)
+            chain->update(m_masterSpecs);
+        return;
+    }
+    updateMaster(true);
+}
+
+AudioMixer::MasterPlan AudioMixer::planMaster(const std::vector<AudioChannel> *channels, bool rebuild)
+{
+    MasterPlan plan;
+    const bool any = std::any_of(m_masterSpecs.begin(), m_masterSpecs.end(),
+                                 [](const AudioFilterSpec &spec) { return spec.enabled; });
+    if (!any)
+        return plan;
+    {
+        std::lock_guard lock(m_mutex);
+        const std::vector<AudioChannel> &list = channels ? *channels : m_channels;
+        const auto want = [&](BusPlan &bus, const MasterBus &now, int follows) {
+            bus.follows = follows;
+            bus.own = follows == kNoMix;
+            if (bus.own && !rebuild)
+                bus.filters = now.filters;
+        };
+        want(plan.mixes[kMasterMix], m_masterBuses[kMasterMix], kNoMix);
+        for (int t = 0; t < kAudioTracks; ++t) {
+            int follows = same_mix(list, t, kMasterMix) ? kMasterMix : kNoMix;
+            for (int other = 0; other < t && follows == kNoMix; ++other)
+                if (same_mix(list, t, other))
+                    follows = other;
+            want(plan.mixes[t], m_masterBuses[std::size_t(t)], follows);
+        }
+        if (m_monitorMaster)
+            want(plan.monitor, m_monitorBus, monitor_is_program(list) ? kMasterMix : kNoMix);
+        for (const auto &[id, tap] : m_taps)
+            if (!tap.spec.listedOnly)
+                want(plan.taps[id], tap.bus, tap_is_program(list, tap.spec) ? kMasterMix : kNoMix);
+    }
+    /* Not under the lock: a plugin or a noise model takes its time. */
+    const auto make = [&](BusPlan &bus, const std::string &owner) {
+        if (bus.own && !bus.filters)
+            bus.filters = std::make_shared<AudioFilterChain>(m_masterSpecs, owner);
+    };
+    for (auto &[mix, bus] : plan.mixes)
+        make(bus, mix == kMasterMix ? "master" : "master/track" + std::to_string(mix + 1));
+    make(plan.monitor, "master/monitor");
+    for (auto &[id, bus] : plan.taps)
+        make(bus, "master/tap" + std::to_string(id));
+    return plan;
+}
+
+void AudioMixer::applyMaster(const MasterPlan &plan)
+{
+    const auto from = [](const std::map<int, BusPlan> &plans, int key) {
+        const auto found = plans.find(key);
+        return found == plans.end() ? BusPlan{} : found->second;
+    };
+    for (int mix = 0; mix <= kMasterMix; ++mix) {
+        const BusPlan next = from(plan.mixes, mix);
+        changeBus(m_masterBuses[std::size_t(mix)], next.filters, next.follows);
+    }
+    changeBus(m_monitorBus, plan.monitor.filters, plan.monitor.follows);
+    for (auto &[id, tap] : m_taps) {
+        const BusPlan next = from(plan.taps, id);
+        changeBus(tap.bus, next.filters, next.follows);
+    }
+}
+
+void AudioMixer::updateMaster(bool rebuild)
+{
+    const MasterPlan plan = planMaster(nullptr, rebuild);
     std::lock_guard lock(m_mutex);
-    m_monitorMaster = on;
+    applyMaster(plan);
+}
+
+void AudioMixer::changeBus(MasterBus &bus, std::shared_ptr<AudioFilterChain> filters, int follows)
+{
+    if (bus.filters == filters && bus.follows == follows)
+        return;
+    bus.fadeFrom = std::move(bus.filters);
+    bus.fadeFollows = bus.follows;
+    bus.fadeLeft = kFilterFade;
+    bus.filters = std::move(filters);
+    bus.follows = follows;
+}
+
+/* same: the mix is still made of the channels of the one it follows. A mix
+ * is filtered after those it may follow: the whole first, then the tracks in
+ * order. */
+void AudioMixer::filterBus(MasterBus &bus, std::vector<float> &mix, bool same, const AudioKeys &keys)
+{
+    const auto result = [this](int of) -> const std::vector<float> & {
+        return of == kMasterMix ? m_mix : m_trackMix[std::size_t(of)];
+    };
+    if (bus.follows != kNoMix && !same)
+        changeBus(bus, nullptr, kNoMix);
+    if (bus.fadeLeft > 0) {
+        m_fadeScratch = bus.fadeFollows != kNoMix ? result(bus.fadeFollows) : mix;
+        if (bus.fadeFrom)
+            bus.fadeFrom->process(m_fadeScratch.data(), kAudioBlock, keys);
+    }
+    if (bus.follows != kNoMix)
+        mix = result(bus.follows);
+    else if (bus.filters)
+        bus.filters->process(mix.data(), kAudioBlock, keys);
+    if (bus.fadeLeft > 0) {
+        cross_fade(mix, m_fadeScratch, bus.fadeLeft);
+        if (bus.fadeLeft == 0)
+            bus.fadeFrom.reset();
+    }
 }
 
 void AudioMixer::setMonitorPreview(bool on)
@@ -211,17 +396,25 @@ void AudioMixer::removeListener(int id)
 
 int AudioMixer::addTap(AudioTapSpec spec, BlockCallback callback)
 {
-    std::lock_guard lock(m_mutex);
-    const int id = m_nextListener++;
-    m_taps[id] = Tap{std::move(spec), std::move(callback), std::vector<float>(std::size_t(kAudioBlock) * kAudioChannels)};
+    int id = 0;
+    {
+        std::lock_guard lock(m_mutex);
+        id = m_nextListener++;
+        m_taps[id] = Tap{std::move(spec), std::move(callback),
+                         std::vector<float>(std::size_t(kAudioBlock) * kAudioChannels), {}};
+    }
+    updateMaster();
     return id;
 }
 
 void AudioMixer::setTap(int id, AudioTapSpec spec)
 {
-    std::lock_guard lock(m_mutex);
-    if (const auto found = m_taps.find(id); found != m_taps.end())
-        found->second.spec = std::move(spec);
+    {
+        std::lock_guard lock(m_mutex);
+        if (const auto found = m_taps.find(id); found != m_taps.end())
+            found->second.spec = std::move(spec);
+    }
+    updateMaster();
 }
 
 void AudioMixer::removeTap(int id)
@@ -247,6 +440,63 @@ AudioLevels AudioMixer::takeMasterLevels()
     return levels;
 }
 
+/* Channels that are listened to go before those that listen. In a circle
+ * (two listening to each other) one hears the other a block late. */
+void AudioMixer::orderChannels()
+{
+    const std::size_t count = m_channels.size();
+    m_listensTo.resize(count);
+    std::set<std::string> wanted;
+    for (std::size_t i = 0; i < count; ++i) {
+        m_listensTo[i].clear();
+        if (m_channels[i].filters)
+            m_channels[i].filters->sidechains(m_listensTo[i]);
+        for (const std::uint64_t source : m_listensTo[i])
+            wanted.insert(std::to_string(source));
+    }
+    if (const auto &filters = m_masterBuses[kMasterMix].filters) {
+        std::vector<std::uint64_t> sources;
+        filters->sidechains(sources);
+        for (const std::uint64_t source : sources)
+            wanted.insert(std::to_string(source));
+    }
+    std::erase_if(m_keys, [&](const auto &key) { return !wanted.count(key.first); });
+    for (const AudioChannel &channel : m_channels)
+        if (wanted.count(channel.id) && !m_keys.count(channel.id))
+            m_keys[channel.id].assign(m_mix.size(), 0.0f);
+    m_order.clear();
+    if (wanted.empty()) {
+        for (std::size_t i = 0; i < count; ++i)
+            m_order.push_back(i);
+        return;
+    }
+    std::vector<bool> placed(count, false);
+    std::set<std::string> done;
+    const auto place = [&](std::size_t i) {
+        placed[i] = true;
+        done.insert(m_channels[i].id);
+        m_order.push_back(i);
+    };
+    for (bool moved = true; moved;) {
+        moved = false;
+        for (std::size_t i = 0; i < count; ++i) {
+            if (placed[i])
+                continue;
+            const bool ready = std::all_of(m_listensTo[i].begin(), m_listensTo[i].end(), [&](std::uint64_t source) {
+                const std::string id = std::to_string(source);
+                return done.count(id) || !m_keys.count(id) || id == m_channels[i].id;
+            });
+            if (ready) {
+                place(i);
+                moved = true;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < count; ++i)
+        if (!placed[i])
+            place(i);
+}
+
 void AudioMixer::mixBlock(double time)
 {
     std::fill(m_mix.begin(), m_mix.end(), 0.0f);
@@ -254,11 +504,19 @@ void AudioMixer::mixBlock(double time)
         std::fill(mix.begin(), mix.end(), 0.0f);
     for (auto &track : m_trackMix)
         std::fill(track.begin(), track.end(), 0.0f);
+    std::fill(m_monitorProgram.begin(), m_monitorProgram.end(), 0.0f);
     std::lock_guard lock(m_mutex);
     std::array<bool, kMonitorBuses> monitored{};
     for (auto &[id, tap] : m_taps)
         std::fill(tap.mix.begin(), tap.mix.end(), 0.0f);
-    for (AudioChannel &channel : m_channels) {
+    vst3_next_block();
+    orderChannels();
+    const AudioKeys keys = [this](std::uint64_t source) -> const float * {
+        const auto found = m_keys.find(std::to_string(source));
+        return found == m_keys.end() ? m_silence.data() : found->second.data();
+    };
+    for (const std::size_t next : m_order) {
+        AudioChannel &channel = m_channels[next];
         /* Muted and inactive inputs are still read, so their buffers stay
          * current; the filters run too, so they never start from stale state. */
         channel.input->read(time - channel.offset, kAudioBlock, m_scratch.data());
@@ -270,22 +528,21 @@ void AudioMixer::mixBlock(double time)
              * the old chain's sound fades into the new one's. */
             std::copy(m_scratch.begin(), m_scratch.end(), m_fadeScratch.begin());
             if (channel.fadeFrom)
-                channel.fadeFrom->process(m_fadeScratch.data(), kAudioBlock);
+                channel.fadeFrom->process(m_fadeScratch.data(), kAudioBlock, keys);
         }
         if (channel.filters)
-            channel.filters->process(m_scratch.data(), kAudioBlock);
+            channel.filters->process(m_scratch.data(), kAudioBlock, keys);
         if (channel.fadeLeft > 0) {
-            for (std::uint32_t f = 0; f < kAudioBlock; ++f) {
-                const std::uint32_t left = channel.fadeLeft > f ? channel.fadeLeft - f : 0;
-                const float old = float(left) / float(kFilterFade);
-                for (std::uint32_t c = 0; c < kAudioChannels; ++c) {
-                    const std::size_t i = std::size_t(f) * kAudioChannels + c;
-                    m_scratch[i] += (m_fadeScratch[i] - m_scratch[i]) * old;
-                }
-            }
-            channel.fadeLeft = channel.fadeLeft > kAudioBlock ? channel.fadeLeft - kAudioBlock : 0;
+            cross_fade(m_scratch, m_fadeScratch, channel.fadeLeft);
             if (channel.fadeLeft == 0)
                 channel.fadeFrom.reset();
+        }
+        /* What a sidechain hears of it: after its filters, before the fader;
+         * nothing while it is muted or off the program. */
+        if (const auto key = m_keys.find(channel.id); key != m_keys.end()) {
+            const float heard = channel.muted ? 0.0f : channel.presence ? channel.presence->program.at(time) : 1.0f;
+            for (std::size_t i = 0; i < m_scratch.size(); ++i)
+                key->second[i] = m_scratch[i] * heard;
         }
         /* The fader, pan and mute move across the block, not in one step.
          * A mono channel is mixed down after all of it: the sides never
@@ -368,16 +625,33 @@ void AudioMixer::mixBlock(double time)
             if (!wantsProgram && !wantsPreview)
                 continue;
             monitored[std::size_t(bus)] = true;
+            /* The monitored master goes through the master's filters: what
+             * the outputs hear apart from the rest. */
+            const bool filtered = bus == 0 && m_monitorMaster;
+            if (filtered && anyOutput > 0.0f)
+                addTo(m_monitorProgram, toOutput);
             std::array<float, kLevelSteps + 1> toMonitor;
             float any = 0.0f;
             for (std::uint32_t s = 0; s <= kLevelSteps; ++s) {
-                toMonitor[s] = std::max(wantsProgram ? program[s] : 0.0f, wantsPreview ? preview[s] : 0.0f);
+                toMonitor[s] = std::max(wantsProgram ? program[s] : 0.0f, wantsPreview ? preview[s] : 0.0f) - (filtered ? toOutput[s] : 0.0f);
                 any = std::max(any, toMonitor[s]);
             }
             if (any > 0.0f)
                 addTo(m_monitorMix[std::size_t(bus)], toMonitor);
         }
     }
+    /* The master's filters, before its volume. */
+    filterBus(m_masterBuses[kMasterMix], m_mix, true, keys);
+    for (int t = 0; t < kAudioTracks; ++t) {
+        MasterBus &bus = m_masterBuses[std::size_t(t)];
+        filterBus(bus, m_trackMix[std::size_t(t)], bus.follows == kNoMix || same_mix(m_channels, t, bus.follows), keys);
+    }
+    for (auto &[id, tap] : m_taps)
+        filterBus(tap.bus, tap.mix, tap_is_program(m_channels, tap.spec), keys);
+    filterBus(m_monitorBus, m_monitorProgram, monitor_is_program(m_channels), keys);
+    if (m_monitorMaster)
+        for (std::size_t i = 0; i < m_monitorProgram.size(); ++i)
+            m_monitorMix[0][i] += m_monitorProgram[i];
     /* A device with nothing to play is left to run out; the main one plays
      * silence while the master or preview is monitored. */
     for (int bus = 0; bus < kMonitorBuses; ++bus) {

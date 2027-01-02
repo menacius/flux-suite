@@ -32,6 +32,7 @@ enum class SourceKind {
     Scene,            /* another scene, drawn as one picture (the compositor draws it) */
     Slideshow,        /* images shown one after the other */
     VirtualSet,       /* a 3D studio, ray traced by Flux Render */
+    GameCapture,      /* a game's frames, by a hook inside it (game-capture-source.h) */
 };
 
 /* Sources that only make sound (no picture). */
@@ -48,14 +49,14 @@ enum class PixelLayout {
     Rgba, /* straight alpha */
     RgbaPremultiplied,
     Rgbx, /* alpha ignored */
-    Nv12, /* two planes of one texture, BT.709 limited unless SourcePicture::yuv */
+    Nv12, /* two planes of one texture (NV12, or P010 as `format`), BT.709 limited unless SourcePicture::yuv */
     ScRgb, /* linear FP16, Rec.709 primaries (HDR capture); alpha ignored */
     Linear, /* canvas units with straight alpha (a filtered picture) */
 };
 
 /* How the values of an Nv12 picture are read: flags, none of them BT.709 in
  * limited range the right way up. Chosen for a camera that says it wrong. */
-enum : std::uint32_t { kYuvFullRange = 1, kYuvBt601 = 2, kYuvFlipped = 4 };
+enum : std::uint32_t { kYuvFullRange = 1, kYuvBt601 = 2, kYuvFlipped = 4, kYuvBt2020 = 8, kYuvPq = 16, kYuvHlg = 32 };
 
 struct SourcePicture {
     RGHandle texture;
@@ -68,6 +69,12 @@ struct SourcePicture {
     float scale = 1.0f;
     float peak = 1.0f;
     std::uint32_t yuv = 0; /* Nv12: kYuv flags */
+    bool flipped = false;  /* RGB pictures whose first row is the bottom one (OpenGL) */
+    /* A filtered picture with what its effects draw outside it (a shadow):
+     * larger than the picture by these parts of its size on each side. Only
+     * a layer draws it; everything else takes `texture`. */
+    RGHandle spread{};
+    float spreadX = 0.0f, spreadY = 0.0f;
 };
 
 /* Render thread: a source that took long says where the time went, for the
@@ -110,6 +117,12 @@ struct SourceHealth {
     std::string message;
 };
 
+/* While the program starts, its window not yet open: sources load and stand
+ * ready, but none plays, is heard or counts as on air. Set by the program
+ * before the first source is made; clearing it starts them. */
+inline std::atomic<bool> g_sourcesHeld{false};
+inline bool sources_held() { return g_sourcesHeld.load(std::memory_order_relaxed); }
+
 class Source {
 public:
     virtual ~Source() = default;
@@ -118,6 +131,19 @@ public:
 
     /* Engine thread. Returns false when there is nothing to show yet. */
     virtual bool addToGraph(SourceFrameContext &frame, SourcePicture &picture) = 0;
+
+    /* A picture of a scene, for a source that shows scenes inside its own
+     * picture (a virtual set's places, a transition between two scenes):
+     * straight alpha, canvas units, the canvas's size. */
+    struct SceneInput {
+        SceneId scene = 0;
+        RGHandle texture; /* invalid: nothing to show */
+        RGTextureDesc desc;
+    };
+    /* Any thread: the scenes it shows. The compositor draws them first and
+     * hands them over with setInputs, in this order, before addToGraph. */
+    virtual std::vector<SceneId> inputScenes() const { return {}; }
+    virtual void setInputs(std::vector<SceneInput> /*inputs*/) {}
 
     /* Any thread: a short human-readable state ("1920×1080 · 60 fps",
      * "Waiting for the camera"). */

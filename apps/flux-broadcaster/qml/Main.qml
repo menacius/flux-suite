@@ -13,7 +13,7 @@ ApplicationWindow {
     minimumHeight: 640
     visible: false   /* main.cpp hands Qt the engine's device, then shows it */
     color: Theme.gutter
-    title: "Flux Broadcaster " + fluxVersion + (fluxDevelopmentVersion ? " — Development Version " + fluxDevelopmentVersion : "")
+    title: "Flux Broadcaster " + fluxVersion
 
     readonly property var stats: EngineController.stats
     readonly property bool anyLive: OutputController.streaming || OutputController.recording
@@ -139,6 +139,11 @@ ApplicationWindow {
             () => OutputController.toggleLive(), hotkeys.live)
         add(general, "record", OutputController.recording ? qsTr("Stop recording") : qsTr("Start recording"),
             () => OutputController.toggleKind("record"), hotkeys.record)
+        add(general, OutputController.recordingPaused ? "play" : "pause",
+            OutputController.recordingPaused ? qsTr("Resume recording") : qsTr("Pause recording"),
+            () => OutputController.toggleRecordingPause(), hotkeys.recordPause, OutputController.recording)
+        add(general, "source-camera", OutputController.virtualCamera ? qsTr("Stop the virtual camera") : qsTr("Start the virtual camera"),
+            () => OutputController.toggleVirtualCamera(), hotkeys.virtualCamera)
         add(general, "replay", qsTr("Save replay buffers"), () => window.saveReplays(), hotkeys.replay)
         add(general, "remove", qsTr("Stop every output"), () => OutputController.stopAll(), "", OutputController.live
             || OutputController.recording)
@@ -242,6 +247,7 @@ ApplicationWindow {
             add(layoutGroup, "layout", qsTr("Use the layout %1").arg(name), () => dockManager.applyProfile(name))
         add(layoutGroup, "refresh", qsTr("Reset to the default layout"), () => dockManager.resetLayout())
         add(layoutGroup, "keyboard", qsTr("Hotkeys…"), () => window.openHotkeys())
+        add(layoutGroup, "star", qsTr("Setup wizard…"), () => setupWizard.open())
         add(layoutGroup, "settings", qsTr("Settings…"), () => settingsDialog.open(), hotkeys.settings)
         add(layoutGroup, fullScreen ? "minimize" : "maximize", fullScreen ? qsTr("Leave full screen") : qsTr("Full screen"),
             () => window.toggleFullScreen(), hotkeys.fullScreen)
@@ -253,6 +259,7 @@ ApplicationWindow {
     Connections {
         target: EngineController
         function onLastErrorChanged() { window.toastMessage = EngineController.lastError; toast.show() }
+        function onScreenshotSaved(path) { window.toastMessage = qsTr("Screenshot saved: %1").arg(path); toast.show() }
         function onPluginSettingsRequested(key) {
             settingsDialog.page = settingsDialog.pageOf(key)
             settingsDialog.open()
@@ -263,6 +270,7 @@ ApplicationWindow {
     Connections {
         target: OutputController
         function onLastErrorChanged() { window.toastMessage = OutputController.lastError; toast.show() }
+        function onRemuxed(path) { window.toastMessage = qsTr("Remuxed: %1").arg(path); toast.show() }
     }
     Connections {
         target: Workspace
@@ -272,6 +280,50 @@ ApplicationWindow {
         id: workspaceMenu
         onTransitionTableRequested: transitionsDock.openTable()
         onSwitcherRequested: switcherWindow.open()
+        onObsImportRequested: obsImportWindow.open()
+        onMissingFilesRequested: missingFiles.check(true)
+        onCreateRequested: (kind) => (kind === "collection" ? collectionWizard : profileWizard).open()
+    }
+    SetupWizard {
+        id: setupWizard
+        transientParent: window
+        onObsImportRequested: obsImportWindow.open()
+        onRestartRequested: {
+            AppSettings.setRestart(1)
+            window.close()
+        }
+    }
+    CollectionWizard {
+        id: collectionWizard
+        transientParent: window
+        onObsImportRequested: obsImportWindow.open()
+    }
+    ProfileWizard {
+        id: profileWizard
+        transientParent: window
+        onObsImportRequested: obsImportWindow.open()
+    }
+    /* On a new install, once the window is there to stand on. */
+    Timer {
+        interval: 500
+        running: window.appReady && AppSettings.values.setupPending === true
+        onTriggered: setupWizard.open()
+    }
+    MissingFilesWindow { id: missingFiles }
+    /* Looked for once the program is up, and when another collection opens. */
+    Timer {
+        id: missingCheck
+        interval: 800
+        running: window.appReady
+        onTriggered: missingFiles.check(false)
+    }
+    Connections {
+        target: Workspace
+        function onCollectionChanged() { missingCheck.restart() }
+    }
+    ObsImportWindow {
+        id: obsImportWindow
+        transientParent: window
     }
 
     OutputSettingsPopup { id: outputSettings }
@@ -316,6 +368,17 @@ ApplicationWindow {
                 width: 28; height: 28
             }
             Text { text: "Flux Broadcaster"; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: Theme.titleFontSize; font.weight: Font.Bold }
+            Rectangle {
+                visible: fluxSafeMode
+                Layout.preferredWidth: safeText.implicitWidth + 16; Layout.preferredHeight: 22
+                radius: Theme.r(4); color: "transparent"; border.color: Theme.live
+                Text {
+                    id: safeText
+                    anchors.centerIn: parent
+                    text: qsTr("Safe mode")
+                    color: Theme.live; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; font.weight: Font.Bold
+                }
+            }
             Item { Layout.preferredWidth: 6 }
             /* The scene collection and the profile in use, right of the name: each opens its menu. */
             Repeater {
@@ -432,7 +495,7 @@ ApplicationWindow {
                 id: layoutButton
                 text: qsTr("Layout")
                 iconName: "layout"
-                ToolTip.visible: hovered; ToolTip.text: qsTr("Docks, saved layouts and hotkeys")
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Studio mode, docks, saved layouts and hotkeys")
                 onClicked: {
                     const p = layoutButton.mapToItem(layoutMenu.parent, 0, layoutButton.height + 4)
                     layoutMenu.x = Math.min(p.x, layoutMenu.parent.width - layoutMenu.width - 8)
@@ -440,14 +503,17 @@ ApplicationWindow {
                     layoutMenu.open()
                 }
             }
-            FluxButton {
-                text: qsTr("Studio mode")
-                iconName: "studio-mode"
-                checkable: true
-                checked: EngineController.studioMode
-                onToggled: EngineController.studioMode = checked
-            }
             Rectangle { width: 1; height: 24; color: Theme.border }
+            FluxButton {
+                text: qsTr("Virtual Camera")
+                iconName: "source-camera"
+                tone: OutputController.virtualCamera ? Theme.accent : Theme.button
+                toneHover: OutputController.virtualCamera ? Theme.accentHover : Theme.hover
+                textColor: OutputController.virtualCamera ? Theme.onAccent : Theme.text
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("The program as a camera in Zoom, Teams, Discord or a browser: choose “Flux Broadcaster Virtual Camera” there")
+                onClicked: OutputController.toggleVirtualCamera()
+            }
             FluxButton {
                 text: OutputController.recording ? qsTr("Stop recording") : qsTr("Record")
                 iconName: "record"
@@ -455,6 +521,15 @@ ApplicationWindow {
                 textColor: OutputController.recording ? Theme.bright : Theme.text
                 ToolTip.visible: hovered; ToolTip.text: qsTr("Starts or stops every recording output")
                 onClicked: OutputController.toggleKind("record")
+            }
+            FluxButton {
+                visible: OutputController.recording
+                text: OutputController.recordingPaused ? qsTr("Resume") : qsTr("Pause")
+                iconName: OutputController.recordingPaused ? "play" : "pause"
+                tone: OutputController.recordingPaused ? Theme.warning : Theme.button
+                textColor: OutputController.recordingPaused ? Theme.onAccent : Theme.text
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Holds every recording: what happens meanwhile is left out of the file")
+                onClicked: OutputController.toggleRecordingPause()
             }
             FluxButton {
                 id: goLiveButton
@@ -857,24 +932,21 @@ ApplicationWindow {
                         onChosen: (id) => EngineController.setSelectedBlend(id)
                     }
                     Text { text: qsTr("Scaling"); color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize; font.weight: Font.DemiBold; topPadding: 6 }
-                    /* Bilinear, or FSR 1 where the layer is drawn larger than its source. */
-                    Row {
-                        spacing: 4
-                        Repeater {
-                            model: [{ value: "bilinear", label: qsTr("Bilinear") }, { value: "fsr", label: qsTr("FSR 1") }]
-                            delegate: FluxButton {
-                                required property var modelData
-                                readonly property bool picked: (props.current.scaling || "bilinear") === modelData.value
-                                text: modelData.label
-                                compact: true
-                                enabled: props.editable
-                                tone: picked ? Theme.selection : Theme.button
-                                textColor: picked ? Theme.bright : Theme.text
-                                ToolTip.visible: hovered && modelData.value === "fsr"
-                                ToolTip.text: qsTr("AMD FSR 1: sharper edges where the source is drawn larger than it is. Costs a little GPU.")
-                                onClicked: EngineController.setLayerProperty("scaling", modelData.value === "fsr" ? 1 : 0)
-                            }
-                        }
+                    /* OBS's scale filtering, and FSR 1. */
+                    SettingChoice {
+                        width: parent.width
+                        enabled: props.editable
+                        iconName: "maximize"
+                        options: [
+                            { id: "bilinear", label: qsTr("Bilinear"), hint: qsTr("Fast, a little soft.") },
+                            { id: "point", label: qsTr("Point"), hint: qsTr("Whole pixels, sharp edges: for pixel art and old games.") },
+                            { id: "bicubic", label: qsTr("Bicubic"), hint: qsTr("Sharper than bilinear, up and down.") },
+                            { id: "lanczos", label: qsTr("Lanczos"), hint: qsTr("The sharpest of the classic filters; costs more GPU.") },
+                            { id: "area", label: qsTr("Area"), hint: qsTr("The mean of what each pixel covers: best when shrinking a lot.") },
+                            { id: "fsr", label: qsTr("FSR 1"), hint: qsTr("AMD FSR 1: sharper edges where the source is drawn larger than it is. Costs a little GPU.") }
+                        ]
+                        value: props.current.scaling || "bilinear"
+                        onChosen: (id) => EngineController.setLayerProperty("scaling", ["bilinear", "point", "bicubic", "lanczos", "area", "fsr"].indexOf(id))
                     }
                     NumberField { visible: props.current.scaling === "fsr"; width: parent.width; label: qsTr("Sharpness"); suffix: "%"; value: props.current.sharpness || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("sharpness", v) }
 
@@ -932,14 +1004,50 @@ ApplicationWindow {
             readonly property var view: Object.assign({ visibleOnly: true }, (dockManager.views && dockManager.views.mixer) || {})
             readonly property var strips: {
                 const visible = OutputController.channels /* those of what is visible; used, so that it follows them */
-                return view.visibleOnly === true ? visible : OutputController.channelsFor(false)
+                /* The filter on: what is visible or active, less the hidden
+                 * ones. Off: everything, the hidden ones marked. */
+                return view.visibleOnly === true ? visible.filter(c => !c.hidden) : OutputController.channelsFor(false)
+            }
+            /* The channels that have peaked, by id ("master" too), with the
+             * highest dBFS each went, until they are cleared or clicked.
+             * Here, so that it outlives a rebuild of the strips. */
+            property var clipped: ({})
+            /* When each peaked last, for clearing them by themselves; changed
+             * in place, at every peak. */
+            readonly property var clippedAt: ({})
+            readonly property int peakClearSeconds: Number(AppSettings.values.peakClearSeconds || 0)
+            Timer {
+                interval: 200
+                repeat: true
+                running: mixerDock.peakClearSeconds > 0 && Object.keys(mixerDock.clipped).length > 0
+                onTriggered: {
+                    const before = Date.now() - mixerDock.peakClearSeconds * 1000
+                    for (const id in mixerDock.clipped)
+                        if (!(mixerDock.clippedAt[id] > before))
+                            mixerDock.clearClipped(id)
+                }
+            }
+            function setClipped(id, db) {
+                clippedAt[id] = Date.now()
+                if (clipped[id] >= db)
+                    return
+                const next = Object.assign({}, clipped)
+                next[id] = db
+                clipped = next
+            }
+            function clearClipped(id) {
+                if (clipped[id] === undefined)
+                    return
+                const next = Object.assign({}, clipped)
+                delete next[id]
+                clipped = next
             }
             actions: [
                 FluxButton {
                     iconName: "visible"; compact: true; tone: "transparent"
                     checked: mixerDock.view.visibleOnly === true
                     ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Show only the audio of currently visible or active sources and scenes")
+                    ToolTip.text: qsTr("Show only the audio of currently visible or active sources and scenes. Off: every source, the hidden ones too.")
                     onClicked: dockManager.setView("mixer", Object.assign({}, mixerDock.view, { visibleOnly: !mixerDock.view.visibleOnly }))
                 },
                 FluxButton {
@@ -985,6 +1093,12 @@ ApplicationWindow {
                             global: modelData.global
                             filterCount: modelData.filterCount || 0
                             onSettingsRequested: sourceSettings.edit(modelData.source, "audio")
+                            mixerHidden: !!modelData.hidden
+                            onHiddenToggled: OutputController.setChannelHidden(channelId, !mixerHidden)
+                            clipped: mixerDock.clipped[modelData.id] !== undefined
+                            clippedDb: mixerDock.clipped[modelData.id] ?? 0
+                            onClipDetected: (db) => mixerDock.setClipped(channelId, db)
+                            onClipReset: mixerDock.clearClipped(channelId)
                             volumeDb: modelData.volumeDb
                             muted: modelData.muted
                             status: OutputController.channelStatus[modelData.id] || ""
@@ -1024,6 +1138,12 @@ ApplicationWindow {
                 anchors.margins: 10
                 master: true
                 name: qsTr("Master")
+                filterCount: OutputController.masterFilterCount
+                onSettingsRequested: masterFilters.open()
+                clipped: mixerDock.clipped["master"] !== undefined
+                clippedDb: mixerDock.clipped["master"] ?? 0
+                onClipDetected: (db) => mixerDock.setClipped("master", db)
+                onClipReset: mixerDock.clearClipped("master")
                 volumeDb: OutputController.masterVolumeDb
                 onVolumeMoved: (db) => OutputController.masterVolumeDb = db
                 level: OutputController.levels["master"] || [-90, -90]
@@ -1057,6 +1177,7 @@ ApplicationWindow {
             id: mediaDock
             dockId: "media"
             manager: dockManager
+            settingsWindow: sourceSettings
         }
         TeleprompterDock {
             id: teleprompterDock
@@ -1128,6 +1249,7 @@ ApplicationWindow {
                             onEnableRequested: (on) => OutputController.setOutputSetting(modelData.id, "enabled", on)
                             onSettingsRequested: outputSettings.edit(modelData.id)
                             onSaveRequested: OutputController.saveReplay(modelData.id)
+                            onPauseRequested: OutputController.toggleOutputPause(modelData.id)
                         }
                     }
                 }
@@ -1162,18 +1284,38 @@ ApplicationWindow {
         ready: window.appReady
         shortcutCommands: window.interfaceCommands
         shortcutKeys: hotkeyActions.byId
+        shortcutsPaused: Hotkeys.capturing
         onShortcutUndoRedo: (again, focusItem) => window.undoRedo(again, focusItem)
-        pluginDocks: EngineController.pluginDocks
+        pluginDocks: EngineController.pluginDocks.concat(window.webDocks)
         dockBadges: EngineController.pluginDockBadges
     }
     ProjectorManager { id: projectorManager; ready: window.appReady }
-    LayoutMenu { id: layoutMenu; manager: dockManager; onHotkeysRequested: window.openHotkeys() }
+    LayoutMenu {
+        id: layoutMenu; manager: dockManager
+        onHotkeysRequested: window.openHotkeys()
+        onWebDocksRequested: webDocksWindow.open()
+    }
+    WebDocksWindow { id: webDocksWindow }
     SceneSwitcherWindow { id: switcherWindow }
-    SourceSettingsWindow { id: sourceSettings }
+    SourceSettingsWindow { id: sourceSettings; onInteractRequested: (source) => interactWindow.interact(source) }
+    MasterFiltersWindow { id: masterFilters }
+    InteractWindow { id: interactWindow }
     SettingsDialog {
         id: settingsDialog
+        onMultiviewRequested: projectorManager.open("multiview", 0, EngineController.viewCanvasId(), -1)
         actions: hotkeyActions
         onResetLayoutRequested: dockManager.resetLayout()
+        onOutputSettingsRequested: (id) => {
+            window.raise()
+            window.requestActivate()
+            outputSettings.edit(id)
+        }
+        onSetupRequested: { settingsDialog.close(); setupWizard.open() }
+        onRestartRequested: (safe) => {
+            AppSettings.setRestart(safe ? 2 : 1)
+            settingsDialog.close()
+            window.close()
+        }
         onSourceSettingsRequested: (source) => sourceSettings.edit(source, "audio")
     }
     Component {
@@ -1185,19 +1327,89 @@ ApplicationWindow {
             }
         }
     }
+    /* Browser docks, made and removed as their list changes. */
+    property var webDocks: []
+    Component {
+        id: webDockComponent
+        WebDock { manager: dockManager }
+    }
+    Component {
+        id: broadcastDockComponent
+        BroadcastDock {}
+    }
+    function createWebDock(info) {
+        return (info.account ? broadcastDockComponent : webDockComponent).createObject(dockHolder, { info: info })
+    }
+    function webDockList() {
+        return (AppSettings.values.webDocks || []).map(d => ({ key: "web:" + d.id, title: d.title || d.url,
+                                                              icon: "source-browser", url: d.url }))
+            .concat(Accounts.docks)
+    }
+    function connectDock(docks, id) {
+        const dock = docks[id]
+        dock.closeRequested.connect(() => dockManager.setHidden(id, true))
+        dock.locked = Qt.binding(() => dockManager.locked)
+        dock.dragMoved.connect(p => dockManager.dragMoved(id, p, dock.Window.window))
+        dock.dragFinished.connect(p => dockManager.dragFinished(id, p, dock.Window.window))
+    }
+    /* The profile whose accounts' docks are shown. */
+    property string docksProfile: Workspace.profile
+    function syncWebDocks() {
+        const next = webDockList()
+        const switched = docksProfile !== Workspace.profile
+        docksProfile = Workspace.profile
+        if (JSON.stringify(next) === JSON.stringify(webDocks))
+            return
+        const docks = Object.assign({}, dockManager.docks)
+        const added = []
+        /* The docks of the profile left keep their places for its return. */
+        dockManager.rememberPlaces(webDocks.map(d => d.key).filter(key => key.startsWith("web:account-") && !next.some(d => d.key === key)))
+        for (const key in docks)
+            if (key.startsWith("web:") && !next.some(d => d.key === key)) {
+                dockManager.releaseDock(key)
+                docks[key].destroy()
+                delete docks[key]
+            }
+        for (const info of next) {
+            if (docks[info.key]) {
+                docks[info.key].info = info
+                continue
+            }
+            docks[info.key] = createWebDock(info)
+            connectDock(docks, info.key)
+            added.push(info.key)
+        }
+        webDocks = next
+        dockManager.docks = docks
+        dockManager.refreshDocks()
+        for (const key of (switched ? dockManager.restorePlaces(added) : added))
+            dockManager.setHidden(key, false)
+    }
+    Connections {
+        target: AppSettings
+        function onChanged() { window.syncWebDocks() }
+    }
+    Connections {
+        target: Accounts
+        function onDocksChanged() { window.syncWebDocks() }
+    }
+    Connections {
+        target: Workspace
+        function onChanged() { window.syncWebDocks() }
+    }
+    /* Automations too wait for the window: they start sources and graphics. */
+    onAppReadyChanged: if (appReady) SceneSwitcher.start()
     Component.onCompleted: {
-        SceneSwitcher.start()
         const docks = Object.assign({}, dockManager.docks)
         for (const info of EngineController.pluginDocks)
             docks[info.key] = pluginDockComponent.createObject(dockHolder, { info: info })
+        const web = webDockList()
+        for (const info of web)
+            docks[info.key] = createWebDock(info)
+        webDocks = web
         dockManager.docks = docks
-        for (const id in dockManager.docks) {
-            const dock = dockManager.docks[id]
-            dock.closeRequested.connect(() => dockManager.setHidden(id, true))
-            dock.locked = Qt.binding(() => dockManager.locked)
-            dock.dragMoved.connect(p => dockManager.dragMoved(id, p, dock.Window.window))
-            dock.dragFinished.connect(p => dockManager.dragFinished(id, p, dock.Window.window))
-        }
+        for (const id in dockManager.docks)
+            connectDock(dockManager.docks, id)
         dockManager.load()
     }
     /* Closing stops every output: ask first, if the settings say so. */
@@ -1208,6 +1420,7 @@ ApplicationWindow {
             exitConfirm.open()
             return
         }
+        setupWizard.leaving = true
         dockManager.shutdown()
         projectorManager.shutdown()
         /* Their windows go only later: they would keep the program running. */
@@ -1240,7 +1453,7 @@ ApplicationWindow {
             RowLayout {
                 spacing: 8
                 Item { Layout.fillWidth: true }
-                FluxButton { text: qsTr("Keep running"); compact: true; onClicked: exitConfirm.close() }
+                FluxButton { text: qsTr("Keep running"); compact: true; onClicked: { AppSettings.setRestart(0); exitConfirm.close() } }
                 FluxButton {
                     text: qsTr("Stop and close")
                     compact: true
@@ -1291,30 +1504,67 @@ ApplicationWindow {
                 text: window.encodesSummary()
                 color: Theme.muted; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize
             }
-            /* Shaders compiled for the first time: here and in the renderer
-             * of the graphics. */
-            RowLayout {
-                id: shaderStatus
-                readonly property int done: window.stats.shadersDone || 0
-                readonly property int total: window.stats.shadersTotal || 0
-                readonly property int percent: total ? Math.floor(100 * done / total) : 100
-                visible: total > 0
-                spacing: 8
-                Text {
-                    text: qsTr("Compiling shaders %1 of %2 (%3%)").arg(Math.min(shaderStatus.done + 1, shaderStatus.total))
-                              .arg(shaderStatus.total).arg(shaderStatus.percent)
-                    color: Theme.accentText; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize
-                }
-                Rectangle {
-                    Layout.preferredWidth: 90
-                    Layout.preferredHeight: 4
-                    radius: 2
-                    color: Theme.border
-                    Rectangle { width: parent.width * shaderStatus.percent / 100; height: parent.height; radius: 2; color: Theme.accentText }
-                }
-            }
             Item { Layout.fillWidth: true }
-            Text { text: fluxDevelopmentVersion ? "Development Version " + fluxDevelopmentVersion : "v" + fluxVersion; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
+            ActivityStatus {
+                id: activity
+                /* When each began, for how long it has run. */
+                readonly property var began: ({ at: {} })
+                property int tick: 0
+                Timer { interval: 1000; repeat: true; running: activity.busy; onTriggered: ++activity.tick }
+                function timed(list) {
+                    const starts = {}, now = Date.now()
+                    for (const job of list) {
+                        starts[job.key] = began.at[job.key] || now
+                        job.seconds = Math.floor((now - starts[job.key]) / 1000)
+                        job.left = job.progress > 0.03 && job.seconds > 3 ? Math.ceil(job.seconds / job.progress - job.seconds) : -1
+                    }
+                    began.at = starts
+                    return list
+                }
+                readonly property var list: {
+                    const all = [], stats = window.stats, remux = OutputController.remuxing, tested = SpeedTest.phase
+                    /* Shaders compiled for the first time: here and in the
+                     * renderer of the graphics. */
+                    if (stats.shadersTotal > 0) {
+                        const done = stats.shadersDone || 0, total = stats.shadersTotal
+                        all.push({ key: "shaders", title: qsTr("Compiling shaders"), progress: done / total,
+                                   text: qsTr("Compiling shaders %1 of %2").arg(Math.min(done + 1, total)).arg(total),
+                                   detail: qsTr("%1 of %2 are ready").arg(done).arg(total),
+                                   hint: qsTr("The graphics card's programs for graphics, virtual sets and effects. It happens once, the first time each is needed or after a new graphics driver.") })
+                    }
+                    /* No telling how far it is. */
+                    if (stats.nvidiaLoading === true)
+                        all.push({ key: "nvidia", title: qsTr("Loading the NVIDIA model…"), progress: -1,
+                                   hint: qsTr("For the noise and echo removal. Until it is ready the sound passes as it is.") })
+                    if (remux.name)
+                        all.push({ key: "remux " + remux.name, title: qsTr("Remuxing to MP4"), progress: remux.progress, stop: true, stopping: remux.stopping,
+                                   text: qsTr("Remuxing to MP4: %1").arg(remux.name), detail: remux.name,
+                                   hint: qsTr("The recording is copied into an MP4 without encoding again. The original stays as it is."),
+                                   more: remux.waiting > 0 ? qsTr("%n more waiting: %1", "", remux.waiting).arg(remux.next.join(", ") + (remux.waiting > remux.next.length ? "…" : "")) : "" })
+                    for (const item of ContentStore.items)
+                        if (item.busy)
+                            all.push({ key: "content", title: qsTr("Downloading %1").arg(item.name), progress: ContentStore.progress,
+                                       detail: [item.version ? "v" + item.version : "", item.size > 0 ? qsTr("%1 of %2 MB").arg((item.size * ContentStore.progress / 1e6).toFixed(1)).arg((item.size / 1e6).toFixed(1)) : ""].filter(s => s).join("  ·  ") })
+                    if (SpeedTest.running)
+                        all.push({ key: "speed", title: qsTr("Speed test"), progress: SpeedTest.progress, stop: true,
+                                   detail: (tested === "download" ? qsTr("Measuring the download") : tested === "upload" ? qsTr("Measuring the upload") : qsTr("Measuring the latency"))
+                                           + (SpeedTest.currentKbps > 0 ? "  ·  " + (SpeedTest.currentKbps / 1000).toFixed(1) + " Mbps" : "") })
+                    return all
+                }
+                jobs: { tick; return timed(list) }
+                onStopRequested: (key) => { if (key.startsWith("remux")) OutputController.cancelRemux(); else if (key === "speed") SpeedTest.cancel() }
+            }
+            Text { text: "v" + fluxVersion; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
+            /* The date and time, when the settings ask for it. */
+            Text {
+                id: statusClock
+                property date now: new Date()
+                visible: AppSettings.values.statusClock === true
+                         && (AppSettings.values.statusClockFullScreenOnly !== true || window.fullScreen)
+                text: now.toLocaleDateString(Qt.locale(), "ddd d MMM yyyy") + "   " + Qt.formatTime(now, "HH:mm:ss")
+                color: Theme.text; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize; font.weight: Font.Bold
+                Timer { interval: 100; repeat: true; triggeredOnStart: true; running: statusClock.visible; onTriggered: statusClock.now = new Date() }
+            }
         }
     }
 }

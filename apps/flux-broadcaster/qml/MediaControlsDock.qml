@@ -10,6 +10,7 @@ Panel {
     id: dock
     title: qsTr("Media Controls")
     property var manager
+    property var settingsWindow
 
     /* The view is kept in layouts.json ("views.media"). */
     readonly property var view: Object.assign({ visibleOnly: false, remaining: false }, (manager && manager.views && manager.views.media) || {})
@@ -63,15 +64,26 @@ Panel {
             readonly property bool live: !!media.live
             /* A narrow dock: the buttons, and what is left. */
             readonly property bool slim: width < 240
+            /* There a playlist's buttons fill their line. */
+            readonly property bool gearBelow: slim && (media.count || 0) > 1
             readonly property bool filesShown: dock.opened[modelData.source] === true && !live
             property var settings: ({})
             function readSettings() { settings = EngineController.sourceInfo(modelData.source).settings || ({}) }
-            onFilesShownChanged: if (filesShown) readSettings()
-            Component.onCompleted: if (filesShown) readSettings()
+            Component.onCompleted: readSettings()
             Connections {
-                target: card.filesShown ? EngineController : null
+                target: EngineController
                 function onSelectionChanged() { card.readSettings() }
             }
+            /* The section of the file, or of the playlist's item that plays,
+             * as text; empty: the whole file. */
+            readonly property string sectionText: {
+                const lines = String(settings.playlist || "").split("\n").filter(x => x.trim() !== "")
+                const part = lines.length > 1 ? (lines[media.index === undefined ? 0 : media.index] || "").split("\t")
+                                              : ["", settings.in, settings.out]
+                const from = Number(part[1] || 0), to = Number(part[2] || 0)
+                return !live && (from > 0 || to > 0) ? MediaTime.section(from, to) : ""
+            }
+            function editSource() { dock.settingsWindow.edit(modelData.source) }
             readonly property bool playing: !media.paused && !media.ended && !media.waiting
             readonly property bool seekable: !live && (media.duration || 0) > 0
             readonly property string stateText: !media.hasOwnProperty("position") ? qsTr("Not loaded")
@@ -103,6 +115,7 @@ Panel {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 6
+                    TapHandler { onDoubleTapped: card.editSource() }
                     FluxIcon { name: card.modelData.icon; size: 14; color: Theme.muted }
                     Text {
                         Layout.fillWidth: true
@@ -134,8 +147,56 @@ Panel {
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.smallFontSize
                     }
+                    IconToggle {
+                        visible: !card.slim
+                        name: "settings"
+                        onClicked: card.editSource()
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("Source properties")
+                    }
                 }
-
+                /* What plays of the file; its list, when shown, has it too. */
+                RowLayout {
+                    readonly property bool section: card.sectionText !== "" && !card.filesShown
+                    visible: section || card.gearBelow
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Rectangle {
+                        visible: parent.section
+                        implicitWidth: sectionRow.implicitWidth + 12
+                        implicitHeight: 18
+                        radius: Theme.r(9)
+                        color: Theme.selection
+                        Row {
+                            id: sectionRow
+                            anchors.centerIn: parent
+                            spacing: 4
+                            FluxIcon { anchors.verticalCenter: parent.verticalCenter; name: "scissors"; size: 11; color: Theme.accentText }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: card.sectionText
+                                color: Theme.accentText
+                                font.family: Theme.monoFamily
+                                font.pixelSize: Theme.smallFontSize
+                            }
+                        }
+                        HoverHandler { id: sectionHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: dock.toggleFiles(card.modelData.source) }
+                        ToolTip.visible: sectionHover.hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("The section that plays: click to change it")
+                    }
+                    Item { Layout.fillWidth: true }
+                    IconToggle {
+                        name: "settings"
+                        visible: card.gearBelow
+                        onClicked: card.editSource()
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("Source properties")
+                    }
+                }
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 2
@@ -197,6 +258,13 @@ Panel {
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Its files: order, sections, and what plays now")
                         onClicked: dock.toggleFiles(card.modelData.source)
+                    }
+                    FluxButton { /* wider, it is beside the name */
+                        iconName: "settings"; compact: true; tone: "transparent"
+                        visible: card.slim && !card.gearBelow
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Source properties")
+                        onClicked: card.editSource()
                     }
                 }
                 Loader {

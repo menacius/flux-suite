@@ -64,6 +64,10 @@
 #include <unordered_map>
 
 /* Forward declarations for sub-widgets */
+namespace flux::workspace {
+class HeaderChip;
+}
+
 class CanvasPreview;
 class LayerStack;
 class TimelineWidget;
@@ -218,6 +222,7 @@ private:
         NewProject, OpenProject, Import, Save, SaveAs, SaveAsAsset, SaveInLibrary,
         Close, ExportMedia, ProjectSettings, Exit
     };
+    void build_header(QMenuBar *menu_bar);
     void build_file_menu(QMenuBar *menu_bar);
     QAction *register_file_command(QMenu *menu, FileCommand command,
                                    const QString &text,
@@ -631,6 +636,7 @@ private:
     QAction         *act_guide_coordinates_ = nullptr;
     QAction         *act_canvas_border_visible_ = nullptr;
     QAction         *act_live_editing_ = nullptr;
+    flux::workspace::HeaderChip *project_chip_ = nullptr;
     QAction         *act_undo_ = nullptr;
     QAction         *act_redo_ = nullptr;
     QAction         *act_export_media_ = nullptr;

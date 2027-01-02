@@ -8,7 +8,7 @@
  * package is checked against the SHA-256 the catalog gives for it. The URLs
  * must be HTTPS under the update host.
  *
- * A theme is in use as soon as it is downloaded. A plugin's DLL may be
+ * A theme or a connector is in use as soon as it is downloaded. A plugin's DLL may be
  * loaded, so it is kept aside and put in place (or removed) at the next
  * start, before the plugins load: applyPending().
  *
@@ -42,16 +42,20 @@ class ContentStore : public QObject {
     /* "" (not asked yet), "loading", "ready", "error". */
     Q_PROPERTY(QString state READ state NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
-    /* "theme" or "plugin" when the error is of one download or removal, empty
+    /* "theme", "plugin" or "connector" when the error is of one download or removal, empty
      * when it is of the list. */
     Q_PROPERTY(QString errorType READ errorType NOTIFY changed)
-    /* [{ key, type ("theme", "plugin"), name, version, author, description,
+    /* [{ key, type ("theme", "plugin", "connector"), name, version, author, description,
      * size, installed, installedVersion, update, removing, waiting (for a
      * restart), busy }]: what the catalog offers, and what was downloaded
      * before and is no longer offered. */
     Q_PROPERTY(QVariantList items READ items NOTIFY changed)
     /* The one being downloaded: how far, 0 to 1. */
     Q_PROPERTY(double progress READ progress NOTIFY progressChanged)
+    /* The connectors downloaded (Settings → Accounts), each as its file
+     * describes it (infrastructure/content-catalog/README.md). They are data,
+     * not code: web pages to dock and a streaming server. */
+    Q_PROPERTY(QVariantList connectors READ connectors NOTIFY connectorsChanged)
 
 public:
     static ContentStore *instance();
@@ -64,6 +68,7 @@ public:
     QString errorType() const { return m_actionError.isEmpty() ? QString() : m_actionType; }
     QVariantList items() const { return m_items; }
     double progress() const { return m_progress; }
+    QVariantList connectors() const;
 
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void install(const QString &key);
@@ -72,6 +77,7 @@ public:
 signals:
     void changed();
     void progressChanged();
+    void connectorsChanged();
 
 private:
     struct Entry {
@@ -89,6 +95,7 @@ private:
     const Entry *entry(const QString &key) const;
     void finishInstall(const Entry &entry, const QString &package);
     bool installTheme(const Entry &entry, const QString &package, QString *error);
+    bool installConnector(const Entry &entry, const QString &package, QString *error);
     bool stagePlugin(const Entry &entry, const QString &package, QString *error);
 
     QNetworkAccessManager m_network;

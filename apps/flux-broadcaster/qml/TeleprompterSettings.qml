@@ -24,6 +24,7 @@ ColumnLayout {
         onToggled: (on) => Teleprompter.setValue(key, on)
     }
     component Number_: NumberField {
+        wheelNeedsFocus: true
         property string key
         compact: true
         Layout.preferredWidth: 110

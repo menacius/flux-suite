@@ -35,6 +35,10 @@ bool waitUntil(const std::function<bool()> &condition, int timeoutMs)
 
 int main(int argc, char **argv)
 {
+    /* This program also stands in for the Flux Vision renderer below. When the
+     * export window starts it for a preview it has no picture to give, and must
+     * not run the whole test again, which would start itself without end. */
+    if (argc > 1) return 1;
     QApplication app(argc, argv);
     QCoreApplication::setOrganizationName(QStringLiteral("FluxEncoderTests"));
     QCoreApplication::setApplicationName(QStringLiteral("StartupIpcPreset"));
@@ -130,6 +134,36 @@ int main(int argc, char **argv)
         if(!waitUntil([&]{return !cancelDialog.isActive();},5000))return 9;
         QApplication::processEvents();
         if(queue->rowCount()!=1)return 10;
+
+        /* A Flux Vision sequence: its own file, its format in the request, and
+         * the part between its in and out points. */
+        qputenv("FLUX_VISION_RENDERER_EXECUTABLE", QCoreApplication::applicationFilePath().toUtf8());
+        QJsonObject visionSource{
+            {QStringLiteral("application"), QStringLiteral("flux-vision")},
+            {QStringLiteral("project_id"), QStringLiteral("sequence-1")},
+            {QStringLiteral("project_name"), QStringLiteral("Vision film")},
+            {QStringLiteral("project_store_path"), storePath},
+            {QStringLiteral("width"), 1080},
+            {QStringLiteral("height"), 1920},
+            {QStringLiteral("frame_rate"), 50.0},
+            {QStringLiteral("duration_ms"), 9000}};
+        error.clear();
+        if(window.openExportFromIpc(visionSource,options,&error)==false||!error.isEmpty())return 14;
+        QTimer acceptVision;
+        acceptVision.setInterval(10);
+        flux::RenderProfile offered;
+        QObject::connect(&acceptVision,&QTimer::timeout,&window,[&]{
+            if(auto *dialog=window.findChild<flux::ProfileEditorDialog *>()){
+                acceptVision.stop();
+                offered=dialog->profile();
+                dialog->accept();
+            }
+        });
+        acceptVision.start();
+        if(!waitUntil([&]{return queue->rowCount()==2;},5000))return 15;
+        if(offered.width!=1080||offered.height!=1920||offered.frameRate!=50.0)return 16;
+        visionSource.insert(QStringLiteral("project_store_path"),storePath+QStringLiteral(".gone"));
+        if(window.openExportFromIpc(visionSource,options,&error)||error.isEmpty())return 17;
 
         flux::RenderProfile sourceOverride;
         sourceOverride.name=QStringLiteral("Override Test");

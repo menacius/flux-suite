@@ -50,6 +50,11 @@ FluxWindow {
         const all = EncodingProfiles.profiles
         return all.filter(p => p.recording === recording).concat(all.filter(p => p.recording !== recording))
     }
+    readonly property bool oneTrack: s.kind === "stream" && s.protocol !== "srt" && s.protocol !== "rist"
+    function addVariable(name) {
+        nameField.insert(nameField.cursorPosition, "{" + name + "}")
+        set("fileName", nameField.text)
+    }
     function set(key, value) { OutputController.setOutputSetting(outputId, key, value) }
     /* Asked for when the window first opens: finding them takes a moment. */
     property var encoders: []
@@ -78,6 +83,44 @@ FluxWindow {
         }
     }
 
+    FileDialog {
+        id: remuxDialog
+        title: qsTr("Recordings to remux to MP4")
+        fileMode: FileDialog.OpenFiles
+        nameFilters: [qsTr("Video files (*.mkv *.flv *.ts *.mov)")]
+        onAccepted: OutputController.remuxFiles(selectedFiles)
+    }
+    FluxMenu {
+        id: variables
+        implicitWidth: 300
+        /* [{ label, name }]: the built-in ones, then the graphics' fields. */
+        readonly property var list: {
+            const out = [["date", qsTr("Date")], ["time", qsTr("Time")], ["output", qsTr("Output name")],
+                         ["scene", qsTr("Program scene")], ["collection", qsTr("Scene collection")],
+                         ["profile", qsTr("Profile")], ["resolution", qsTr("Resolution")], ["fps", qsTr("Frame rate")],
+                         ["part", qsTr("Part number of a split file")]].map(v => ({ name: v[0], label: v[1] }))
+            for (const graphic of EngineController.graphics) {
+                const columns = graphic.columns || []
+                if (!graphic.inCollection || !(graphic.cells || []).length)
+                    continue
+                for (const column of columns)
+                    out.push({ name: graphic.name + "." + column, label: graphic.name + " · " + column })
+            }
+            return out
+        }
+        Instantiator {
+            model: variables.list
+            delegate: FluxMenuItem {
+                required property var modelData
+                iconName: modelData.name.indexOf(".") > 0 ? "source-title" : "variable"
+                text: modelData.label + "  {" + modelData.name + "}"
+                onTriggered: settingsPopup.addVariable(modelData.name)
+            }
+            onObjectAdded: (index, object) => variables.insertItem(index, object)
+            onObjectRemoved: (index, object) => variables.removeItem(object)
+        }
+    }
+
     FolderDialog {
         id: folderDialog
         title: qsTr("Folder")
@@ -98,6 +141,13 @@ FluxWindow {
         font.family: Theme.fontFamily
         font.pixelSize: Theme.fontSize
         Layout.preferredWidth: 150
+    }
+    component Note: Text {
+        Layout.fillWidth: true
+        wrapMode: Text.WordWrap
+        color: Theme.muted
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.smallFontSize
     }
     component Field: TextField {
         implicitHeight: 28
@@ -178,8 +228,8 @@ FluxWindow {
                 Label { text: qsTr("Protocol") }
                 Choice { iconName: "stream";
                     settingKey: "protocol"
-                    values: ["rtmp", "srt", "whip"]
-                    model: [qsTr("RTMP / RTMPS"), qsTr("SRT"), qsTr("WHIP (WebRTC)")]
+                    values: ["rtmp", "srt", "rist", "whip"]
+                    model: [qsTr("RTMP / RTMPS"), qsTr("SRT"), qsTr("RIST"), qsTr("WHIP (WebRTC)")]
                 }
             }
             RowLayout {
@@ -189,6 +239,7 @@ FluxWindow {
                 Field {
                     text: settingsPopup.s.server || ""
                     placeholderText: settingsPopup.s.protocol === "srt" ? "srt://host:port?latency=200000"
+                                   : settingsPopup.s.protocol === "rist" ? "rist://host:port?buffer=1000"
                                    : settingsPopup.s.protocol === "whip" ? "https://host/whip/endpoint"
                                    : "rtmps://a.rtmp.youtube.com/live2  ·  rtmp://live.twitch.tv/app"
                     onEditingFinished: settingsPopup.set("server", text)
@@ -197,7 +248,7 @@ FluxWindow {
             RowLayout {
                 visible: settingsPopup.s.kind === "stream"
                 Layout.fillWidth: true
-                Label { text: settingsPopup.s.protocol === "whip" ? qsTr("Bearer token") : settingsPopup.s.protocol === "srt" ? qsTr("Stream ID") : qsTr("Stream key") }
+                Label { text: settingsPopup.s.protocol === "whip" ? qsTr("Bearer token") : settingsPopup.s.protocol === "srt" ? qsTr("Stream ID") : settingsPopup.s.protocol === "rist" ? qsTr("Secret (encryption)") : qsTr("Stream key") }
                 Field {
                     echoMode: TextInput.Password
                     placeholderText: settingsPopup.s.hasKey ? qsTr("Saved (encrypted): type to replace")
@@ -213,6 +264,23 @@ FluxWindow {
                 font.pixelSize: Theme.smallFontSize
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
+            }
+
+            NumberField {
+                visible: settingsPopup.s.kind === "stream"
+                wheelNeedsFocus: true
+                Layout.fillWidth: true
+                label: qsTr("Delay")
+                suffix: "s"
+                from: 0; to: 900
+                value: settingsPopup.s.delaySeconds || 0
+                onCommitted: (v) => settingsPopup.set("delaySeconds", v)
+            }
+            Note {
+                visible: settingsPopup.s.kind === "stream" && (settingsPopup.s.delaySeconds || 0) > 0
+                text: qsTr("Everything is sent this much later, and the server is connected to only then. Stopping ends the stream at once: what still waits is not sent. It is kept in memory (about %1 MB).")
+                      .arg(Math.ceil(((settingsPopup.s.bitrate || 0) + (settingsPopup.s.audioBitrate || 0))
+                                     * (settingsPopup.s.delaySeconds || 0) / 8192))
             }
 
             /* Record and replay */
@@ -245,12 +313,70 @@ FluxWindow {
                 }
             }
             NumberField {
+                wheelNeedsFocus: true
                 visible: settingsPopup.s.kind === "replay"
                 Layout.fillWidth: true
                 label: qsTr("Length")
                 suffix: "s"
                 value: settingsPopup.s.replaySeconds || 30
                 onCommitted: (v) => settingsPopup.set("replaySeconds", v)
+            }
+
+            RowLayout {
+                visible: settingsPopup.s.kind !== "stream"
+                Layout.fillWidth: true
+                Label { text: qsTr("File name") }
+                Field {
+                    id: nameField
+                    text: settingsPopup.s.fileName || ""
+                    placeholderText: "{output} {date} {time}"
+                    onEditingFinished: settingsPopup.set("fileName", text)
+                }
+                FluxButton {
+                    iconName: "variable"; compact: true
+                    ToolTip.visible: hovered && !variables.visible; ToolTip.text: qsTr("Add a variable")
+                    onClicked: variables.popup()
+                }
+            }
+            Note {
+                visible: settingsPopup.s.kind !== "stream"
+                /* The graphics named as they change on air. */
+                text: {
+                    const unused = [EngineController.graphics, settingsPopup.s.name]
+                    return qsTr("For example: %1").arg(OutputController.fileNamePreview(settingsPopup.outputId,
+                                                                                        nameField.text))
+                }
+            }
+            NumberField {
+                visible: settingsPopup.s.kind === "record" && settingsPopup.s.format !== "hls"
+                wheelNeedsFocus: true
+                Layout.fillWidth: true
+                label: qsTr("New file every")
+                suffix: "min"
+                from: 0; to: 1440
+                value: settingsPopup.s.splitMinutes || 0
+                onCommitted: (v) => settingsPopup.set("splitMinutes", v)
+            }
+            NumberField {
+                visible: settingsPopup.s.kind === "record" && settingsPopup.s.format !== "hls"
+                wheelNeedsFocus: true
+                Layout.fillWidth: true
+                label: qsTr("New file at")
+                suffix: "MB"
+                from: 0; to: 1048576
+                value: settingsPopup.s.splitMegabytes || 0
+                onCommitted: (v) => settingsPopup.set("splitMegabytes", v)
+            }
+            Note {
+                visible: settingsPopup.s.kind === "record" && settingsPopup.s.format !== "hls"
+                text: qsTr("0: no limit. The next file starts at the first keyframe past the limit, with nothing lost in between.")
+            }
+            FluxSwitch {
+                visible: settingsPopup.s.kind !== "stream" && settingsPopup.s.format === "mkv"
+                text: qsTr("Remux to MP4 when a file is complete")
+                hint: qsTr("Copied without encoding again; the MKV stays.")
+                checked: settingsPopup.s.remux === true
+                onToggled: (on) => settingsPopup.set("remux", on)
             }
 
             /* Feed */
@@ -387,6 +513,7 @@ FluxWindow {
                 }
             }
             NumberField {
+                wheelNeedsFocus: true
                 Layout.fillWidth: true
                 visible: settingsPopup.s.rateControl !== "cqp"
                 label: qsTr("Bitrate")
@@ -395,6 +522,7 @@ FluxWindow {
                 onCommitted: (v) => settingsPopup.set("bitrate", Math.round(v))
             }
             NumberField {
+                wheelNeedsFocus: true
                 Layout.fillWidth: true
                 visible: settingsPopup.s.rateControl === "cqp"
                 label: qsTr("Quality (CQ, lower is better)")
@@ -411,6 +539,7 @@ FluxWindow {
                 }
             }
             NumberField {
+                wheelNeedsFocus: true
                 Layout.fillWidth: true
                 decimals: 1
                 step: 0.5
@@ -434,20 +563,28 @@ FluxWindow {
             }
             RowLayout {
                 Layout.fillWidth: true
-                Label { text: qsTr("Audio track") }
-                Choice { iconName: "audio-input";
-                    settingKey: "audioTrack"
-                    values: [1, 2, 3, 4, 5, 6]
-                    model: [qsTr("Track 1 (default)"), qsTr("Track 2"), qsTr("Track 3"), qsTr("Track 4"), qsTr("Track 5"), qsTr("Track 6")]
+                spacing: 4
+                Label { text: qsTr("Audio tracks") }
+                Repeater {
+                    model: 6
+                    delegate: FluxButton {
+                        required property int index
+                        readonly property int mask: settingsPopup.s.audioTracks || 1
+                        text: String(index + 1)
+                        compact: true
+                        tone: (mask & (1 << index)) !== 0 ? Theme.accent : Theme.button
+                        toneHover: (mask & (1 << index)) !== 0 ? Theme.accentHover : Theme.hover
+                        /* One stream: a choice. Else each on or off. */
+                        onClicked: settingsPopup.set("audioTracks", settingsPopup.oneTrack ? 1 << index
+                                                                                          : mask ^ (1 << index))
+                    }
                 }
+                Item { Layout.fillWidth: true }
             }
-            Text {
-                Layout.fillWidth: true
-                wrapMode: Text.WordWrap
-                text: qsTr("The output carries the sources routed to this track (a source's Audio page chooses its tracks).")
-                color: Theme.muted
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.smallFontSize
+            Note {
+                text: settingsPopup.oneTrack
+                      ? qsTr("RTMP and WHIP carry one audio track: the one chosen here. A source's Audio page chooses its tracks.")
+                      : qsTr("Each chosen track is a sound stream of its own, with the sources routed to it (a source's Audio page chooses its tracks).")
             }
 
         }
@@ -458,6 +595,12 @@ FluxWindow {
             text: qsTr("Remove output")
             iconName: "remove"
             onClicked: { const id = settingsPopup.outputId; settingsPopup.close(); OutputController.removeOutput(id) }
+        }
+        FluxButton {
+            visible: settingsPopup.s.kind !== "stream"
+            text: qsTr("Remux to MP4…")
+            iconName: "file-export"
+            onClicked: { remuxDialog.currentFolder = "file:///" + (settingsPopup.s.folder || ""); remuxDialog.open() }
         }
         FluxButton {
             visible: settingsPopup.s.kind !== "stream"

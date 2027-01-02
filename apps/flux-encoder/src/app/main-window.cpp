@@ -65,7 +65,6 @@
 #include <QStandardPaths>
 #include <QTabWidget>
 #include <QTableWidget>
-#include <QToolBar>
 #include <QToolButton>
 #include <QToolTip>
 #include <QTreeWidget>
@@ -77,12 +76,16 @@
 #include <QFrame>
 #include <QUrl>
 
+#include "flux-workspace-widgets.h"
+
 #include <algorithm>
 #include <cmath>
 #include <functional>
 #include "fxm-static-regex.h"
 
 namespace flux {
+/* main-window-chrome.cpp */
+workspace::DockTitleBar::Texts dockTexts();
 namespace {
 constexpr char kPresetMimeType[] = "application/x-flux-encoder-preset";
 
@@ -121,7 +124,7 @@ public:
         painter->setBrush(QColor(255, 255, 255, 26));
         painter->drawRoundedRect(track, 3, 3);
         if (value > 0.0) {
-            painter->setBrush(QColor(0x2f, 0x8f, 0x63));
+            painter->setBrush(flux::theme::workspace_color("@accent", flux::theme::kEncoderAccent));
             painter->drawRoundedRect(QRectF(track.left(), track.top(), track.width() * value / 100.0, track.height()), 3, 3);
         }
         painter->restore();
@@ -151,57 +154,6 @@ protected:
     }
 };
 
-class FluxEncoderDockTitleBar final : public QWidget {
-public:
-    explicit FluxEncoderDockTitleBar(const QString &title, QDockWidget *dock)
-        : QWidget(dock), dock_(dock)
-    {
-        setObjectName(QStringLiteral("FluxEncoderDockTitleBar"));
-        setFixedHeight(30);
-        auto *layout = new QHBoxLayout(this);
-        layout->setContentsMargins(10, 0, 5, 0);
-        layout->setSpacing(3);
-        title_ = new QLabel(title, this);
-        title_->setObjectName(QStringLiteral("FluxEncoderDockTitle"));
-        layout->addWidget(title_);
-        layout->addStretch(1);
-        auto *menu = new QToolButton(this);
-        menu->setObjectName(QStringLiteral("FluxEncoderDockMenuButton"));
-        menu->setIcon(flux::ui::fluxIcon(QStringLiteral("menu-2")));
-        menu->setIconSize(QSize(16, 16));
-        menu->setAutoRaise(true);
-        menu->setPopupMode(QToolButton::InstantPopup);
-        auto *dockMenu = new QMenu(menu);
-        QAction *floating = dockMenu->addAction(flux_text("FluxEncoder.Floating"));
-        floating->setCheckable(true);
-        floating->setChecked(dock_->isFloating());
-        // Only user activation may change the dock's floating state. Connecting
-        // toggled() here creates a re-entrant setFloating() call when Qt emits
-        // topLevelChanged() while a dock drag is already in progress.
-        QObject::connect(floating, &QAction::triggered, dock_, &QDockWidget::setFloating);
-        QObject::connect(dock_, &QDockWidget::topLevelChanged, floating,
-                         [floating](bool topLevel) {
-                             const QSignalBlocker blocker(floating);
-                             floating->setChecked(topLevel);
-                         });
-        dockMenu->addSeparator();
-        dockMenu->addAction(flux_text("FluxEncoder.ClosePanel"), dock_, &QDockWidget::hide);
-        menu->setMenu(dockMenu);
-        layout->addWidget(menu);
-    }
-private:
-    QDockWidget *dock_ = nullptr;
-    QLabel *title_ = nullptr;
-};
-
-QLabel *panelTitle(const QString &text, QWidget *parent)
-{
-    auto *label = new QLabel(text.toUpper(), parent);
-    QFont font = label->font(); font.setBold(true); font.setPointSizeF(font.pointSizeF() * 0.92);
-    label->setFont(font); label->setContentsMargins(10, 6, 10, 6);
-    label->setObjectName(QStringLiteral("PanelTitle"));
-    return label;
-}
 QPushButton *queueSettingsLink(const QString &text, QWidget *parent)
 {
     auto *button = new QPushButton(text, parent);
@@ -211,10 +163,10 @@ QPushButton *queueSettingsLink(const QString &text, QWidget *parent)
     button->setFocusPolicy(Qt::StrongFocus);
     button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     button->setStyleSheet(QStringLiteral(
-        "QPushButton#QueueSettingsLink{border:0;background:transparent;text-align:left;padding:1px 4px;color:#42a274;}"
-        "QPushButton#QueueSettingsLink:hover{text-decoration:underline;color:#62bd90;}"
-        "QPushButton#QueueSettingsLink:pressed{color:#8ad0ad;}"
-        "QPushButton#QueueSettingsLink:focus{border:1px solid #42a274;padding:0px 3px;}"
+        "QPushButton#QueueSettingsLink{border:0;background:transparent;text-align:left;padding:1px 4px;color:#4fc08a;}"
+        "QPushButton#QueueSettingsLink:hover{text-decoration:underline;color:#7fd8a9;}"
+        "QPushButton#QueueSettingsLink:pressed{color:#7fd8a9;}"
+        "QPushButton#QueueSettingsLink:focus{border:1px solid #4fc08a;padding:0px 3px;}"
         "QPushButton#QueueSettingsLink:disabled{color:palette(disabled, text);}"
         "QPushButton#QueueSettingsLink[queueSelected=\"true\"],"
         "QPushButton#QueueSettingsLink[queueSelected=\"true\"]:hover{color:palette(highlighted-text);}"));
@@ -232,10 +184,10 @@ QToolButton *queueSettingsSplitLink(const QString &text, QWidget *parent)
     button->setFocusPolicy(Qt::StrongFocus);
     button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     button->setStyleSheet(QStringLiteral(
-        "QToolButton#QueueSettingsSplitLink{border:0;background:transparent;text-align:left;padding:1px 18px 1px 4px;color:#42a274;}"
-        "QToolButton#QueueSettingsSplitLink:hover{text-decoration:underline;color:#62bd90;}"
-        "QToolButton#QueueSettingsSplitLink:pressed,QToolButton#QueueSettingsSplitLink:checked{color:#8ad0ad;}"
-        "QToolButton#QueueSettingsSplitLink:focus{border:1px solid #42a274;padding:0px 17px 0px 3px;}"
+        "QToolButton#QueueSettingsSplitLink{border:0;background:transparent;text-align:left;padding:1px 18px 1px 4px;color:#4fc08a;}"
+        "QToolButton#QueueSettingsSplitLink:hover{text-decoration:underline;color:#7fd8a9;}"
+        "QToolButton#QueueSettingsSplitLink:pressed,QToolButton#QueueSettingsSplitLink:checked{color:#7fd8a9;}"
+        "QToolButton#QueueSettingsSplitLink:focus{border:1px solid #4fc08a;padding:0px 17px 0px 3px;}"
         "QToolButton#QueueSettingsSplitLink:disabled{color:palette(disabled, text);}"
         "QToolButton#QueueSettingsSplitLink::menu-button{width:16px;border:0;border-left:1px solid palette(mid);}"
         "QToolButton#QueueSettingsSplitLink[queueSelected=\"true\"],"
@@ -412,9 +364,7 @@ QString estimatedSizeText(const QueueJob &job)
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), runner_(&database_, this)
 {
     setObjectName(QStringLiteral("FluxEncoderMainWindow"));
-    setWindowTitle(flux_text("FluxEncoder.FluxEncoderDevelopmentVersion")
-                       .arg(QStringLiteral(FLUX_ENCODER_VERSION),
-                            QStringLiteral(FLUX_ENCODER_DEVELOPMENT_VERSION)));
+    setWindowTitle(flux_text("FluxEncoder.WindowTitle").arg(QStringLiteral(FLUX_ENCODER_VERSION)));
     resize(1680, 960);
     setMinimumSize(1180, 720);
     setAcceptDrops(true);
@@ -442,8 +392,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), runner_(&database
 bool MainWindow::openExportFromIpc(const QJsonObject &source,
                                    const QJsonObject &options, QString *error)
 {
-    if (source.value(QStringLiteral("application")).toString() !=
-        QStringLiteral("flux-motion")) {
+    const QString application = source.value(QStringLiteral("application")).toString();
+    const bool fromVision = application == QStringLiteral("flux-vision");
+    if (!fromVision && application != QStringLiteral("flux-motion")) {
         if (error) *error = flux_text("FluxEncoder.ThisExportSourceIsNotAFlux");
         return false;
     }
@@ -477,15 +428,39 @@ bool MainWindow::openExportFromIpc(const QJsonObject &source,
         return false;
     }
 
+    const QString providerId = fromVision ? QStringLiteral("org.fluxvision.renderer")
+                                          : QStringLiteral("org.fluxmotion.renderer");
     MotionProjectSource motionSource;
-    if (!findMotionProject(storePath, projectId, &motionSource, error))
+    if (fromVision) {
+        /* Its own file for this export, and the request says what is in it. */
+        const QFileInfo file(storePath);
+        if (!file.isFile() || source.value(QStringLiteral("width")).toInt() <= 0 ||
+            source.value(QStringLiteral("height")).toInt() <= 0 ||
+            source.value(QStringLiteral("frame_rate")).toDouble() <= 0.0 ||
+            source.value(QStringLiteral("duration_ms")).toInteger() <= 0) {
+            if (error) *error = flux_text("FluxEncoder.TheFluxVisionProjectCannotBeRead");
+            return false;
+        }
+        if (locateRenderProviderExecutable(providerId).isEmpty()) {
+            if (error) *error = flux_text("FluxEncoder.TheFluxVisionRendererIsNotInstalled");
+            return false;
+        }
+        motionSource.storeFile = file.absoluteFilePath();
+        motionSource.title = {
+            {QStringLiteral("width"), source.value(QStringLiteral("width"))},
+            {QStringLiteral("height"), source.value(QStringLiteral("height"))},
+            {QStringLiteral("frame_rate"), source.value(QStringLiteral("frame_rate"))},
+            {QStringLiteral("duration"),
+             double(source.value(QStringLiteral("duration_ms")).toInteger()) / 1000.0}};
+    } else if (!findMotionProject(storePath, projectId, &motionSource, error)) {
         return false;
+    }
 
     int row = -1;
     for (int index = 0; index < jobs_.size(); ++index) {
         const QueueJob &candidate = jobs_.at(index);
         if (candidate.sourceType == QStringLiteral("render-provider") &&
-            candidate.providerId == QStringLiteral("org.fluxmotion.renderer") &&
+            candidate.providerId == providerId &&
             candidate.sourceDescriptor.value(QStringLiteral("compositionId")).toString() == projectId &&
             candidate.sourcePath == motionSource.storeFile && jobIsMutable(candidate)) {
             row = index;
@@ -509,7 +484,7 @@ bool MainWindow::openExportFromIpc(const QJsonObject &source,
         job.uuid = createUuid();
         job.sourcePath = motionSource.storeFile;
         job.sourceType = QStringLiteral("render-provider");
-        job.providerId = QStringLiteral("org.fluxmotion.renderer");
+        job.providerId = providerId;
         RenderSourceDescriptor descriptor;
         descriptor.providerId = job.providerId;
         descriptor.projectUri = QUrl::fromLocalFile(motionSource.storeFile)
@@ -521,6 +496,14 @@ bool MainWindow::openExportFromIpc(const QJsonObject &source,
             {QStringLiteral("projectStorePath"), QFileInfo(storePath).absoluteFilePath()},
             {QStringLiteral("externalDataMode"), QStringLiteral("snapshot")},
             {QStringLiteral("alphaMode"), QStringLiteral("straight")}};
+        if (fromVision) {
+            descriptor.renderOptions.remove(QStringLiteral("projectStorePath"));
+            descriptor.renderOptions.insert(QStringLiteral("projectFilePath"), motionSource.storeFile);
+            descriptor.renderOptions.insert(QStringLiteral("sourceWidth"), source.value(QStringLiteral("width")));
+            descriptor.renderOptions.insert(QStringLiteral("sourceHeight"), source.value(QStringLiteral("height")));
+            descriptor.renderOptions.insert(QStringLiteral("sourceFrameRate"), source.value(QStringLiteral("frame_rate")));
+            descriptor.renderOptions.insert(QStringLiteral("sourceDurationMs"), source.value(QStringLiteral("duration_ms")));
+        }
         job.sourceDescriptor = descriptor.toJson();
         job.profileSnapshot = smartProfileForSource(motionSource.storeFile);
         job.profileSnapshot.width = motionSource.title.value(QStringLiteral("width"))
@@ -529,6 +512,12 @@ bool MainWindow::openExportFromIpc(const QJsonObject &source,
                                          .toInt(job.profileSnapshot.height);
         job.profileSnapshot.frameRate = motionSource.title.value(QStringLiteral("frame_rate"))
                                             .toDouble(job.profileSnapshot.frameRate);
+        const qint64 rangeStart = source.value(QStringLiteral("range_start_ms")).toInteger(-1);
+        const qint64 rangeEnd = source.value(QStringLiteral("range_end_ms")).toInteger(-1);
+        if (rangeStart >= 0 && rangeEnd > rangeStart) {
+            job.profileSnapshot.trimStartMs = rangeStart;
+            job.profileSnapshot.trimEndMs = rangeEnd;
+        }
         job.profileUuid = job.profileSnapshot.uuid;
         job.profileRevision = job.profileSnapshot.revision;
         job.durationMs = qRound64(
@@ -559,7 +548,7 @@ bool MainWindow::openExportFromIpc(const QJsonObject &source,
             showNewIpcExportSettings(job);
             pendingIpcCompositionIds_.remove(projectId);
         });
-        statusBar()->showMessage(flux_text("FluxEncoder.ConfiguringFromFluxMotion")
+        statusBar()->showMessage(flux_text(fromVision ? "FluxEncoder.ConfiguringFromFluxVision" : "FluxEncoder.ConfiguringFromFluxMotion")
                                      .arg(projectName.isEmpty() ? projectId : projectName), 5000);
         if (error) error->clear();
         return true;
@@ -578,7 +567,7 @@ bool MainWindow::openExportFromIpc(const QJsonObject &source,
         if (options.value(QStringLiteral("open_settings")).toBool(true))
             QTimer::singleShot(0, this, [this, row]() { editJobExportSettings(row); });
     }
-    statusBar()->showMessage(flux_text("FluxEncoder.OpenedFromFluxMotion").arg(
+    statusBar()->showMessage(flux_text(fromVision ? "FluxEncoder.OpenedFromFluxVision" : "FluxEncoder.OpenedFromFluxMotion").arg(
                                  projectName.isEmpty() ? projectId : projectName), 5000);
     if (error) error->clear();
     return true;
@@ -586,18 +575,22 @@ bool MainWindow::openExportFromIpc(const QJsonObject &source,
 
 void MainWindow::buildMenus()
 {
-    auto *file = menuBar()->addMenu(flux_text("FluxEncoder.File"));
+    buildHeader();
+    auto *file = menuBar_->addMenu(flux_text("FluxEncoder.File"));
     file->addAction(flux_text("FluxEncoder.AddSource"), this, &MainWindow::addFiles, QKeySequence::Open);
     addRenderProjectAction_=file->addAction(flux_text("FluxEncoder.AddRenderProject"), this, &MainWindow::addRenderProject);
     file->addSeparator(); file->addAction(flux_text("FluxEncoder.Exit"), this, &QWidget::close, QKeySequence::Quit);
-    auto *edit = menuBar()->addMenu(flux_text("FluxEncoder.Edit"));
+    auto *edit = menuBar_->addMenu(flux_text("FluxEncoder.Edit"));
     edit->addAction(flux_text("FluxEncoder.ExportSettings"), this, &MainWindow::editSelectedProfile, QKeySequence(Qt::CTRL | Qt::Key_E));
     edit->addAction(flux_text("FluxEncoder.Duplicate"), this, &MainWindow::duplicateSelectedJobs, QKeySequence(Qt::CTRL | Qt::Key_D));
     edit->addAction(flux_text("FluxEncoder.Remove"), this, &MainWindow::removeSelectedJobs, QKeySequence::Delete);
-    auto *presetMenu = menuBar()->addMenu(flux_text("FluxEncoder.Preset"));
+    edit->addSeparator();
+    edit->addAction(flux::ui::fluxIcon(QStringLiteral("settings")), flux_text("FluxEncoder.Settings"), this,
+                    [this] { showSettings(); }, QKeySequence(Qt::CTRL | Qt::Key_Comma));
+    auto *presetMenu = menuBar_->addMenu(flux_text("FluxEncoder.Preset"));
     presetMenu->addAction(flux_text("FluxEncoder.CreateEncodingPreset"), this, &MainWindow::createProfile);
     presetMenu->addAction(flux_text("FluxEncoder.CreatePresetGroup"), this, &MainWindow::createCategory);
-    auto *queue = menuBar()->addMenu(flux_text("FluxEncoder.Queue"));
+    auto *queue = menuBar_->addMenu(flux_text("FluxEncoder.Queue"));
     startAction_ = queue->addAction(flux_text("FluxEncoder.StartQueue"), this, &MainWindow::startQueue, QKeySequence(Qt::Key_Return));
     stopAction_ = queue->addAction(flux_text("FluxEncoder.StopAfterCurrentItem"), &runner_, &QueueRunner::stopAfterCurrent); stopAction_->setEnabled(false);
     pauseAction_ = queue->addAction(flux_text("FluxEncoder.PauseQueue"), this, &MainWindow::togglePauseEncoding); pauseAction_->setEnabled(false);
@@ -607,16 +600,14 @@ void MainWindow::buildMenus()
     queue->addAction(flux_text("FluxEncoder.MoveUp"), this, &MainWindow::moveSelectedJobsUp, QKeySequence(Qt::CTRL | Qt::Key_Up));
     queue->addAction(flux_text("FluxEncoder.MoveDown"), this, &MainWindow::moveSelectedJobsDown, QKeySequence(Qt::CTRL | Qt::Key_Down));
     queue->addAction(flux_text("FluxEncoder.SetOutputFolder"), this, &MainWindow::chooseOutputFolderForSelection);
-    windowMenu_ = menuBar()->addMenu(flux_text("FluxEncoder.Window"));
-    auto *workspace = windowMenu_->addMenu(flux_text("FluxEncoder.Workspace"));
-    workspace->addAction(flux_text("FluxEncoder.SaveWorkspaceAs"), this, &MainWindow::saveWorkspaceAs);
-    workspace->addAction(flux_text("FluxEncoder.ResetToDefaultWorkspace"), this, &MainWindow::resetWorkspace);
-    windowMenu_->addSeparator();
+    windowMenu_ = menuBar_->addMenu(flux_text("FluxEncoder.Window"));
     lockDocksAction_ = windowMenu_->addAction(flux_text("FluxEncoder.LockDocks"));
     lockDocksAction_->setCheckable(true);
     connect(lockDocksAction_, &QAction::toggled, this, &MainWindow::setLayoutLocked);
+    windowMenu_->addAction(flux_text("FluxEncoder.SaveWorkspaceAs"), this, &MainWindow::saveWorkspaceAs);
+    windowMenu_->addAction(flux_text("FluxEncoder.ResetToDefaultWorkspace"), this, &MainWindow::resetWorkspace);
     windowMenu_->addSeparator();
-    auto *help = menuBar()->addMenu(flux_text("FluxEncoder.Help"));
+    auto *help = menuBar_->addMenu(flux_text("FluxEncoder.Help"));
     help->addAction(flux_text("FluxEncoder.AboutFluxEncoder"), this,
                     [this] { ui::showFluxEncoderAbout(this); });
 }
@@ -630,50 +621,16 @@ void MainWindow::buildUi()
     setCentralWidget(workspaceCenter);
     setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
 
-    auto *toolbar = addToolBar(flux_text("FluxEncoder.Workspace"));
-    toolbar->setObjectName(QStringLiteral("FluxEncoderWorkspaceToolbar"));
-    toolbar->setMovable(false);
-    toolbar->setFloatable(false);
-    toolbar->setIconSize(QSize(14, 14));
-    toolbar->setFixedHeight(34);
-
-    auto *leftSpacer = new QWidget(toolbar);
-    leftSpacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    toolbar->addWidget(leftSpacer);
-    workspaceCombo_ = new QComboBox(toolbar);
-    workspaceCombo_->setObjectName(QStringLiteral("FluxEncoderWorkspaceSelector"));
-    workspaceCombo_->setMinimumWidth(190);
-    workspaceCombo_->setMaximumWidth(260);
-    workspaceCombo_->addItems({flux_text("FluxEncoder.DefaultWorkspace"), flux_text("FluxEncoder.Encoding"), flux_text("FluxEncoder.QueueManagement"), flux_text("FluxEncoder.PresetEditing"), flux_text("FluxEncoder.Compact")});
-    workspaceCombo_->setCurrentText(flux_text("FluxEncoder.DefaultWorkspace"));
-    connect(workspaceCombo_, &QComboBox::currentTextChanged, this, &MainWindow::applyWorkspace);
-    toolbar->addWidget(workspaceCombo_);
-    auto *workspaceMenu = new QToolButton(toolbar);
-    workspaceMenu->setObjectName(QStringLiteral("FluxEncoderWorkspaceMenuButton"));
-    workspaceMenu->setIcon(flux::ui::fluxIcon(QStringLiteral("menu-2")));
-    workspaceMenu->setIconSize(QSize(16, 16));
-    workspaceMenu->setAutoRaise(true);
-    workspaceMenu->setPopupMode(QToolButton::InstantPopup);
-    auto *workspacePopup = new QMenu(workspaceMenu);
-    workspacePopup->addAction(flux_text("FluxEncoder.SaveWorkspaceAs"), this, &MainWindow::saveWorkspaceAs);
-    workspacePopup->addAction(flux_text("FluxEncoder.ResetToDefaultWorkspace"), this, &MainWindow::resetWorkspace);
-    workspacePopup->addAction(lockDocksAction_);
-    workspaceMenu->setMenu(workspacePopup);
-    toolbar->addWidget(workspaceMenu);
-    auto *rightSpacer = new QWidget(toolbar);
-    rightSpacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    toolbar->addWidget(rightSpacer);
-
-    auto makeDock = [this](const QString &title, const QString &objectName, QWidget *content,
-                           Qt::DockWidgetArea area) {
+    auto makeDock = [this](const QString &title, const QString &objectName, QWidget *content) {
         auto *dock = new QDockWidget(title, this);
         dock->setObjectName(objectName);
         dock->setWidget(content);
         dock->setAllowedAreas(Qt::AllDockWidgetAreas);
         dock->setFeatures(QDockWidget::DockWidgetClosable | QDockWidget::DockWidgetMovable |
                           QDockWidget::DockWidgetFloatable);
-        dock->setTitleBarWidget(new FluxEncoderDockTitleBar(title, dock));
-        addDockWidget(area, dock);
+        flux::workspace::DockChrome::dress(dock, dockTexts());
+        /* One area for all of them: the centre of the window is empty. */
+        addDockWidget(Qt::LeftDockWidgetArea, dock);
         dockPanels_.append(dock);
         if (windowMenu_)
             windowMenu_->addAction(dock->toggleViewAction());
@@ -683,64 +640,6 @@ void MainWindow::buildUi()
     auto *queuePanel = new QWidget(this);
     auto *queueLayout = new QVBoxLayout(queuePanel);
     queueLayout->setContentsMargins(0,0,0,0); queueLayout->setSpacing(0);
-    auto *queueActions = new QWidget(queuePanel);
-    auto *queueActionsLayout = new QHBoxLayout(queueActions);
-    queueActionsLayout->setContentsMargins(6,4,6,4); queueActionsLayout->setSpacing(4);
-    const auto iconButton = [queueActions](const QString &icon, const QString &tip) {
-        auto *button = new QToolButton(queueActions);
-        button->setObjectName(QStringLiteral("QueueToolButton"));
-        button->setIcon(flux::ui::fluxIcon(icon));
-        button->setIconSize(QSize(16, 16));
-        button->setToolTip(tip);
-        button->setAutoRaise(true);
-        button->setCursor(Qt::PointingHandCursor);
-        return button;
-    };
-    auto *queueAdd = iconButton(QStringLiteral("plus"), flux_text("FluxEncoder.AddSource2"));
-    auto *queueRemove = iconButton(QStringLiteral("minus"), flux_text("FluxEncoder.RemoveSelected"));
-    auto *queueDuplicate = iconButton(QStringLiteral("copy"), flux_text("FluxEncoder.DuplicateSelected"));
-    auto *queueRetry = iconButton(QStringLiteral("refresh"), flux_text("FluxEncoder.RetrySelected"));
-    queueSelectionSummary_ = new QLabel(flux_text("FluxEncoder.NoItemsSelected"), queueActions);
-    queueSelectionSummary_->setObjectName(QStringLiteral("QueueSelectionSummary"));
-    queueActionsLayout->addWidget(queueAdd); queueActionsLayout->addWidget(queueRemove);
-    queueActionsLayout->addWidget(queueDuplicate); queueActionsLayout->addWidget(queueRetry);
-    queueActionsLayout->addStretch(1); queueActionsLayout->addWidget(queueSelectionSummary_);
-    queueActionsLayout->addSpacing(8);
-    pauseAction_->setIcon(flux::ui::fluxIcon(QStringLiteral("player-pause")));
-    pauseAction_->setToolTip(flux_text("FluxEncoder.PauseSuspendTheRunningEncodePressAgain"));
-    auto *queuePause = new QToolButton(queueActions);
-    queuePause->setObjectName(QStringLiteral("QueueToolButton"));
-    queuePause->setDefaultAction(pauseAction_);
-    queuePause->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    queuePause->setIconSize(QSize(16, 16));
-    queuePause->setAutoRaise(true);
-    queueActionsLayout->addWidget(queuePause);
-    stopEncodingAction_->setIcon(flux::ui::fluxIcon(QStringLiteral("player-stop")));
-    stopEncodingAction_->setToolTip(flux_text("FluxEncoder.StopCancelTheCurrentEncodeAndStop"));
-    auto *queueStop = new QToolButton(queueActions);
-    queueStop->setObjectName(QStringLiteral("QueueToolButton"));
-    queueStop->setDefaultAction(stopEncodingAction_);
-    queueStop->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    queueStop->setIconSize(QSize(16, 16));
-    queueStop->setAutoRaise(true);
-    queueActionsLayout->addWidget(queueStop);
-    // Round primary Start button, as in the queue header of Adobe Media Encoder.
-    queueStartButton_ = new QPushButton(queueActions);
-    queueStartButton_->setObjectName(QStringLiteral("QueueStartButton"));
-    queueStartButton_->setProperty("fluxRole", "primary");
-    queueStartButton_->setIcon(flux::ui::fluxIcon(QStringLiteral("player-play"), Qt::white));
-    queueStartButton_->setIconSize(QSize(16, 16));
-    queueStartButton_->setFixedSize(30, 30);
-    queueStartButton_->setCursor(Qt::PointingHandCursor);
-    queueStartButton_->setToolTip(flux_text("FluxEncoder.StartQueueRunAllReadyItemsIn"));
-    connect(queueStartButton_, &QPushButton::clicked, this, &MainWindow::startQueue);
-    queueActionsLayout->addWidget(queueStartButton_);
-    queueLayout->addWidget(queueActions);
-    connect(queueAdd, &QToolButton::clicked, this, &MainWindow::addFiles);
-    connect(queueRemove, &QToolButton::clicked, this, &MainWindow::removeSelectedJobs);
-    connect(queueDuplicate, &QToolButton::clicked, this, &MainWindow::duplicateSelectedJobs);
-    connect(queueRetry, &QToolButton::clicked, this, &MainWindow::retrySelectedJobs);
-
     queueTable_ = new QueueDropTable(queuePanel);
     static_cast<QueueDropTable*>(queueTable_)->applyPreset=[this](const QString &uuid,int row,QString *error){ QList<int> rows; if(row>=0){ if(queueTable_->selectionModel() && queueTable_->selectionModel()->isRowSelected(row,QModelIndex())) rows=selectedJobRows(); else rows={row}; } else rows=selectedJobRows(); return applyPresetToRows(uuid,rows,error); };
     queueTable_->setObjectName(QStringLiteral("EncodingQueue"));
@@ -771,18 +670,43 @@ void MainWindow::buildUi()
         else if (column==3) chooseOutput();
     });
     auto *progressRow = new QWidget(queuePanel);
-    auto *progressLayout = new QHBoxLayout(progressRow); progressLayout->setContentsMargins(7,5,7,6);
+    auto *progressLayout = new QHBoxLayout(progressRow); progressLayout->setContentsMargins(12,8,12,10);
     progressLayout->addWidget(new QLabel(flux_text("FluxEncoder.Queue2"), progressRow));
     totalProgress_ = new QProgressBar(progressRow); totalProgress_->setTextVisible(true);
     progressLayout->addWidget(totalProgress_,1);
     queueLayout->addWidget(progressRow);
-    auto *queueDock = makeDock(flux_text("FluxEncoder.Queue"), QStringLiteral("QueueDock"), queuePanel, Qt::RightDockWidgetArea);
+    auto *queueDock = makeDock(flux_text("FluxEncoder.Queue"), QStringLiteral("QueueDock"), queuePanel);
+    if (auto *bar = flux::workspace::DockTitleBar::of(queueDock)) {
+        const auto icon = [bar](const QString &name, const QString &tip) {
+            auto *button = flux::workspace::make_icon_button(flux::ui::fluxIcon(name), tip, bar);
+            bar->add(button);
+            return button;
+        };
+        queueSelectionSummary_ = flux::workspace::make_label(flux_text("FluxEncoder.NoItemsSelected"), "hint", bar);
+        bar->add(queueSelectionSummary_);
+        bar->addSpace(8);
+        connect(icon(QStringLiteral("plus"), flux_text("FluxEncoder.AddSource2")), &QToolButton::clicked, this, &MainWindow::addFiles);
+        connect(icon(QStringLiteral("remove"), flux_text("FluxEncoder.RemoveSelected")), &QToolButton::clicked, this, &MainWindow::removeSelectedJobs);
+        connect(icon(QStringLiteral("copy"), flux_text("FluxEncoder.DuplicateSelected")), &QToolButton::clicked, this, &MainWindow::duplicateSelectedJobs);
+        connect(icon(QStringLiteral("refresh"), flux_text("FluxEncoder.RetrySelected")), &QToolButton::clicked, this, &MainWindow::retrySelectedJobs);
+        bar->addSpace(6);
+        pauseAction_->setIcon(flux::ui::fluxIcon(QStringLiteral("player-pause")));
+        pauseAction_->setToolTip(flux_text("FluxEncoder.PauseSuspendTheRunningEncodePressAgain"));
+        stopEncodingAction_->setIcon(flux::ui::fluxIcon(QStringLiteral("player-stop")));
+        stopEncodingAction_->setToolTip(flux_text("FluxEncoder.StopCancelTheCurrentEncodeAndStop"));
+        for (QAction *action : {pauseAction_, stopEncodingAction_}) {
+            QToolButton *button = icon(QString(), action->toolTip());
+            button->setDefaultAction(action);
+            button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        }
+        bar->addSpace(4);
+    }
 
     auto *presetPanel = new QWidget(this);
     auto *presetLayout = new QVBoxLayout(presetPanel); presetLayout->setContentsMargins(0,0,0,0); presetLayout->setSpacing(0);
     // Search + "Apply Preset" row, as at the top of Adobe Media Encoder's Preset Browser.
     auto *presetBar = new QWidget(presetPanel); presetBar->setObjectName(QStringLiteral("PresetBrowserBar"));
-    auto *presetBarLayout = new QHBoxLayout(presetBar); presetBarLayout->setContentsMargins(8,6,8,6); presetBarLayout->setSpacing(6);
+    auto *presetBarLayout = new QHBoxLayout(presetBar); presetBarLayout->setContentsMargins(8,8,8,8); presetBarLayout->setSpacing(6);
     auto *search = new QLineEdit(presetBar); search->setObjectName(QStringLiteral("PresetSearch")); search->setPlaceholderText(flux_text("FluxEncoder.SearchPresets")); search->setClearButtonEnabled(true);
     search->addAction(flux::ui::fluxIcon(QStringLiteral("search")), QLineEdit::LeadingPosition);
     auto *applyPreset = new QPushButton(flux_text("FluxEncoder.ApplyPreset"), presetBar); applyPreset->setObjectName(QStringLiteral("ApplyPresetButton"));
@@ -792,8 +716,6 @@ void MainWindow::buildUi()
     profileTree_ = new PresetTreeWidget(presetPanel); profileTree_->setObjectName(QStringLiteral("PresetBrowser")); profileTree_->setHeaderHidden(true); profileTree_->setAlternatingRowColors(true);
     profileTree_->setEditTriggers(QAbstractItemView::NoEditTriggers); profileTree_->setDragEnabled(true); profileTree_->setDragDropMode(QAbstractItemView::DragOnly);
     profileTree_->setContextMenuPolicy(Qt::CustomContextMenu); presetLayout->addWidget(profileTree_);
-    capabilityLabel_ = new QLabel(flux_text("FluxEncoder.DetectingFFmpegAndGPUCapabilities"), presetPanel);
-    capabilityLabel_->setWordWrap(true); capabilityLabel_->setContentsMargins(6,4,6,6); presetLayout->addWidget(capabilityLabel_);
     connect(search, &QLineEdit::textChanged, this, [this](const QString &text) {
         for (QTreeWidgetItemIterator it(profileTree_); *it; ++it)
             (*it)->setHidden(!text.isEmpty() && !(*it)->text(0).contains(text, Qt::CaseInsensitive));
@@ -806,12 +728,12 @@ void MainWindow::buildUi()
         menu.addAction(flux_text("FluxEncoder.DuplicatePreset"), this, &MainWindow::duplicateSelectedProfile);
         menu.exec(profileTree_->viewport()->mapToGlobal(pos));
     });
-    auto *presetDock = makeDock(flux_text("FluxEncoder.PresetBrowser"), QStringLiteral("PresetBrowserDock"), presetPanel, Qt::LeftDockWidgetArea);
+    auto *presetDock = makeDock(flux_text("FluxEncoder.PresetBrowser"), QStringLiteral("PresetBrowserDock"), presetPanel);
 
     auto *mediaPanel = new QWidget(this);
     auto *mediaLayout = new QVBoxLayout(mediaPanel); mediaLayout->setContentsMargins(0,0,0,0); mediaLayout->setSpacing(0);
     auto *mediaPathRow = new QWidget(mediaPanel);
-    auto *mediaPathLayout = new QHBoxLayout(mediaPathRow); mediaPathLayout->setContentsMargins(5,4,5,4); mediaPathLayout->setSpacing(4);
+    auto *mediaPathLayout = new QHBoxLayout(mediaPathRow); mediaPathLayout->setContentsMargins(8,8,8,8); mediaPathLayout->setSpacing(4);
     mediaLocationCombo_ = new QComboBox(mediaPathRow); mediaLocationCombo_->setEditable(true); mediaLocationCombo_->addItem(QDir::homePath());
     auto *browseLocation = new QToolButton(mediaPathRow); browseLocation->setText(QStringLiteral("…")); browseLocation->setToolTip(flux_text("FluxEncoder.BrowseLocation"));
     mediaSearch_ = new QLineEdit(mediaPathRow); mediaSearch_->setPlaceholderText(flux_text("FluxEncoder.SearchMedia")); mediaSearch_->setClearButtonEnabled(true);
@@ -839,12 +761,11 @@ void MainWindow::buildUi()
         else addSources({path});
     });
     refreshMediaBrowser();
-    auto *mediaDock = makeDock(flux_text("FluxEncoder.MediaBrowser"), QStringLiteral("MediaBrowserDock"), mediaPanel, Qt::LeftDockWidgetArea);
+    auto *mediaDock = makeDock(flux_text("FluxEncoder.MediaBrowser"), QStringLiteral("MediaBrowserDock"), mediaPanel);
     // Adobe Media Encoder arrangement: Media Browser above the Preset Browser.
-    splitDockWidget(mediaDock, presetDock, Qt::Vertical);
 
     auto *encodingPanel = new QWidget(this);
-    auto *encodingLayout = new QVBoxLayout(encodingPanel); encodingLayout->setContentsMargins(4,4,4,4); encodingLayout->setSpacing(5);
+    auto *encodingLayout = new QVBoxLayout(encodingPanel); encodingLayout->setContentsMargins(8,8,8,8); encodingLayout->setSpacing(5);
     auto *rendererRow = new QWidget(encodingPanel);
     auto *rendererLayout = new QHBoxLayout(rendererRow); rendererLayout->setContentsMargins(4,0,4,0);
     rendererLayout->addWidget(new QLabel(flux_text("FluxEncoder.Renderer"), rendererRow));
@@ -891,7 +812,7 @@ void MainWindow::buildUi()
     connect(previewSlider_, &QSlider::sliderReleased, this, [this]{ previewSliderDragging_ = false; previewPositionChanged(previewSlider_->value()); });
     connect(previewSlider_, &QSlider::valueChanged, this, &MainWindow::previewPositionChanged);
     encodingProgress_=new QProgressBar(encodingPanel);encodingProgress_->setContentsMargins(8,0,8,0);encodingLayout->addWidget(encodingProgress_);
-    auto *encodingDock = makeDock(flux_text("FluxEncoder.Encoding"), QStringLiteral("EncodingDock"), encodingPanel, Qt::RightDockWidgetArea);
+    auto *encodingDock = makeDock(flux_text("FluxEncoder.Encoding"), QStringLiteral("EncodingDock"), encodingPanel);
 
     auto *inspector = new QWidget(this);
     auto *rightLayout = new QVBoxLayout(inspector); rightLayout->setContentsMargins(0,0,0,0); rightLayout->setSpacing(4);
@@ -911,11 +832,10 @@ void MainWindow::buildUi()
         for(int row:selectedJobRows()){jobs_[row].profileSnapshot.allowSoftwareFallback=checked;jobs_[row].updatedAt=QDateTime::currentDateTimeUtc();database_.saveJob(jobs_[row]);}
     });
     flux_add_panel_section(rightLayout,hardwareContent,flux_text("FluxEncoder.Renderer2"));rightLayout->addStretch();
-    auto *settingsDock = makeDock(flux_text("FluxEncoder.JobSettings"), QStringLiteral("JobSettingsDock"), inspector, Qt::RightDockWidgetArea);
-    splitDockWidget(encodingDock, settingsDock, Qt::Vertical);
+    auto *settingsDock = makeDock(flux_text("FluxEncoder.JobSettings"), QStringLiteral("JobSettingsDock"), inspector);
 
     auto *watchPanel = new QWidget(this); auto *watchLayout = new QVBoxLayout(watchPanel); watchLayout->setContentsMargins(0,0,0,0);
-    auto *watchToolbar = new QWidget(watchPanel); auto *watchToolbarLayout = new QHBoxLayout(watchToolbar); watchToolbarLayout->setContentsMargins(4,4,4,4);
+    auto *watchToolbar = new QWidget(watchPanel); auto *watchToolbarLayout = new QHBoxLayout(watchToolbar); watchToolbarLayout->setContentsMargins(8,8,8,8);
     auto *watchAdd = new QPushButton(flux_text("FluxEncoder.AddFolder"), watchToolbar); auto *watchRemove = new QPushButton(flux_text("FluxEncoder.Remove"), watchToolbar);
     watchToolbarLayout->addWidget(watchAdd); watchToolbarLayout->addWidget(watchRemove); watchToolbarLayout->addStretch(); watchLayout->addWidget(watchToolbar);
     watchFolders_ = new QListWidget(watchPanel); watchFolders_->setEditTriggers(QAbstractItemView::NoEditTriggers); watchLayout->addWidget(watchFolders_);
@@ -924,26 +844,46 @@ void MainWindow::buildUi()
     QSettings watchSettings(QStringLiteral("Flux"),QStringLiteral("FluxEncoder"));
     for (const QString &folder : watchSettings.value(QStringLiteral("watchFolders")).toStringList()) watchFolders_->addItem(folder);
     watchFolderTimer_.setInterval(3000); connect(&watchFolderTimer_, &QTimer::timeout, this, &MainWindow::scanWatchFolders); watchFolderTimer_.start();
-    auto *watchDock = makeDock(flux_text("FluxEncoder.WatchFolders"), QStringLiteral("WatchFoldersDock"), watchPanel, Qt::RightDockWidgetArea);
+    auto *watchDock = makeDock(flux_text("FluxEncoder.WatchFolders"), QStringLiteral("WatchFoldersDock"), watchPanel);
     // The default workspace keeps Queue/Watch Folders/Log above Encoding. Split first,
     // then tabify, so Encoding stays in its own area below the tab group.
+    addDockWidget(Qt::LeftDockWidgetArea, mediaDock);
+    splitDockWidget(mediaDock, queueDock, Qt::Horizontal);
+    splitDockWidget(mediaDock, presetDock, Qt::Vertical);
     splitDockWidget(queueDock, encodingDock, Qt::Vertical);
+    splitDockWidget(encodingDock, settingsDock, Qt::Vertical);
     tabifyDockWidget(queueDock, watchDock); queueDock->raise();
 
     settingsDock->hide();
 
     log_ = new QPlainTextEdit(this); log_->setReadOnly(true); log_->setPlaceholderText(flux_text("FluxEncoder.EncodingLog"));
-    auto *logDock = makeDock(flux_text("FluxEncoder.Log"), QStringLiteral("LogDock"), log_, Qt::RightDockWidgetArea);
+    auto *logDock = makeDock(flux_text("FluxEncoder.Log"), QStringLiteral("LogDock"), log_);
     tabifyDockWidget(watchDock, logDock); queueDock->raise();
 
     mediaDock_=mediaDock; presetDock_=presetDock; queueDock_=queueDock; encodingDock_=encodingDock;
     resizeDocks({mediaDock, queueDock}, {480, 1200}, Qt::Horizontal);
     resizeDocks({mediaDock, presetDock}, {380, 510}, Qt::Vertical);
     resizeDocks({queueDock, encodingDock}, {485, 405}, Qt::Vertical);
+    auto *footer = new flux::workspace::FooterBar(this);
+    setStatusBar(footer);
+    footer->addPermanentWidget(new QLabel(QStringLiteral(FLUX_ENCODER_VERSION), footer));
     statusBar()->showMessage(flux_text("FluxEncoder.Initializing"));
+    buildSettings();
+    const QHash<const QDockWidget *, QString> icons{
+        {mediaDock, QStringLiteral("folder")}, {presetDock, QStringLiteral("stack-2")},
+        {queueDock, QStringLiteral("playlist")}, {encodingDock, QStringLiteral("encode")},
+        {settingsDock, QStringLiteral("edit")}, {watchDock, QStringLiteral("eye")},
+        {logDock, QStringLiteral("table")}};
+    flux::workspace::DockChrome::install(this, dockTexts(), [icons](const QDockWidget *dock) {
+        const QString name = icons.value(dock);
+        return name.isEmpty() ? QIcon() : flux::workspace::tab_icon(flux::ui::fluxIcon(name),
+            flux::ui::fluxIcon(name, flux::theme::workspace_color("@accent_bright", flux::theme::kEncoderAccent)));
+    })->setEmptyCentre(true);
     defaultWorkspaceState_ = saveState(4);
     pendingDefaultSizes_ = true;
     restoreLastWorkspace();
+    if (QSettings(QStringLiteral("Flux"), QStringLiteral("FluxEncoder")).value(QStringLiteral("workspace/locked")).toBool())
+        setLayoutLocked(true);
 }
 
 void MainWindow::detectCapabilities(){capabilityWatcher_.setFuture(QtConcurrent::run([]{
@@ -1030,6 +970,7 @@ void MainWindow::repairIncompleteRenderJobs()
 
 void MainWindow::rebuildProfileTree(){profileTree_->clear();QMap<QString,QTreeWidgetItem*> items;std::function<void(const QString&,QTreeWidgetItem*)> add=[&](const QString &parent,QTreeWidgetItem *pi){for(const auto &c:categories_)if(c.parentUuid==parent){auto *i=pi?new QTreeWidgetItem(pi):new QTreeWidgetItem(profileTree_);i->setText(0,c.name);i->setData(0,Qt::UserRole,c.uuid);i->setData(0,Qt::UserRole+1,QStringLiteral("category"));QFont f=i->font(0);f.setBold(true);i->setFont(0,f);items.insert(c.uuid,i);add(c.uuid,i);}};add({},nullptr);for(const auto &p:profiles_){auto *parent=items.value(p.categoryUuid);if(!parent)continue;auto *i=new QTreeWidgetItem(parent);i->setText(0,QStringLiteral("%1%2").arg(p.enabled?QStringLiteral("  "):QStringLiteral("⚠ "),p.name));i->setData(0,Qt::UserRole,p.uuid);i->setData(0,Qt::UserRole+1,QStringLiteral("profile"));if(!p.enabled){i->setDisabled(true);i->setToolTip(0,p.unavailableReason);}}profileTree_->expandToDepth(1);}
 void MainWindow::rebuildQueueTable(){
+    updateQueueChip();
     queueTable_->setRowCount(jobs_.size());
     for(int r=0;r<jobs_.size();++r) updateQueueRow(r);
     if(queueEmptyState_) queueEmptyState_->setVisible(jobs_.isEmpty());
@@ -1285,10 +1226,11 @@ void MainWindow::addSources(const QStringList &paths){
     for(const QString &path:paths){
         QFileInfo info(path); if(!info.isFile())continue;
         const QString suffix=info.suffix().toLower();
-        if((suffix==QStringLiteral("fxmt")||suffix==QStringLiteral("fxmp"))&&providerCatalog_&&providerCatalog_->providerForPath(path)){
+        if((suffix==QStringLiteral("fxmt")||suffix==QStringLiteral("fxmp")||suffix==QStringLiteral("fxvp"))&&providerCatalog_&&providerCatalog_->providerForPath(path)){
             QString error;if(!addRenderProjectPath(path,&error))errors<<flux_text("FluxEncoder.Text").arg(info.fileName(),error);continue;
         }
         RenderProfile p=smartProfileForSource(path);
+        if(!QSettings(QStringLiteral("Flux"),QStringLiteral("FluxEncoder")).value(QStringLiteral("encoding/softwareFallback"),true).toBool())p.allowSoftwareFallback=false;
         QueueJob j;j.uuid=createUuid();j.sourcePath=info.absoluteFilePath();j.profileUuid=p.uuid;j.profileRevision=p.revision;j.profileSnapshot=p;
         j.outputPath=JobBuilder::defaultOutputPath(path,p);
         QFileInfo outputInfo(j.outputPath); int outputSuffix=2;
@@ -1737,7 +1679,7 @@ void MainWindow::rendererChanged(int index)
     for (int row : selectedJobRows()) {
         if (row < 0 || row >= jobs_.size() || !jobIsMutable(jobs_[row])) continue;
         RenderProfile replacement;
-        if (requested == QStringLiteral("auto")) replacement = smartProfileForSource(jobs_[row].sourcePath);
+        if (requested == QStringLiteral("auto")) replacement = smartProfileForSource(jobs_[row].sourcePath, true);
         else {
             for (const RenderProfile &candidate : profiles_) {
                 if (requested == QStringLiteral("software")) {
@@ -1752,15 +1694,17 @@ void MainWindow::rendererChanged(int index)
     }
 }
 
-RenderProfile MainWindow::smartProfileForSource(const QString &path) const
+RenderProfile MainWindow::smartProfileForSource(const QString &path, bool automatic) const
 {
+    const bool software = !automatic && QSettings(QStringLiteral("Flux"), QStringLiteral("FluxEncoder"))
+        .value(QStringLiteral("encoding/newItems")).toString() == QStringLiteral("software");
     const QString suffix=QFileInfo(path).suffix().toLower();
     const QSet<QString> audioSuffixes={QStringLiteral("wav"),QStringLiteral("mp3"),QStringLiteral("aac"),QStringLiteral("m4a"),QStringLiteral("flac"),QStringLiteral("ogg"),QStringLiteral("opus"),QStringLiteral("aiff"),QStringLiteral("aif")};
     if(audioSuffixes.contains(suffix)){
         for(const auto &profile:profiles_) if(profile.enabled && profile.videoEncoder.isEmpty() && profile.audioEncoder.contains(QStringLiteral("aac"),Qt::CaseInsensitive)) return profile;
         for(const auto &profile:profiles_) if(profile.enabled && profile.videoEncoder.isEmpty()) return profile;
     }
-    const QStringList preference{QStringLiteral("h264_nvenc"),QStringLiteral("h264_qsv"),QStringLiteral("h264_amf"),QStringLiteral("h264_vaapi"),QStringLiteral("libx264")};
+    const QStringList preference=software?QStringList{QStringLiteral("libx264")}:QStringList{QStringLiteral("h264_nvenc"),QStringLiteral("h264_qsv"),QStringLiteral("h264_amf"),QStringLiteral("h264_vaapi"),QStringLiteral("libx264")};
     for(const QString &encoder:preference) for(const auto &profile:profiles_)
         if(profile.enabled && profile.videoEncoder==encoder && (encoder==QStringLiteral("libx264") || capabilities_.encoderUsable(encoder))) return profile;
     for(const auto &profile:profiles_) if(profile.enabled) return profile;
@@ -1791,7 +1735,6 @@ void MainWindow::saveCurrentWorkspace(const QString &name)
 
 void MainWindow::applyWorkspace(const QString &name)
 {
-    if(workspaceCombo_ && workspaceCombo_->currentText()!=name){ const QSignalBlocker blocker(workspaceCombo_); workspaceCombo_->setCurrentText(name); }
     QSettings settings(QStringLiteral("Flux"),QStringLiteral("FluxEncoder"));
     const QByteArray state=settings.value(QStringLiteral("workspaces/%1/state").arg(name)).toByteArray();
     const QByteArray geometry=settings.value(QStringLiteral("workspaces/%1/geometry").arg(name)).toByteArray();
@@ -1801,7 +1744,7 @@ void MainWindow::applyWorkspace(const QString &name)
 
 void MainWindow::restoreLastWorkspace()
 {
-    constexpr int kWorkspaceLayoutRevision = 5;
+    constexpr int kWorkspaceLayoutRevision = 6;
     QSettings settings(QStringLiteral("Flux"),QStringLiteral("FluxEncoder"));
     if(settings.value(QStringLiteral("workspace/layoutRevision")).toInt()!=kWorkspaceLayoutRevision){
         settings.setValue(QStringLiteral("workspace/layoutRevision"),kWorkspaceLayoutRevision);
@@ -1810,7 +1753,6 @@ void MainWindow::restoreLastWorkspace()
         const QByteArray savedGeometry=settings.value(QStringLiteral("workspaces/Default Workspace/geometry")).toByteArray();
         if(!savedGeometry.isEmpty()) restoreGeometry(savedGeometry);
         if(!defaultWorkspaceState_.isEmpty())restoreState(defaultWorkspaceState_,4);
-        if(workspaceCombo_){const QSignalBlocker blocker(workspaceCombo_);workspaceCombo_->setCurrentText(flux_text("FluxEncoder.DefaultWorkspace"));}
         saveCurrentWorkspace(QStringLiteral("Default Workspace"));
         return;
     }
@@ -1820,7 +1762,7 @@ void MainWindow::restoreLastWorkspace()
 
 void MainWindow::saveWorkspaceAs()
 {
-    bool ok=false;const QString name=QInputDialog::getText(this,flux_text("FluxEncoder.SaveWorkspace"),flux_text("FluxEncoder.WorkspaceName"),QLineEdit::Normal,currentWorkspace_,&ok).trimmed();if(ok&&!name.isEmpty())saveCurrentWorkspace(name);
+    bool ok=false;QString name=QInputDialog::getText(this,flux_text("FluxEncoder.SaveWorkspace"),flux_text("FluxEncoder.WorkspaceName"),QLineEdit::Normal,currentWorkspace_,&ok).trimmed();name.replace(QLatin1Char('/'),QLatin1Char('-'));if(ok&&!name.isEmpty())saveCurrentWorkspace(name);
 }
 
 void MainWindow::applyDefaultDockSizes()
@@ -1854,13 +1796,13 @@ void MainWindow::resetWorkspace()
     for(auto *dock:dockPanels_)dock->setFloating(false);
     if(!defaultWorkspaceState_.isEmpty())restoreState(defaultWorkspaceState_,4);
     if(isVisible()) applyDefaultDockSizes();
-    if(workspaceCombo_){const QSignalBlocker blocker(workspaceCombo_);workspaceCombo_->setCurrentText(flux_text("FluxEncoder.DefaultWorkspace"));}
     saveCurrentWorkspace(QStringLiteral("Default Workspace"));
 }
 
 void MainWindow::setLayoutLocked(bool locked)
 {
     layoutLocked_=locked;
+    QSettings(QStringLiteral("Flux"),QStringLiteral("FluxEncoder")).setValue(QStringLiteral("workspace/locked"),locked);
     if(lockDocksAction_ && lockDocksAction_->isChecked()!=locked){const QSignalBlocker blocker(lockDocksAction_);lockDocksAction_->setChecked(locked);}
     for(auto *dock:dockPanels_)dock->setFeatures(locked?QDockWidget::NoDockWidgetFeatures:(QDockWidget::DockWidgetClosable|QDockWidget::DockWidgetMovable|QDockWidget::DockWidgetFloatable));
 }

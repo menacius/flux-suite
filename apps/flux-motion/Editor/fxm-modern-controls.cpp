@@ -3,6 +3,8 @@
 #include "title-assets.h"
 #include "title-localization.h"
 
+#include "flux-workspace-style.h"
+
 #include <QAbstractScrollArea>
 #include <QTextEdit>
 #include <QSlider>
@@ -189,11 +191,12 @@ void NumericDragLabel::finish_drag()
 }
 
 namespace {
-constexpr int kSwitchTrackWidth = 28;
-constexpr int kSwitchTrackHeight = 14;
-constexpr int kSwitchKnobDiameter = 10;
-constexpr int kSwitchSpacing = 7;
+constexpr int kSwitchTrackWidth = flux::workspace::kSwitchWidth;
+constexpr int kSwitchTrackHeight = flux::workspace::kSwitchHeight;
+constexpr int kSwitchSpacing = 10;
 constexpr int kPanelHeaderHeight = 30;
+/* A row of the inspector, as in Flux Broadcaster's properties. */
+constexpr int kFieldHeight = 24;
 constexpr int kPanelHandleWidth = 20;
 constexpr int kPanelCaretWidth = 22;
 /* Match the 3D Camera form's compact content inset. */
@@ -644,20 +647,20 @@ void fxm_apply_editor_field_style(QWidget *widget)
         if (qobject_cast<QAbstractSpinBox *>(line->parentWidget()))
             return;
         line->setProperty("fxmEditorFieldStyled", true);
-        line->setFixedHeight(20);
+        line->setFixedHeight(kFieldHeight);
         line->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         line->setStyleSheet(fxm_transform_panel_control_style(line->palette()));
         return;
     }
     if (auto *spin = qobject_cast<QAbstractSpinBox *>(widget)) {
         spin->setProperty("fxmEditorFieldStyled", true);
-        spin->setFixedHeight(20);
+        spin->setFixedHeight(kFieldHeight);
         spin->setStyleSheet(fxm_transform_panel_control_style(spin->palette()));
         return;
     }
     if (auto *combo = qobject_cast<QComboBox *>(widget)) {
         combo->setProperty("fxmEditorFieldStyled", true);
-        combo->setFixedHeight(20);
+        combo->setFixedHeight(kFieldHeight);
         combo->setStyleSheet(fxm_transform_panel_control_style(combo->palette()));
         ensure_combo_caret(combo);
     }
@@ -668,7 +671,7 @@ FxmSwitch::FxmSwitch(QWidget *parent)
 {
     setCursor(Qt::PointingHandCursor);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    setMinimumHeight(19);
+    setMinimumHeight(24);
 }
 
 FxmSwitch::FxmSwitch(const QString &text, QWidget *parent)
@@ -727,50 +730,8 @@ void FxmSwitch::paintEvent(QPaintEvent *event)
     const bool partially_checked = state == Qt::PartiallyChecked;
     const bool fully_checked = state == Qt::Checked;
 
-    QColor track;
-    QColor border;
-    if (fully_checked || partially_checked) {
-        track = pal.color(QPalette::Highlight);
-        track.setAlpha(partially_checked ? 78 : 118);
-        border = pal.color(QPalette::Highlight);
-        border.setAlpha(hasFocus() ? 210 : 150);
-    } else {
-        track = pal.color(QPalette::Button);
-        track.setAlpha(88);
-        border = pal.color(QPalette::Mid);
-        border.setAlpha(hasFocus() ? 210 : 118);
-    }
-    if (!isEnabled()) {
-        track = pal.color(QPalette::Disabled, QPalette::Button);
-        track.setAlpha(64);
-        border = pal.color(QPalette::Disabled, QPalette::Mid);
-        border.setAlpha(82);
-    } else if (underMouse()) {
-        track.setAlpha(std::min(165, track.alpha() + 18));
-        border.setAlpha(std::min(220, border.alpha() + 18));
-    }
-
-    painter.setPen(QPen(border, hasFocus() ? 1.25 : 1.0));
-    painter.setBrush(track);
-    painter.drawRoundedRect(QRectF(track_rect), kSwitchTrackHeight / 2.0, kSwitchTrackHeight / 2.0);
-
-    const int knob_y = track_rect.top() + (kSwitchTrackHeight - kSwitchKnobDiameter) / 2;
-    int knob_x = track_rect.left() + 2;
-    if (fully_checked)
-        knob_x = track_rect.right() - kSwitchKnobDiameter - 1;
-    else if (partially_checked)
-        knob_x = track_rect.center().x() - kSwitchKnobDiameter / 2;
-    if (rtl && !partially_checked)
-        knob_x = fully_checked ? track_rect.left() + 2
-                               : track_rect.right() - kSwitchKnobDiameter - 1;
-
-    QColor knob = fully_checked || partially_checked
-                      ? pal.color(QPalette::HighlightedText)
-                      : pal.color(QPalette::ButtonText);
-    knob.setAlpha(isEnabled() ? 205 : 105);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(knob);
-    painter.drawEllipse(QRectF(knob_x, knob_y, kSwitchKnobDiameter, kSwitchKnobDiameter));
+    flux::workspace::draw_switch(painter, QRectF(track_rect), pal, fully_checked,
+                                 partially_checked, isEnabled(), underMouse());
 }
 
 FxmCaretButton::FxmCaretButton(QWidget *parent)
@@ -1512,22 +1473,30 @@ QString fxm_transform_panel_control_style(const QPalette &palette)
     const QColor highlight = palette.color(QPalette::Highlight);
     const QColor hover_bg = button_bg.lightness() < 128 ? button_bg.lighter(122)
                                                         : button_bg.darker(108);
-    return QStringLiteral(
-        "QDoubleSpinBox,QSpinBox,QComboBox,QLineEdit,QTextEdit{color:%1;background:%2;"
-        "border:1px solid %3;border-radius:4px;padding:0px 4px;font-size:11px;"
-        "min-height:20px;max-height:24px;selection-background-color:%4;}"
-        "QDoubleSpinBox:hover,QSpinBox:hover,QComboBox:hover,QLineEdit:hover,QTextEdit:hover{border-color:%6;}"
-        "QDoubleSpinBox:focus,QSpinBox:focus,QComboBox:focus,QLineEdit:focus,QTextEdit:focus{border-color:%4;}"
-        "QDoubleSpinBox::up-button,QDoubleSpinBox::down-button,"
-        "QSpinBox::up-button,QSpinBox::down-button{width:12px;background:transparent;border:none;}"
-        "QDoubleSpinBox::up-button:hover,QDoubleSpinBox::down-button:hover,"
-        "QSpinBox::up-button:hover,QSpinBox::down-button:hover{background:%6;}"
-        "QComboBox::drop-down{width:16px;background:transparent;border:none;}"
-        "QComboBox::drop-down:hover{background:%6;}"
+    /* Flux Motion's own style draws the lists; in OBS they are styled here. */
+    const QString lists = flux::workspace::WorkspaceStyle::in_use()
+        ? QStringLiteral("QComboBox QAbstractItemView{background:%1;border:none;padding:0;}")
+              .arg(flux::theme::workspace_color("@raised", flux::theme::kMotionAccent).name())
+        : QStringLiteral(
         "QComboBox QAbstractItemView{color:%1;background:%2;border:1px solid %3;"
         "selection-background-color:%4;selection-color:%7;outline:0;padding:2px;}"
         "QComboBox QAbstractItemView::item{min-height:22px;padding:4px 8px;background:%2;}"
-        "QComboBox QAbstractItemView::item:selected{background:%4;color:%7;}")
+        "QComboBox QAbstractItemView::item:selected{background:%4;color:%7;}");
+    return (QStringLiteral(
+        "QDoubleSpinBox,QSpinBox,QComboBox,QLineEdit,QTextEdit{color:%1;background:%2;"
+        "border:1px solid %3;border-radius:4px;padding:0px 5px;font-size:12px;"
+        "min-height:20px;max-height:24px;selection-background-color:%4;}"
+        "QDoubleSpinBox,QSpinBox{padding:0px 2px;font-size:11px;}"
+        /* Not the field inside them: its own padding would hide digits. */
+        "QAbstractSpinBox QLineEdit{background:transparent;border:none;padding:0px;min-height:0px;}"
+        "QDoubleSpinBox:hover,QSpinBox:hover,QComboBox:hover,QLineEdit:hover,QTextEdit:hover{border-color:%6;}"
+        "QDoubleSpinBox:focus,QSpinBox:focus,QComboBox:focus,QLineEdit:focus,QTextEdit:focus{border-color:%4;}"
+        "QDoubleSpinBox::up-button,QDoubleSpinBox::down-button,"
+        "QSpinBox::up-button,QSpinBox::down-button{width:0px;background:transparent;border:none;}"
+        "QDoubleSpinBox::up-button:hover,QDoubleSpinBox::down-button:hover,"
+        "QSpinBox::up-button:hover,QSpinBox::down-button:hover{background:%6;}"
+        "QComboBox::drop-down{width:16px;background:transparent;border:none;}"
+        "QComboBox::drop-down:hover{background:%6;}") + lists)
         .arg(control_text.name(QColor::HexRgb), control_bg.name(QColor::HexRgb),
              border.name(QColor::HexRgb), highlight.name(QColor::HexRgb),
              button_bg.name(QColor::HexRgb), hover_bg.name(QColor::HexRgb),
@@ -1612,6 +1581,9 @@ void fxm_apply_transform_panel_widget_style(QWidget *root)
             if (combo->view()) {
                 combo->view()->setTextElideMode(Qt::ElideRight);
                 combo->view()->setMinimumWidth(std::max(0, combo->width()));
+                /* Flux Motion's own style draws the list. */
+                if (flux::workspace::WorkspaceStyle::in_use())
+                    return;
                 combo->view()->setAutoFillBackground(true);
                 combo->view()->viewport()->setAutoFillBackground(true);
                 set_style_if_changed(combo->view(), QStringLiteral(

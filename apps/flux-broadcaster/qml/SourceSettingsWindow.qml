@@ -35,7 +35,7 @@ FluxWindow {
     readonly property bool hasPicture: info.video === true && media.hasVideo !== false
     readonly property bool hasSound: info.audio === true && media.hasAudio !== false
                                      && !(kindId === "camera" && settings.audio === "none")
-                                     && !(kindId === "window" && settings.audio === "0")
+                                     && !((kindId === "window" || kindId === "game_capture") && settings.audio === "0")
     /* general, audio or filters */
     property string tab: "general"
     readonly property var tabs: {
@@ -44,6 +44,8 @@ FluxWindow {
             list.push(["general", qsTr("Settings")])
         if (info.audio && media.hasAudio !== false)
             list.push(["audio", qsTr("Audio")])
+        if (kindId === "media" && !mediaLive && media.hasVideo !== false)
+            list.push(["subtitles", qsTr("Subtitles")])
         if (hasPicture || hasSound)
             list.push(["filters", qsTr("Filters")])
         return list
@@ -57,6 +59,7 @@ FluxWindow {
     minimumWidth: 620
     minimumHeight: 460
 
+    signal interactRequested(int source)
     function edit(id, page) {
         sourceId = id
         media = {}
@@ -270,6 +273,11 @@ FluxWindow {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar {}
+            /* Each page from its top. */
+            Connections {
+                target: win
+                function onTabChanged() { scroller.contentY = 0 }
+            }
 
             ColumnLayout {
                 id: body
@@ -454,7 +462,7 @@ FluxWindow {
 
                 /* The picture, as the engine draws the source alone. */
                 Rectangle {
-                    visible: win.tab === "general" && win.hasPicture
+                    visible: (win.tab === "general" || win.tab === "subtitles") && win.hasPicture
                     Layout.fillWidth: true
                     Layout.preferredHeight: Math.min(230, width / Math.max(0.3, preview.aspect))
                     color: "#000000"
@@ -464,7 +472,7 @@ FluxWindow {
                         id: preview
                         anchors.fill: parent
                         anchors.margins: 1
-                        source: win.visible && win.tab === "general" ? win.sourceId : 0
+                        source: win.visible && (win.tab === "general" || win.tab === "subtitles") ? win.sourceId : 0
                     }
                     Text {
                         visible: !preview.hasPicture
@@ -539,15 +547,25 @@ FluxWindow {
                     }
                 }
 
+                SubtitleOptions {
+                    visible: win.tab === "subtitles"
+                    Layout.fillWidth: true
+                    settings: win.settings
+                    media: win.media
+                    playlist: win.inTurn
+                    onChanged: (key, value) => win.set(key, value)
+                }
+
                 /* Which display, window, camera or device. */
                 SettingRow {
                     visible: win.tab === "general" && win.info.device === true
                     label: win.kindId === "camera" ? qsTr("Camera") : win.kindId === "audio_app" ? qsTr("Application")
                            : win.audioKind ? qsTr("Device") : win.kindId === "ndi" ? qsTr("NDI source")
-                           : win.kindId === "window" ? qsTr("Window") : qsTr("Display")
+                           : win.kindId === "window" ? qsTr("Window")
+                           : win.kindId === "game_capture" ? qsTr("Game") : qsTr("Display")
                     SettingChoice {
                         iconName: ({ camera: "source-camera", display: "source-display", window: "source-window",
-                                     ndi: "source-ndi", audio_app: "audio-app", audio_output: "audio-desktop" })[win.kindId]
+                                     game_capture: "source-game", ndi: "source-ndi", audio_app: "audio-app", audio_output: "audio-desktop" })[win.kindId]
                                   || "audio-input"
                         Layout.fillWidth: true
                         options: win.choices
@@ -580,6 +598,24 @@ FluxWindow {
                 Hint {
                     visible: asioRow.visible
                     text: qsTr("While an ASIO device is open here, other programs may not be able to use it. It runs at 48 kHz.")
+                }
+
+                /* Game capture: how it gets into the game. */
+                FluxSwitch {
+                    visible: win.tab === "general" && win.kindId === "game_capture"
+                    text: qsTr("Anti-cheat compatible hook")
+                    checked: (win.settings.compatible || "1") === "1"
+                    onToggled: (on) => win.set("compatible", on ? "1" : "0")
+                }
+                FluxSwitch {
+                    visible: win.tab === "general" && win.kindId === "game_capture"
+                    text: qsTr("Capture the game's sound")
+                    checked: (win.settings.audio || "1") === "1"
+                    onToggled: (on) => win.set("audio", on ? "1" : "0")
+                }
+                Hint {
+                    visible: win.tab === "general" && win.kindId === "game_capture"
+                    text: qsTr("The mouse pointer is not in the picture. A game run as administrator needs the Broadcaster run as administrator too.")
                 }
 
                 /* Capture: the cursor and the format. */
@@ -805,7 +841,7 @@ FluxWindow {
                         font.pixelSize: Theme.smallFontSize
                         ToolTip.visible: hovered && !activeFocus
                         ToolTip.delay: 600
-                        ToolTip.text: qsTr("A file, or a stream's URL: srt://, rtmp://, rtsp://, udp://, http(s)://")
+                        ToolTip.text: qsTr("A file, or a stream's URL: srt://, rist://, rtmp://, rtsp://, udp://, http(s):// (rist://@:5000 waits for a sender)")
                         onEditingFinished: {
                             const value = text.trim()
                             if (value !== "" && value !== (win.settings.path || "").replace(/\//g, "\\") && value !== win.settings.path)
@@ -857,6 +893,39 @@ FluxWindow {
                                   {id: "transition", label: qsTr("After the transition to the program")}]
                         value: win.settings.start || "always"
                         onChosen: (id) => win.set("start", id)
+                    }
+                }
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive
+                    label: qsTr("Speed")
+                    NumberField {
+                        wheelNeedsFocus: true
+                        Layout.fillWidth: true
+                        suffix: "%"
+                        from: 10; to: 400
+                        value: Number(win.settings.speed || 100)
+                        onCommitted: (v) => win.set("speed", String(Math.round(v)))
+                    }
+                }
+                FluxSwitch {
+                    visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive
+                             && Number(win.settings.speed || 100) !== 100 && win.media.fileAudio !== false
+                    text: qsTr("Keep the pitch of the sound")
+                    hint: checked ? qsTr("Voices sound as they are, faster or slower.")
+                                  : qsTr("The sound goes higher or lower with the speed, as on a tape.")
+                    checked: (win.settings.keepPitch || "1") === "1"
+                    onToggled: (on) => win.set("keepPitch", on ? "1" : "0")
+                }
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive && win.media.fileVideo !== false
+                    label: qsTr("Frame blending")
+                    SettingChoice { icons: ["photo", "transition", "source-media"];
+                        Layout.fillWidth: true
+                        options: [{id: "off", label: qsTr("Off: each picture as it is")},
+                                  {id: "blend", label: qsTr("Blend: a mix of the two nearest pictures")},
+                                  {id: "smooth", label: qsTr("Smooth: a shorter mix, less ghosting")}]
+                        value: win.settings.frameBlend || "off"
+                        onChosen: (id) => win.set("frameBlend", id)
                     }
                 }
                 FluxSwitch {
@@ -963,6 +1032,12 @@ FluxWindow {
                         iconName: "refresh"; compact: true
                         ToolTip.visible: hovered; ToolTip.text: qsTr("Load the page again")
                         onClicked: EngineController.browserControl(win.sourceId, "refresh")
+                    }
+                    FluxButton {
+                        text: qsTr("Interact"); compact: true
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Click and type in the page of the source itself")
+                        onClicked: win.interactRequested(win.sourceId)
                     }
                     FluxButton {
                         iconName: "app-window"; compact: true

@@ -20,7 +20,7 @@ ApplicationWindow {
     minimumWidth: 260
     minimumHeight: 200
     color: Theme.gutter
-    title: (manager.revision, manager.windowTitle(area)) + " — Flux Broadcaster"
+    title: (manager.revision, manager.windowTitle(area)) + " — " + manager.programName
 
     property bool wantsMaximized: false
     /* Where the layout puts it; on a screen that is gone, on the first one. */
@@ -41,10 +41,25 @@ ApplicationWindow {
         if (!wanted)
             hide()
         else if (!visible && manager.ready) {
-            if (wantsMaximized)
+            if (manager.windowsFullScreen)
+                showFullScreen()
+            else if (wantsMaximized)
                 showMaximized()
             else
                 show()
+        }
+    }
+    readonly property bool followFullScreen: manager.windowsFullScreen
+    onFollowFullScreenChanged: {
+        if (!visible)
+            return
+        if (followFullScreen)
+            showFullScreen()
+        else if (visibility === Window.FullScreen) {
+            if (wantsMaximized)
+                showMaximized()
+            else
+                showNormal()
         }
     }
     /* Writes its place into the layout's entry. */
@@ -84,14 +99,15 @@ ApplicationWindow {
         delegate: Shortcut {
             required property var modelData
             sequences: (win.manager.shortcutKeys[modelData.id] || {}).keys || []
-            enabled: !Hotkeys.capturing
+            autoRepeat: modelData.repeats !== false
+            enabled: !win.manager.shortcutsPaused
             onActivated: {
                 if (modelData.id === "undo" || modelData.id === "redo") {
                     win.manager.shortcutUndoRedo(modelData.id === "redo", win.activeFocusItem)
                     return
                 }
                 /* What opens on the main window brings it forward. */
-                if (modelData.id !== "addScene")
+                if (modelData.id !== "addScene" && !modelData.stays)
                     win.manager.mainWindow.requestActivate()
                 modelData.run()
             }
