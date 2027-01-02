@@ -35,6 +35,10 @@ bool waitUntil(const std::function<bool()> &condition, int timeoutMs)
 
 int main(int argc, char **argv)
 {
+    /* This program also stands in for the Flux Vision renderer below. When the
+     * export window starts it for a preview it has no picture to give, and must
+     * not run the whole test again, which would start itself without end. */
+    if (argc > 1) return 1;
     QApplication app(argc, argv);
     QCoreApplication::setOrganizationName(QStringLiteral("FluxEncoderTests"));
     QCoreApplication::setApplicationName(QStringLiteral("StartupIpcPreset"));
