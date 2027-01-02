@@ -12,7 +12,9 @@
 
 class QTreeWidget; class QTreeWidgetItem; class FluxSwitch; class QTableWidget; class QLabel;
 class QTabBar; class QStackedWidget; class QShowEvent; class QPlainTextEdit; class QProgressBar; class QAction; class QLineEdit; class QListWidget;
-class QSlider; class QTabWidget; class QDockWidget; class QCloseEvent; class QMenu; class QComboBox; class QPushButton; class QToolButton; class FluxEncoderZoomablePreview; class FluxEncoderRangeSlider;
+class QSlider; class QTabWidget; class QDockWidget; class QCloseEvent; class QMenu; class QMenuBar; class QVBoxLayout; class QComboBox; class QPushButton; class QToolButton; class FluxEncoderZoomablePreview; class FluxEncoderRangeSlider;
+
+namespace flux::workspace { class AppHeader; class HeaderChip; class SettingsWindow; }
 
 namespace flux {
 class MainWindow final : public QMainWindow {
@@ -35,6 +37,7 @@ private slots:
     void refreshEncodingPreview(); void previewFinished();
     void saveWorkspaceAs(); void resetWorkspace(); void setLayoutLocked(bool locked);
     void applyWorkspace(const QString &name);
+    void showSettings();
     void duplicateSelectedJobs(); void retrySelectedJobs(); void moveSelectedJobsUp();
     void moveSelectedJobsDown(); void chooseOutputFolderForSelection(); void showQueueContextMenu(const QPoint &pos);
     void previewPositionChanged(int value);
@@ -46,7 +49,8 @@ private slots:
     void rendererChanged(int index);
     void addRenderProject();
 private:
-    void buildUi(); void buildMenus(); void detectCapabilities(); void reloadData();
+    void buildUi(); void buildMenus(); void buildHeader(); void buildSettings(); void fillLayoutMenu(QMenu *menu);
+    void updateQueueChip(); void fillProviders(); void detectCapabilities(); void reloadData();
     void repairIncompleteRenderJobs();
     void rebuildProfileTree(); void rebuildQueueTable(); void updateQueueRow(int row);
     void addSources(const QStringList &paths); void updateEncodingPanel();
@@ -56,7 +60,7 @@ private:
     void showNewIpcExportSettings(QueueJob job);
     void revealOutputFile(const QString &path);
     bool preflightJob(QueueJob &job, QStringList *warnings=nullptr) const;
-    RenderProfile smartProfileForSource(const QString &path) const;
+    RenderProfile smartProfileForSource(const QString &path, bool automatic = false) const;
     void saveCurrentWorkspace(const QString &name); void restoreLastWorkspace();
     RenderProfile selectedProfile() const; int jobIndexForUuid(const QString &uuid) const;
     QList<int> selectedJobRows() const;
@@ -77,7 +81,7 @@ private:
     FluxEncoderZoomablePreview *previewLabel_=nullptr; QLabel *encodingTitle_=nullptr; QLabel *encodingDetails_=nullptr;
     QProgressBar *encodingProgress_=nullptr; FluxEncoderRangeSlider *previewSlider_=nullptr; QLabel *previewTimeLabel_=nullptr;
     QSlider *previewZoom_=nullptr; QToolButton *previewFit_=nullptr;
-    QComboBox *rendererCombo_=nullptr; QComboBox *workspaceCombo_=nullptr;
+    QComboBox *rendererCombo_=nullptr;
     QListWidget *mediaBrowser_=nullptr; QListWidget *watchFolders_=nullptr;
     QComboBox *mediaLocationCombo_=nullptr; QLineEdit *mediaSearch_=nullptr;
     QTimer watchFolderTimer_; QSet<QString> watchFolderSeen_;
@@ -88,6 +92,8 @@ private:
     QTabBar *encodingTabs_=nullptr; QStackedWidget *encodingStack_=nullptr; QLabel *outputSummary_=nullptr;
     bool pendingDefaultSizes_=false; bool freshDefaultLayout_=false;
     void applyDefaultDockSizes(); void updateOutputSummary(); void updateEncodingPanelImpl();
+    QMenuBar *menuBar_=nullptr; workspace::AppHeader *header_=nullptr; workspace::HeaderChip *queueChip_=nullptr;
+    workspace::SettingsWindow *settings_=nullptr; QVBoxLayout *providersList_=nullptr;
     QMenu *windowMenu_=nullptr; QAction *lockDocksAction_=nullptr;
     class ProviderCatalog *providerCatalog_=nullptr; QAction *addRenderProjectAction_=nullptr; bool layoutLocked_=false; bool previewSliderDragging_=false;
     QByteArray defaultWorkspaceState_; QString currentWorkspace_=QStringLiteral("Default Workspace");

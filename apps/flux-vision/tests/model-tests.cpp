@@ -168,6 +168,10 @@ TEST(razor_keeps_links_apart)
 {
     Fixture f;
     const qint64 v = f.put(f.v(0), 0, 100, 10, "a", false, 77), a = f.put(f.a(0), 0, 100, 10, "a", false, 77);
+    CHECK(razors(*f.q().track(f.v(0)), 30, {v}));
+    CHECK(!razors(*f.q().track(f.a(0)), 30, {v}));
+    CHECK(!razors(*f.q().track(f.v(0)), 0, {v}));
+    CHECK(!razors(*f.q().track(f.v(0)), 100, {v}));
     const Ids right = razor(f.project, f.q(), 30, linked(f.q(), {v}));
     CHECK_EQ(right.size(), 2);
     CHECK_EQ(linked(f.q(), {v}).size(), 2);

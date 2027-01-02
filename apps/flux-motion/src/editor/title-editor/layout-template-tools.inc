@@ -1405,6 +1405,9 @@ void TitleEditor::update_title_bar()
     if (document_name.trimmed().isEmpty())
         document_name = QStringLiteral("Untitled");
 
+    if (project_chip_)
+        project_chip_->setValue(document_name);
+
     if (title_ && title_lbl_) {
         /* This label identifies the active project item, not the project file.
          * Keep it synchronized when the user switches between titles and

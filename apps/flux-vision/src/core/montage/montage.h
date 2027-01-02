@@ -42,6 +42,7 @@ struct CameraPlan {
     std::vector<int> wide; /* angles that show everybody, from afar */
     std::vector<int> close; /* those of one face */
     int favour = 0;         /* more of the close ones (1), of the wide ones (-1), or a mix */
+    bool onlyClose = false; /* Still: a close one all the time, another only while those move */
     /* When each angle's camera moves, by kLookStep, from the clip's start:
      * nothing is cut to one that does. Empty: it does not matter. */
     std::vector<std::vector<bool>> moving;

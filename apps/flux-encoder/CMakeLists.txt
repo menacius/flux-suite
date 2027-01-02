@@ -53,7 +53,6 @@ qt_add_resources(flux-encoder-core "flux_encoder_locale"
 target_compile_definitions(flux-encoder-core PUBLIC
     FLUX_ENCODER_VERSION="${FLUX_ENCODER_VERSION_LABEL}"
     FLUX_ENCODER_SEMANTIC_VERSION="${FLUX_ENCODER_SEMANTIC_VERSION}"
-    FLUX_ENCODER_DEVELOPMENT_VERSION="${FLUX_ENCODER_DEVELOPMENT_VERSION}"
 )
 
 add_library(flux-encoder-widgets STATIC
@@ -70,6 +69,7 @@ qt_add_resources(FLUX_ENCODER_RESOURCES resources/resources.qrc)
 add_executable(flux-encoder
     src/app/main.cpp
     src/app/main-window.cpp
+    src/app/main-window-chrome.cpp
     src/app/export-ipc-server.cpp
     src/app/profile-editor-dialog.cpp
     src/app/metadata-export-dialog.cpp
@@ -128,6 +128,7 @@ if(FLUX_ENCODER_BUILD_TESTS)
     add_executable(flux-encoder-startup-ipc-preset-test
         tests/startup-ipc-preset-test.cpp
         src/app/main-window.cpp
+        src/app/main-window-chrome.cpp
         src/app/profile-editor-dialog.cpp
         src/app/metadata-export-dialog.cpp
         ${FLUX_ENCODER_RESOURCES})
@@ -141,11 +142,23 @@ if(FLUX_ENCODER_BUILD_TESTS)
         tests/vision-export-smoke.cpp
         src/app/export-ipc-server.cpp
         src/app/main-window.cpp
+        src/app/main-window-chrome.cpp
         src/app/profile-editor-dialog.cpp
         src/app/metadata-export-dialog.cpp
         ${FLUX_ENCODER_RESOURCES})
     target_include_directories(flux-encoder-vision-export-smoke PRIVATE src)
     target_link_libraries(flux-encoder-vision-export-smoke PRIVATE
+        flux-encoder-core flux-encoder-widgets Qt6::Widgets Qt6::Network)
+    # By hand: pictures of the windows, to check how they look.
+    add_executable(flux-encoder-ui-snapshot
+        tests/ui-snapshot.cpp
+        src/app/main-window.cpp
+        src/app/main-window-chrome.cpp
+        src/app/profile-editor-dialog.cpp
+        src/app/metadata-export-dialog.cpp
+        ${FLUX_ENCODER_RESOURCES})
+    target_include_directories(flux-encoder-ui-snapshot PRIVATE src)
+    target_link_libraries(flux-encoder-ui-snapshot PRIVATE
         flux-encoder-core flux-encoder-widgets Qt6::Widgets Qt6::Network)
     set_tests_properties(flux-encoder-startup-ipc-preset-test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;FLUX_ENCODER_SKIP_RUNTIME_PROBES=1"

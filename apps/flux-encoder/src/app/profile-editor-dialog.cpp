@@ -228,7 +228,7 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
     mainSplitter_ = new QSplitter(Qt::Horizontal, this);
     auto *body = mainSplitter_;
     body->setChildrenCollapsible(false);
-    body->setHandleWidth(3);
+    body->setHandleWidth(4);
     root->addWidget(body);
 
     // Professional preview workspace: wide viewer on the left, narrow inspector on the right.
@@ -236,7 +236,7 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
     previewPane->setObjectName(QStringLiteral("ExportPreviewWorkspace"));
     previewPane->setMinimumWidth(650);
     auto *previewLayout = new QVBoxLayout(previewPane);
-    previewLayout->setContentsMargins(8, 6, 8, 7);
+    previewLayout->setContentsMargins(8, 8, 4, 8);
     previewLayout->setSpacing(5);
 
     previewModeTabs_ = new QTabWidget(previewPane);
@@ -273,7 +273,7 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
     auto *previewToolbar = new QWidget(previewPane);
     previewToolbar->setObjectName(QStringLiteral("ExportPreviewToolbar"));
     auto *previewToolbarLayout = new QHBoxLayout(previewToolbar);
-    previewToolbarLayout->setContentsMargins(0, 1, 0, 1);
+    previewToolbarLayout->setContentsMargins(10, 7, 10, 7);
     previewToolbarLayout->setSpacing(6);
     auto *scalingLabel = new QLabel(flux_text("FluxEncoder.SourceScaling"), previewToolbar);
     auto *sourceScaling = new QComboBox(previewToolbar);
@@ -469,8 +469,8 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
     // Narrow export-settings inspector.
     auto *inspector = new QWidget(body);
     inspector->setObjectName(QStringLiteral("ExportSettingsInspector"));
-    inspector->setMinimumWidth(330);
-    inspector->setMaximumWidth(520);
+    inspector->setMinimumWidth(410);
+    inspector->setMaximumWidth(600);
     auto *inspectorLayout = new QVBoxLayout(inspector);
     inspectorLayout->setContentsMargins(0, 0, 0, 0);
     inspectorLayout->setSpacing(0);
@@ -480,11 +480,11 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
     headerScroll->setWidgetResizable(true);
     headerScroll->setFrameShape(QFrame::NoFrame);
     headerScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    headerScroll->setMaximumHeight(285);
+    headerScroll->setMaximumHeight(340);
     auto *header = new QWidget(headerScroll);
     header->setObjectName(QStringLiteral("ExportSettingsHeader"));
     auto *headerLayout = new QVBoxLayout(header);
-    headerLayout->setContentsMargins(11, 9, 11, 8);
+    headerLayout->setContentsMargins(12, 12, 12, 8);
     headerLayout->setSpacing(6);
 
     auto *title = new QLabel(flux_text("FluxEncoder.ExportSettings2"), header);
@@ -584,7 +584,7 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
     auto *footer = new QWidget(inspector);
     footer->setObjectName(QStringLiteral("ExportSettingsFooter"));
     auto *footerLayout = new QVBoxLayout(footer);
-    footerLayout->setContentsMargins(10, 7, 10, 8);
+    footerLayout->setContentsMargins(12, 10, 12, 10);
     footerLayout->setSpacing(5);
     auto *optionsRow = new QHBoxLayout();
     auto *maxQuality = new QCheckBox(flux_text("FluxEncoder.UseMaximumRenderQuality"), footer);
@@ -633,7 +633,14 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
 
     body->setStretchFactor(0, 5);
     body->setStretchFactor(1, 1);
-    body->setSizes({1240, 360});
+    body->setSizes({1130, 430});
+
+    // Long names of encoders must not widen the pages past the inspector.
+    for (QComboBox *combo : inspector->findChildren<QComboBox *>()) {
+        combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        combo->setMinimumContentsLength(8);
+        combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
 
     const QList<QObject *> watched{container_, backend_, encoder_, width_, height_, fps_, quality_, videoBitrate_, maxBitrate_, bitrateUnit_,
                                    audioEncoder_, audioBitrate_, exportVideo_, exportAudio_, rateControl_, videoLimiter_, burnTimecode_,

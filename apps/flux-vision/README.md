@@ -42,7 +42,9 @@ pace, or to **still cameras**: only to those that do not pan, zoom or shake at t
 moment, and away from one that begins to (somebody walking in front of it does not
 count). The other three can keep to still cameras too. Each camera can be a close or a
 wide shot: speech over each other and long silences go to the wide ones, sizes
-alternate, and there can be more of either. The clip remembers which is which.
+alternate, and there can be more of either: those then stay on for longer, about three
+quarters of the time. The clip remembers which is which. Still cameras can also be
+**always close shots**: another camera is shown only while the close ones move.
 
 ## Sound channels
 

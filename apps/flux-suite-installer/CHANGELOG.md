@@ -1,3 +1,9 @@
+# 2027 - v0.9.0
+
+- Flux Vision, the video editor, is in the catalog, and its projects (`.fxvp`)
+  open with a double click.
+- Apps are listed in alphabetical order.
+
 # 2027 - v.0.8.61-alpha
 
 - Flux Broadcaster and the Flux Broadcaster Stream Deck plugin are in the

@@ -56,7 +56,7 @@ assert "fxm_apply_satoshi_ui_font(this);" not in dock
 assert "fxm_apply_satoshi_ui_font(this);" in editor
 
 assert "QStringLiteral(FXM_VERSION_LABEL)" in editor
-assert "QStringLiteral(FXM_DEVELOPMENT_DISPLAY)" in editor
+assert "FXM_DEVELOPMENT_DISPLAY" not in editor
 assert "OMNIATV. All rights reserved." in editor
 
 print("Development Version 411 Flux Motion identity contract passed")

@@ -682,6 +682,86 @@ TEST(cameras_that_move_are_left_alone)
     CHECK(wide > all * 0.33);
 }
 
+/* Of two cameras the next is always the other one: what there is more of has
+ * to stay for longer. */
+TEST(two_cameras_share_the_time_as_asked)
+{
+    Beats beat;
+    beat.tempo = 120;
+    for (int i = 0; i < 2000; ++i) {
+        beat.times.push_back(0.25 + i * 0.5);
+        beat.strength.push_back(0.7f);
+    }
+    for (const CameraPlan::By by : {CameraPlan::By::Still, CameraPlan::By::Pace, CameraPlan::By::Music})
+        for (const bool named : {true, false}) { /* both sizes said, or only the one asked for */
+            double share[3] = {};
+            for (const int favour : {-1, 0, 1}) {
+                for (std::uint32_t seed = 1; seed <= 20; ++seed) {
+                    CameraPlan plan;
+                    plan.by = by;
+                    plan.angles = 2;
+                    if (named || favour >= 0)
+                        plan.close = {0};
+                    if (named || favour < 0)
+                        plan.wide = {1};
+                    plan.favour = favour;
+                    plan.seed = seed;
+                    const std::vector<Pick> picks = plan_cameras(plan, 1000, {}, {}, beat);
+                    for (std::size_t i = 0; i < picks.size(); ++i) {
+                        const double lasts = (i + 1 < picks.size() ? picks[i + 1].start : 1000) - picks[i].start;
+                        share[favour + 1] += picks[i].angle == 0 ? lasts / 20000 : 0;
+                        if (i + 1 < picks.size())
+                            CHECK(lasts > plan.shortest - 0.01 && lasts < plan.longest + 0.01);
+                    }
+                }
+            }
+            std::printf("  the close one is on for %.2f, %.2f, %.2f of the time\n", share[0], share[1], share[2]);
+            CHECK(share[0] < 0.32);
+            CHECK(share[1] > 0.4 && share[1] < 0.6);
+            CHECK(share[2] > 0.68);
+        }
+}
+
+TEST(always_close_unless_it_moves)
+{
+    CameraPlan plan;
+    plan.by = CameraPlan::By::Still;
+    plan.angles = 2;
+    plan.close = {1};
+    plan.wide = {0};
+    plan.onlyClose = true;
+    CHECK(plan_cameras(plan, 200, {}, {}, {}) == (std::vector<Pick>{{0, 1}}));
+    /* The close one moves from 50 to 60 and, for a moment, at 100; the other
+     * from 54 to 56, when there is nothing better. */
+    plan.moving.assign(2, std::vector<bool>(400));
+    for (int i = 100; i < 120; ++i)
+        plan.moving[1][std::size_t(i)] = true;
+    plan.moving[1][200] = true;
+    for (int i = 108; i < 112; ++i)
+        plan.moving[0][std::size_t(i)] = true;
+    const std::vector<Pick> picks = plan_cameras(plan, 200, {}, {}, {});
+    for (const Pick &p : picks)
+        std::printf("  %.2f: %d\n", p.start, p.angle);
+    CHECK_EQ(int(picks.size()), 5);
+    CHECK(picks[1].angle == 0 && picks[1].start == 50);
+    CHECK(picks[2].angle == 1 && picks[2].start >= 60 && picks[2].start < 61);
+    CHECK(picks[3].angle == 0 && picks[3].start == 100);
+    CHECK(picks[4].angle == 1 && picks[4].start < 103);
+    /* It moves as it begins. */
+    plan.moving[1][0] = true;
+    CHECK_EQ(plan_cameras(plan, 200, {}, {}, {}).front().angle, 0);
+    /* All of them, always: the close one. */
+    plan.moving.assign(2, std::vector<bool>(400, true));
+    CHECK(plan_cameras(plan, 200, {}, {}, {}) == (std::vector<Pick>{{0, 1}}));
+    /* Two close ones change between them, and the wide one is not needed. */
+    plan.moving.clear();
+    plan.angles = 3;
+    plan.close = {1, 2};
+    const std::vector<Pick> two = plan_cameras(plan, 200, {}, {}, {});
+    CHECK(two.size() > 10);
+    CHECK(std::none_of(two.begin(), two.end(), [](const Pick &p) { return p.angle == 0; }));
+}
+
 TEST(beats_of_music)
 {
     Mix m;

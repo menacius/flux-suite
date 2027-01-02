@@ -722,7 +722,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
             "QWidget#OBSTitlesTransformNumericField{background:transparent;border:none;}"));
         auto *field_layout = new QHBoxLayout(field);
         field_layout->setContentsMargins(0, 0, 0, 0);
-        field_layout->setSpacing(4);
+        field_layout->setSpacing(2);
         auto *field_label = new NumericDragLabel(label, spin, field,
                                                  [this]() {
                                                      if (loading_values_) return;
@@ -734,7 +734,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
                                                      numeric_label_dragging_ = false;
                                                      emit property_changed(true);
                                                  });
-        field_label->setFixedWidth(14);
+        field_label->setFixedWidth(12);
         field_label->setAlignment(Qt::AlignCenter);
         if (icon_name && *icon_name) {
             field_label->setPixmap(obs_icon(icon_name).pixmap(14, 14));

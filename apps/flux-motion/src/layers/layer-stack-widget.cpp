@@ -52,7 +52,7 @@ constexpr int kLayerAssetIconExtent = 16;
  * local QSS min/max-height declarations are required because the OBS
  * application stylesheet can otherwise repolish these controls back to its
  * global field minimum after setFixedHeight(). */
-constexpr int kLayerFieldHeight = 16;
+constexpr int kLayerFieldHeight = 18;
 constexpr int kLayerGroupDropTargetRole = Qt::UserRole + 8;
 /* What the row's widget was built from; see LayerListRowState. */
 constexpr int kLayerRowIdentityRole = Qt::UserRole + 9;
@@ -1754,7 +1754,7 @@ void LayerStack::populate(bool only_changed)
     auto make_row_combo_style = [&](const QColor &field_border) {
         return QStringLiteral(
             "QComboBox#layerRowSelector{color:%1;background:%2;border:1px solid %3;"
-            "border-radius:4px;padding:0 4px;min-height:%8px;max-height:%8px;}"
+            "border-radius:4px;padding:0 4px;font-size:11px;min-height:%8px;max-height:%8px;}"
             "QComboBox#layerRowSelector:hover,QComboBox#layerRowSelector:focus{border-color:%4;}"
             "QComboBox#layerRowSelector:disabled{color:%6;background:%7;border-color:%3;}"
             "QComboBox#layerRowSelector::drop-down{background:%2;border:0;border-left:1px solid %3;}"
@@ -1775,7 +1775,7 @@ void LayerStack::populate(bool only_changed)
     auto make_row_name_style = [&](const QColor &field_border) {
         return QStringLiteral(
             "QLineEdit#layerNameField{color:%1;background:%2;border:1px solid %3;"
-            "border-radius:4px;padding:0 4px;min-height:%8px;max-height:%8px;"
+            "border-radius:4px;padding:0 4px;font-size:11px;min-height:%8px;max-height:%8px;"
             "selection-background-color:%4;selection-color:%5;}"
             "QLineEdit#layerNameField:hover,QLineEdit#layerNameField:focus{border-color:%4;}"
             "QLineEdit#layerNameField:read-only,QLineEdit#layerNameField:disabled{"

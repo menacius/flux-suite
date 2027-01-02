@@ -28,6 +28,10 @@ class TimelineItem : public QQuickPaintedItem {
     /* What the pointer is doing, to say it beside it. */
     Q_PROPERTY(QString hint READ hint NOTIFY hintChanged)
     Q_PROPERTY(QPointF hintAt READ hintAt NOTIFY hintChanged)
+    /* Where the razor would cut: its x, and [{ y, height }] of the clips, y
+     * without the scrolling. */
+    Q_PROPERTY(double razorX READ razorX NOTIFY razorChanged)
+    Q_PROPERTY(QVariantList razorCuts READ razorCuts NOTIFY razorChanged)
 
 public:
     explicit TimelineItem(QQuickItem *parent = nullptr);
@@ -47,6 +51,8 @@ public:
     int rulerHeight() const;
     QString hint() const { return m_hint; }
     QPointF hintAt() const { return m_hintAt; }
+    double razorX() const { return xOf(double(m_razorAt)); }
+    QVariantList razorCuts() const { return m_razorCuts; }
 
     Q_INVOKABLE void zoomBy(double factor, double x = -1);
     Q_INVOKABLE void fit();
@@ -59,6 +65,7 @@ signals:
     void rowsChanged();
     void playheadChanged();
     void hintChanged();
+    void razorChanged();
     /* what: "clip", "transition", "marker", "caption", "empty", "ruler". */
     void menuRequested(const QString &what, qint64 id, double x, double y);
     void clipOpened(const QString &media, const QString &kind);
@@ -79,6 +86,7 @@ protected:
     void dragLeaveEvent(QDragLeaveEvent *event) override;
     void dropEvent(QDropEvent *event) override;
     void geometryChange(const QRectF &now, const QRectF &before) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     struct Row {
@@ -107,6 +115,13 @@ private:
     qint64 snap(qint64 frame, const edit::Ids &leaveOut);
     qint64 snapMove(qint64 by);
     void say(const QString &text, QPointF at);
+    /* What a click of the razor there cuts. */
+    struct Razor {
+        qint64 frame = 0;
+        edit::Ids clips;
+    };
+    std::optional<Razor> razorAt(const Hit &hit, QPointF at, Qt::KeyboardModifiers modifiers);
+    void showRazor();
     void finish(bool keep);
     double volumeY(const Clip &clip, double time, const Row &row) const;
 
@@ -132,6 +147,10 @@ private:
     QPointF m_pressed, m_last;
     Hit m_grabbed;
     qint64 m_hovered = 0; /* the clip under the pointer */
+    std::optional<QPointF> m_pointer; /* over it, with no button */
+    Qt::KeyboardModifiers m_pointerKeys;
+    qint64 m_razorAt = 0;
+    QVariantList m_razorCuts;
     bool m_started = false; /* the pointer went far enough */
     edit::Ids m_moving;
     edit::Edge m_edge = edit::Edge::Start;

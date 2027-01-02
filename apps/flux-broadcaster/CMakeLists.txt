@@ -13,8 +13,6 @@ flux_extract_numeric_version("${FLUX_BROADCASTER_VERSION_LABEL}"
 project(flux-broadcaster VERSION ${FLUX_BROADCASTER_NUMERIC_VERSION} LANGUAGES CXX)
 flux_extract_semver("${FLUX_BROADCASTER_VERSION_LABEL}"
                     FLUX_BROADCASTER_SEMANTIC_VERSION)
-flux_read_optional_development_version("${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt"
-                                       FLUX_BROADCASTER_DEVELOPMENT_VERSION)
 flux_generate_rc_version_header("${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt"
     "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
@@ -395,8 +393,7 @@ target_link_libraries(flux-broadcaster PRIVATE
     bcrypt            # the signature of the online list
     Qt6::CorePrivate) # QZipReader, for downloaded packages
 target_compile_definitions(flux-broadcaster PRIVATE
-    FLUX_BROADCASTER_SEMANTIC_VERSION="${FLUX_BROADCASTER_SEMANTIC_VERSION}"
-    FLUX_BROADCASTER_DEVELOPMENT_VERSION="${FLUX_BROADCASTER_DEVELOPMENT_VERSION}")
+    FLUX_BROADCASTER_SEMANTIC_VERSION="${FLUX_BROADCASTER_SEMANTIC_VERSION}")
 set_target_properties(flux-broadcaster PROPERTIES OUTPUT_NAME "Flux Broadcaster")
 # The generated QML type registrations include the headers by file name.
 target_include_directories(flux-broadcaster PRIVATE src src/ui src/remote "${CMAKE_CURRENT_BINARY_DIR}/generated"

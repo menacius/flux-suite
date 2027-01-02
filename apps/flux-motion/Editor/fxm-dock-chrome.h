@@ -1,152 +1,43 @@
 #pragma once
 
-#include <QApplication>
+#include "flux-workspace-widgets.h"
+#include "title-assets.h"
 #include "title-localization.h"
-#include <QContextMenuEvent>
-#include <QDockWidget>
-#include <QEvent>
-#include <QMainWindow>
-#include <QMenu>
-#include <QPainter>
-#include <QTabBar>
-#include <QTimer>
-#include <QWidget>
+
+#include <QHash>
 
 namespace fxm::ui {
 
-/* A tab already names a tabbed panel, so repeating the name in a title bar only
- * costs height. This grip replaces that bar. It leaves left-button events
- * unhandled, which keeps QDockWidget's own drag and double-click-to-float. */
-class DockGrip final : public QWidget {
-public:
-    explicit DockGrip(QDockWidget *dock) : QWidget(dock), dock_(dock)
+inline flux::workspace::DockTitleBar::Texts dock_texts()
+{
+    return {fxm_tr("OBSTitles.FloatPanel"), fxm_tr("OBSTitles.ClosePanel"),
+            fxm_tr("OBSTitles.DragToMoveThePanelDoubleClickTooltip")};
+}
+
+/* The editor's docks as the panels of the suite: titles, edges and tabs with
+ * their icons (flux-workspace-widgets.h). */
+struct DockChrome {
+    static void install(QMainWindow *window)
     {
-        setObjectName(QStringLiteral("FxmDockGrip"));
-        setCursor(Qt::OpenHandCursor);
-        setToolTip(fxm_tr("OBSTitles.DragToMoveThePanelDoubleClickTooltip"));
-        setAttribute(Qt::WA_Hover, true);
+        flux::workspace::DockChrome::install(window, dock_texts(), [](const QDockWidget *dock) {
+            static const QHash<QString, const char *> icons{
+                {QStringLiteral("FluxMotionProjectDock"), "folder.svg"},
+                {QStringLiteral("FluxMotionToolsDock"), "tool-select.svg"},
+                {QString::fromUtf8(kGraphicPropertiesDockObjectName), "graphic.svg"},
+                {QString::fromUtf8(kThreeDSceneDockObjectName), "layer-type-camera.svg"},
+                {QString::fromUtf8(kLayerPropertiesDockObjectName), "inspector-all.svg"},
+                {QString::fromUtf8(kEffectsDockObjectName), "lightning.svg"},
+                {QString::fromUtf8(kEffectsPresetsDockObjectName), "star.svg"},
+                {QString::fromUtf8(kStylesDockObjectName), "columns.svg"},
+                {QString::fromUtf8(kTimelineDockObjectName), "timeline-modes.svg"},
+                {QString::fromUtf8(kPrerenderDockObjectName), "play.svg"},
+                {QString::fromUtf8(kEditorAudioDockObjectName), "sound.svg"}};
+            const char *name = icons.value(dock->objectName(), nullptr);
+            return name ? flux::workspace::tab_icon(fxm_icon(name),
+                              fxm_icon(name, flux::theme::workspace_color("@accent_bright", flux::theme::kMotionAccent)))
+                        : QIcon();
+        });
     }
-
-    QSize sizeHint() const override { return QSize(40, 9); }
-    QSize minimumSizeHint() const override { return QSize(24, 9); }
-
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        painter.fillRect(rect(), palette().color(QPalette::Window));
-        QColor color = palette().color(QPalette::WindowText);
-        color.setAlpha(underMouse() ? 150 : 55);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(color);
-        painter.drawRoundedRect(QRectF(width() / 2.0 - 14.0, height() / 2.0 - 1.5, 28.0, 3.0),
-                                1.5, 1.5);
-    }
-
-    void contextMenuEvent(QContextMenuEvent *event) override
-    {
-        const auto features = dock_->features();
-        QMenu menu(this);
-        QAction *float_action = menu.addAction(fxm_tr("OBSTitles.FloatPanel"));
-        float_action->setEnabled(features.testFlag(QDockWidget::DockWidgetFloatable));
-        QAction *close_action = menu.addAction(fxm_tr("OBSTitles.ClosePanel"));
-        close_action->setEnabled(features.testFlag(QDockWidget::DockWidgetClosable));
-        QAction *chosen = menu.exec(event->globalPos());
-        if (chosen == float_action)
-            dock_->setFloating(true);
-        else if (chosen == close_action)
-            dock_->close();
-    }
-
-private:
-    QDockWidget *dock_;
-};
-
-/* Keeps dock headers and dock tab bars consistent as the user rearranges the
- * workspace. Layout events are coalesced into one deferred pass. */
-class DockChrome final : public QObject {
-public:
-    static void install(QMainWindow *window) { new DockChrome(window); }
-
-protected:
-    bool eventFilter(QObject *watched, QEvent *event) override
-    {
-        switch (event->type()) {
-        case QEvent::LayoutRequest:
-        case QEvent::Show:
-        case QEvent::Hide:
-        case QEvent::Move:
-        case QEvent::Resize:
-            schedule(0);
-            break;
-        default:
-            break;
-        }
-        return QObject::eventFilter(watched, event);
-    }
-
-private:
-    explicit DockChrome(QMainWindow *window) : QObject(window), window_(window)
-    {
-        timer_.setSingleShot(true);
-        connect(&timer_, &QTimer::timeout, this, [this]() { refresh(); });
-        window_->installEventFilter(this);
-        for (QDockWidget *dock : docks())
-            dock->installEventFilter(this);
-        schedule(0);
-    }
-
-    QList<QDockWidget *> docks() const
-    {
-        return window_->findChildren<QDockWidget *>(Qt::FindDirectChildrenOnly);
-    }
-
-    void schedule(int delay_ms)
-    {
-        if (!timer_.isActive())
-            timer_.start(delay_ms);
-    }
-
-    void refresh()
-    {
-        /* Swapping a title bar in the middle of a dock drag would cancel it. */
-        if (QApplication::mouseButtons() != Qt::NoButton) {
-            schedule(120);
-            return;
-        }
-        for (QDockWidget *dock : docks()) {
-            const bool tabbed = !dock->isFloating() &&
-                                !window_->tabifiedDockWidgets(dock).isEmpty();
-            QWidget *bar = dock->titleBarWidget();
-            const bool has_grip = bar && bar->objectName() == QStringLiteral("FxmDockGrip");
-            if (tabbed && !bar) {
-                QWidget *grip = dock->findChild<QWidget *>(QStringLiteral("FxmDockGrip"),
-                                                           Qt::FindDirectChildrenOnly);
-                if (!grip)
-                    grip = new DockGrip(dock);
-                dock->setTitleBarWidget(grip);
-                grip->show();
-            } else if (!tabbed && has_grip) {
-                dock->setTitleBarWidget(nullptr);
-                bar->hide();
-            }
-        }
-        /* Full panel names with scroll arrows instead of "Program Propert...". */
-        for (QTabBar *tabs : window_->findChildren<QTabBar *>(Qt::FindDirectChildrenOnly)) {
-            if (tabs->elideMode() != Qt::ElideNone)
-                tabs->setElideMode(Qt::ElideNone);
-            if (!tabs->usesScrollButtons())
-                tabs->setUsesScrollButtons(true);
-            if (tabs->expanding())
-                tabs->setExpanding(false);
-            if (tabs->drawBase())
-                tabs->setDrawBase(false);
-        }
-    }
-
-    QMainWindow *window_;
-    QTimer timer_;
 };
 
 } // namespace fxm::ui

@@ -10,6 +10,7 @@
 #include <QMimeDatabase>
 #include <QPainter>
 #include <QPainterPath>
+#include <QQuickWindow>
 #include <QStyleHints>
 
 #include <algorithm>
@@ -102,6 +103,17 @@ TimelineItem::TimelineItem(QQuickItem *parent) : QQuickPaintedItem(parent)
     connect(editor, &Editor::captionChanged, this, repaint);
     connect(editor, &Editor::drawn, this, repaint);
     connect(editor, &Editor::toolChanged, this, repaint);
+    /* The same place of the view is another frame, or cut another way. */
+    for (const auto changed : {&Editor::toolChanged, &Editor::sequenceChanged})
+        connect(editor, changed, this, &TimelineItem::showRazor);
+    connect(this, &TimelineItem::viewChanged, this, &TimelineItem::showRazor);
+    connect(this, &QQuickItem::windowChanged, this, [this, before = QPointer<QQuickWindow>()](QQuickWindow *now) mutable {
+        if (before)
+            before->removeEventFilter(this);
+        if (now)
+            now->installEventFilter(this); /* Shift, wherever the focus is */
+        before = now;
+    });
     connect(ThemeManager::instance(), &ThemeManager::changed, this, repaint);
     connect(editor, &Editor::positionChanged, this, [this, editor] {
         /* While it plays, the next page when the playhead leaves this one. */
@@ -1024,12 +1036,63 @@ void TimelineItem::setCursorFor(const Hit &hit, Qt::KeyboardModifiers modifiers)
     setCursor(shape);
 }
 
+std::optional<TimelineItem::Razor> TimelineItem::razorAt(const Hit &hit, QPointF at, Qt::KeyboardModifiers modifiers)
+{
+    Editor *editor = Editor::instance();
+    const Sequence *s = editor->active();
+    if (!s || !hit.id || hit.row < 0 || editor->tool() != QLatin1String("razor") || s->tracks[m_rows[hit.row].track].locked ||
+        (hit.part != Part::Body && hit.part != Part::Start && hit.part != Part::End && hit.part != Part::Volume))
+        return {};
+    Razor razor{snap(qint64(std::lround(frameAt(at.x()))), {}), editor->together({hit.id})};
+    m_snapped = -1;
+    if (modifiers & Qt::ShiftModifier)
+        for (const Track &track : s->tracks)
+            if (const Clip *clip = track.clipAt(razor.frame); clip && !track.locked)
+                razor.clips.insert(clip->id);
+    return razor;
+}
+
+void TimelineItem::showRazor()
+{
+    QVariantList cuts;
+    qint64 at = m_razorAt;
+    if (m_pointer && m_doing == Doing::Nothing)
+        if (const auto razor = razorAt(hitAt(*m_pointer), *m_pointer, m_pointerKeys)) {
+            at = razor->frame;
+            const Sequence *s = Editor::instance()->active();
+            for (const Row &row : std::as_const(m_rows))
+                if (row.track < s->tracks.size() && edit::razors(s->tracks[row.track], at, razor->clips))
+                    cuts.append(QVariantMap{{QStringLiteral("y"), row.y}, {QStringLiteral("height"), row.height}});
+        }
+    /* Its x follows the view too. */
+    if (cuts.isEmpty() && m_razorCuts.isEmpty())
+        return;
+    m_razorAt = at;
+    m_razorCuts = cuts;
+    emit razorChanged();
+}
+
+bool TimelineItem::eventFilter(QObject *watched, QEvent *event)
+{
+    if (m_pointer && (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease)) {
+        const auto *key = static_cast<QKeyEvent *>(event);
+        if (key->key() == Qt::Key_Shift && !key->isAutoRepeat()) {
+            m_pointerKeys.setFlag(Qt::ShiftModifier, event->type() == QEvent::KeyPress);
+            showRazor();
+        }
+    }
+    return QQuickPaintedItem::eventFilter(watched, event);
+}
+
 void TimelineItem::hoverMoveEvent(QHoverEvent *event)
 {
     if (m_doing != Doing::Nothing)
         return;
     const Hit hit = hitAt(event->position());
     setCursorFor(hit, event->modifiers());
+    m_pointer = event->position();
+    m_pointerKeys = event->modifiers();
+    showRazor();
     qint64 over = 0;
     if (const Sequence *s = Editor::instance()->active(); s && hit.row >= 0)
         if (const Clip *clip = s->tracks[m_rows[hit.row].track].clipAt(hit.frame))
@@ -1041,6 +1104,8 @@ void TimelineItem::hoverMoveEvent(QHoverEvent *event)
 void TimelineItem::hoverLeaveEvent(QHoverEvent *)
 {
     unsetCursor();
+    m_pointer.reset();
+    showRazor();
     if (std::exchange(m_hovered, 0))
         QQuickPaintedItem::update();
 }
@@ -1150,15 +1215,8 @@ void TimelineItem::mousePressEvent(QMouseEvent *event)
         }
         return;
     }
-    if (hit.id && !locked && tool == QLatin1String("razor")) {
-        const qint64 at = snap(qint64(std::lround(frameAt(m_pressed.x()))), {});
-        m_snapped = -1;
-        edit::Ids clips = editor->together({hit.id});
-        if (modifiers & Qt::ShiftModifier)
-            for (const Track &track : s->tracks)
-                if (const Clip *clip = track.clipAt(at); clip && !track.locked)
-                    clips.insert(clip->id);
-        editor->change(Editor::tr("Cut"), [&](Project &project, Sequence &q) { edit::razor(project, q, at, clips); });
+    if (const auto razor = razorAt(hit, m_pressed, modifiers)) {
+        editor->change(Editor::tr("Cut"), [&](Project &project, Sequence &q) { edit::razor(project, q, razor->frame, razor->clips); });
         return;
     }
     if (hit.id && !locked && (tool == QLatin1String("slip") || tool == QLatin1String("slide"))) {

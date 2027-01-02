@@ -47,6 +47,8 @@ foreach ($font in @('Satoshi-Regular.otf', 'Satoshi-Medium.otf',
 $manifest = Get-Content -Raw -LiteralPath (Join-Path $root 'resources\manifest.json') | ConvertFrom-Json
 if ($manifest.schema -ne 2) { throw 'Unexpected manifest schema.' }
 if ($manifest.products.Count -ne 6) { throw 'Expected exactly six Flux products.' }
+$names = @($manifest.products.name)
+if (($names -join '|') -cne (($names | Sort-Object) -join '|')) { throw 'Products are not in alphabetical order.' }
 foreach ($product in $manifest.products) {
     if (-not $product.id -or -not $product.version -or -not $product.sha256 -or -not $product.icon) {
         throw "Incomplete product manifest entry: $($product.name)"
@@ -70,8 +72,9 @@ if ((Get-Content -Raw -LiteralPath (Join-Path $root 'src\installerwindow.cpp')) 
 $installerWindow = Get-Content -Raw -LiteralPath (Join-Path $root 'src\installerwindow.cpp')
 $installEngine = Get-Content -Raw -LiteralPath (Join-Path $root 'src\installengine.cpp')
 $manifestSource = Get-Content -Raw -LiteralPath (Join-Path $root 'src\manifest.cpp')
+$installerText = Get-Content -Raw -Encoding utf8 -LiteralPath (Join-Path $root 'resources\locale\en-US.ini')
 foreach ($contract in @('Uninstall…', 'Update Flux Suite')) {
-    if ($installerWindow -notmatch [regex]::Escape($contract)) { throw "Missing UI contract: $contract" }
+    if ($installerText -notmatch [regex]::Escape($contract)) { throw "Missing UI contract: $contract" }
 }
 foreach ($retiredContract in @('Uninstall + archives', 'Restore archived version')) {
     if ($installerWindow -match [regex]::Escape($retiredContract)) {
@@ -105,7 +108,7 @@ if ($installerWindow -notmatch 'sameVersionRebuild' -or
     throw 'Same-version installer hash update detection is missing.'
 }
 $selfUpdaterSource = Get-Content -Raw -LiteralPath (Join-Path $root 'src\selfupdater.cpp')
-if ($selfUpdaterSource -notmatch 'Flux Suite Setup\.exe' -or
+if ($selfUpdaterSource -notmatch 'FluxSetup\.FluxSuiteSetupExe' -or $installerText -notmatch 'Flux Suite Setup\.exe' -or
     $selfUpdaterSource -notmatch '/UPDATE=1' -or
     $selfUpdaterSource -match 'QStringLiteral\("Flux Suite\.update\.exe"\)') {
     throw 'Self-update must launch the complete signed Flux Suite Setup package.'

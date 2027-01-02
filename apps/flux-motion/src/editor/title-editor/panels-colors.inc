@@ -33,6 +33,7 @@ QDockWidget *TitleEditor::create_editor_dock(const QString &object_name, const Q
                               : (Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea |
                                  Qt::BottomDockWidgetArea));
     dock->setWidget(panel);
+    flux::workspace::DockChrome::dress(dock, fxm::ui::dock_texts());
     dock->setFeatures(QDockWidget::DockWidgetClosable |
                       QDockWidget::DockWidgetMovable |
                       QDockWidget::DockWidgetFloatable);
@@ -513,15 +514,13 @@ void TitleEditor::update_panel_lock_state()
 
         dock->setFeatures(panels_locked_ ? locked_features : unlocked_features);
 
-        /* A locked tab stack already has its tab strip as the only useful
-         * identifier, so suppress the duplicate dock title bar. The Sidebar
-         * and Editor Audio are deliberately headerless while locked even when
-         * standalone, preserving their narrow width for the actual controls.
+        /* A locked panel keeps its title, as in Flux Broadcaster. The Sidebar
+         * and Editor Audio are too narrow for one: while locked they have no
+         * header at all.
          * Reuse our zero-height placeholder across repeated lock/unlock cycles
          * and leave any unrelated custom title-bar widget untouched. */
         const bool hide_locked_header = panels_locked_ &&
-            (dock == tools_dock_ || dock == editor_audio_dock_ ||
-             !tabifiedDockWidgets(dock).isEmpty());
+            (dock == tools_dock_ || dock == editor_audio_dock_);
         QWidget *title_bar = dock->titleBarWidget();
         const bool owns_locked_placeholder = title_bar &&
             title_bar->property("fxmLockedDockHeaderPlaceholder").toBool();
@@ -1244,15 +1243,104 @@ void TitleEditor::rebuild_recent_projects_menu()
     });
 }
 
+/* The window's header, as in the other programs of the suite: the project, the
+ * menus, undo, and at the right settings, the layout and the export. */
+void TitleEditor::build_header(QMenuBar *menu_bar)
+{
+    namespace ws = flux::workspace;
+    auto *header = new ws::AppHeader(fxm_brand_icon(), QStringLiteral("Flux Motion"), this);
+    project_chip_ = header->addLeft(new ws::HeaderChip(
+        fxm_icon("graphic.svg", flux::theme::workspace_color("@accent_text", flux::theme::kMotionAccent)),
+        fxm_tr("OBSTitles.Project"), header));
+    auto *project_menu = new QMenu(project_chip_);
+    connect(project_menu, &QMenu::aboutToShow, this, [this, project_menu]() {
+        refresh_file_commands();
+        project_menu->clear();
+        const auto add = [this, project_menu](FileCommand command) {
+            for (const auto &[known, action] : file_command_actions_)
+                if (known == command && action && action->isVisible())
+                    project_menu->addAction(action);
+        };
+        add(FileCommand::NewProject);
+        add(FileCommand::OpenProject);
+        if (recent_projects_menu_ && recent_projects_menu_->menuAction()->isVisible())
+            project_menu->addMenu(recent_projects_menu_);
+        project_menu->addSeparator();
+        add(FileCommand::Save);
+        add(FileCommand::SaveAs);
+        if (!current_project_path_.isEmpty()) {
+            project_menu->addAction(obs_icon("folder-open.svg"), fxm_tr("OBSTitles.ShowProjectInFolder"), this, [this]() {
+                QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(current_project_path_).absolutePath()));
+            });
+        }
+        project_menu->addSeparator();
+        add(FileCommand::ProjectSettings);
+    });
+    project_chip_->setMenu(project_menu);
+    menu_bar->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    header->addLeft(menu_bar);
+    for (QAction *action : {act_undo_, act_redo_}) {
+        auto *button = header->addLeft(ws::make_icon_button(QIcon(), action->toolTip(), header));
+        button->setDefaultAction(action);
+        button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    }
+
+    auto *settings = header->addRight(ws::make_icon_button(obs_icon("settings.svg"), fxm_tr("OBSTitles.Settings"), header));
+    settings->setFixedSize(32, 32);
+    settings->setIconSize(QSize(18, 18));
+    connect(settings, &QToolButton::clicked, this, &TitleEditor::show_preferences);
+    auto *layout = header->addButton(obs_icon("layout.svg"), fxm_tr("OBSTitles.Layout"), fxm_tr("OBSTitles.LayoutTooltip"));
+    auto *layout_menu = new QMenu(layout);
+    connect(layout_menu, &QMenu::aboutToShow, this, [this, layout_menu]() {
+        layout_menu->clear();
+        layout_menu->addSection(fxm_tr("OBSTitles.Panels"));
+        if (project_dock_) {
+            /* The dock's own action is off while the panels are locked. */
+            QAction *project = layout_menu->addAction(fxm_tr("OBSTitles.Project"));
+            project->setCheckable(true);
+            project->setChecked(!project_dock_->isHidden());
+            connect(project, &QAction::toggled, project_dock_, &QDockWidget::setVisible);
+        }
+        for (QAction *action : {act_tools_visible_, act_graphic_props_visible_, act_three_d_scene_visible_,
+                                act_layer_props_visible_, act_effects_visible_, act_effects_presets_visible_,
+                                act_styles_visible_, act_timeline_visible_, act_prerender_visible_,
+                                act_editor_audio_visible_})
+            if (action)
+                layout_menu->addAction(action);
+        layout_menu->addSeparator();
+        layout_menu->addAction(act_lock_panels_);
+        layout_menu->addAction(obs_icon("reset.svg"), fxm_tr("OBSTitles.ResetDefaultLayout"), this,
+                               &TitleEditor::reset_default_layout);
+    });
+    layout->setMenu(layout_menu);
+    if (act_export_media_ && execution_context_.supports_media_export) {
+        header->addRight(ws::make_rule(header, true));
+        auto *render = header->addButton(fxm_icon("export.svg", Qt::white), fxm_tr("OBSTitles.Export"),
+                                         act_export_media_->toolTip(), true);
+        const auto follow = [this, render]() {
+            render->setEnabled(act_export_media_->isEnabled());
+            render->setToolTip(act_export_media_->toolTip());
+        };
+        connect(act_export_media_, &QAction::changed, render, follow);
+        connect(render, &QPushButton::clicked, act_export_media_, &QAction::trigger);
+        follow();
+    }
+    setMenuWidget(header);
+}
+
 void TitleEditor::build_ui()
 {
     restoring_editor_layout_ = true;
 
     auto *central = new QWidget(this);
     setCentralWidget(central);
+    central->setAutoFillBackground(true);
 
     auto *root = new QVBoxLayout(central);
-    root->setContentsMargins(0, 0, 0, 0);
+    /* The panel's edge is drawn over its widgets; the canvas is a window of
+     * its own and would cover it. */
+    root->setContentsMargins(1, 1, 1, 1);
+    new flux::workspace::PanelFrame(central);
     root->setSpacing(0);
 
     auto *menu_bar = new QMenuBar(this);

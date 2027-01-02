@@ -13475,11 +13475,6 @@ Drop video or audio files on the Sources list to add them.</source>
         <translation>Ημερολόγιο</translation>
     </message>
     <message>
-        <location line="+26"/>
-        <source>Version %1 · Development Version %2</source>
-        <translation>Έκδοση %1 · Έκδοση ανάπτυξης %2</translation>
-    </message>
-    <message>
         <location line="+1"/>
         <source>Version %1</source>
         <translation>Έκδοση %1</translation>
@@ -18524,11 +18519,6 @@ Requires a lot of RAM (a typical 5 second 1080p60 video takes ~1 GB).</source>
         <location line="-125"/>
         <source>Live production and streaming</source>
         <translation>Ζωντανή παραγωγή και μετάδοση</translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>Development Version %1</source>
-        <translation>Έκδοση ανάπτυξης %1</translation>
     </message>
     <message>
         <location line="+177"/>

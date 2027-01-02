@@ -175,11 +175,11 @@ void ForegroundBackgroundSwatch::mousePressEvent(QMouseEvent *event)
 ToolsSidebar::ToolsSidebar(QWidget *parent) : QWidget(parent)
 {
     constexpr int kSidebarIconSize = 20;
-    constexpr int kSidebarButtonSize = 32;
+    constexpr int kSidebarButtonSize = 30;
     /* Chrome comes from the Editor theme, which keys off this name. */
     setObjectName(QStringLiteral("FluxMotionToolsSidebarPanel"));
     setAttribute(Qt::WA_StyledBackground, true);
-    setMinimumWidth(kSidebarButtonSize + 15);
+    setMinimumWidth(kSidebarButtonSize + 17);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
 
     auto *layout = new QVBoxLayout(this);

@@ -485,25 +485,12 @@ static QButtonGroup *fxm_choice_row(QWidget *parent, QBoxLayout *into,
     row->setSpacing(4);
     auto *group = new QButtonGroup(parent);
     group->setExclusive(true);
-    const QPalette pal = parent->palette();
-    const QColor accent = pal.color(QPalette::Highlight), button = pal.color(QPalette::Button);
-    const QColor hover = button.lightness() < 128 ? button.lighter(125) : button.darker(108);
-    const QString style =
-        QStringLiteral("QPushButton{background:%1;border:1px solid %2;border-radius:4px;color:%3;padding:4px 9px;"
-                       "min-width:0px;font-weight:normal;}"
-                       "QPushButton:hover{background:%4;}"
-                       "QPushButton:checked{background:%5;border-color:%5;color:%6;}"
-                       "QPushButton:disabled{color:%7;}"
-                       "QPushButton:checked:disabled{background:%1;border-color:%2;color:%7;}")
-            .arg(button.name(), pal.color(QPalette::Mid).name(), pal.color(QPalette::ButtonText).name(), hover.name(),
-                 accent.name(), pal.color(QPalette::HighlightedText).name(),
-                 pal.color(QPalette::Disabled, QPalette::WindowText).name());
     for (const auto &[id, label] : choices) {
         auto *choice = new QPushButton(label, parent);
         choice->setCheckable(true);
         choice->setAutoDefault(false);
         choice->setCursor(Qt::PointingHandCursor);
-        choice->setStyleSheet(style);
+        choice->setProperty("fluxRole", QStringLiteral("choice"));
         choice->setChecked(id == current);
         group->addButton(choice, id);
         row->addWidget(choice);
@@ -515,96 +502,44 @@ static QButtonGroup *fxm_choice_row(QWidget *parent, QBoxLayout *into,
 
 void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
 {
-    auto *dialog = new QDialog(parent);
+    using flux::workspace::SettingsWindow;
+    auto *dialog = new SettingsWindow(fxm_tr("OBSTitles.Settings"), fxm_tr("OBSTitles.Close"), parent);
     fxm_apply_brand_icon(dialog);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(fxm_tr("OBSTitles.PreferencesWindowTitle"));
-    dialog->setModal(false);
-    dialog->resize(700, 540);
 
     const QPalette pal = dialog->palette();
-    const QColor window = pal.color(QPalette::Window);
-    const QColor base = pal.color(QPalette::Base);
-    const QColor text = pal.color(QPalette::WindowText);
-    const QColor button = pal.color(QPalette::Button);
-    const QColor button_text = pal.color(QPalette::ButtonText);
     const QColor border = pal.color(QPalette::Mid);
     const QColor highlight = pal.color(QPalette::Highlight);
-    const QColor highlighted_text = pal.color(QPalette::HighlightedText);
-    const QColor disabled_text = pal.color(QPalette::Disabled, QPalette::WindowText);
-    const QColor hover = button.lightness() < 128 ? button.lighter(125) : button.darker(108);
+    /* A path and the button that looks for it. */
+    const auto path_row = [dialog](QLineEdit *path, QPushButton *browse) {
+        auto *row = new QWidget(dialog);
+        auto *layout = new QHBoxLayout(row);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(8);
+        layout->addWidget(path, 1);
+        layout->addWidget(browse);
+        return row;
+    };
 
-    auto *layout = new QVBoxLayout(dialog);
-    layout->setContentsMargins(12, 12, 12, 12);
-    layout->setSpacing(10);
-
-    auto *content = new QWidget(dialog);
-    auto *content_layout = new QHBoxLayout(content);
-    content_layout->setContentsMargins(0, 0, 0, 0);
-    content_layout->setSpacing(12);
-
-    auto *tabs = new QListWidget(content);
-    tabs->setFixedWidth(138);
-    tabs->setFrameShape(QFrame::NoFrame);
-    tabs->setSelectionMode(QAbstractItemView::SingleSelection);
-    tabs->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    tabs->addItem(fxm_tr("OBSTitles.EditorPreferences"));
-    tabs->addItem(fxm_tr("OBSTitles.Appearance"));
-    tabs->addItem(QStringLiteral("3D"));
-    tabs->addItem(fxm_tr("OBSTitles.Advanced"));
-    tabs->addItem(fxm_tr("OBSTitles.Logging"));
-    tabs->setStyleSheet(QStringLiteral(
-        "QListWidget{background:%1;border:1px solid %2;color:%3;outline:none;}"
-        "QListWidget::item{padding:8px 10px;border-bottom:1px solid %2;}"
-        "QListWidget::item:hover{background:%4;}"
-        "QListWidget::item:selected{background:%5;color:%6;}")
-        .arg(base.name(QColor::HexRgb),
-             border.name(QColor::HexRgb),
-             text.name(QColor::HexRgb),
-             hover.name(QColor::HexRgb),
-             highlight.name(QColor::HexRgb),
-             highlighted_text.name(QColor::HexRgb)));
-
-    auto *pages = new QStackedWidget(content);
-    pages->setStyleSheet(QStringLiteral("QWidget{background:%1;color:%2;}")
-                             .arg(window.name(QColor::HexRgb),
-                                  text.name(QColor::HexRgb)));
-
-    auto *editor_page = new QWidget(pages);
-    auto *editor_page_layout = new QVBoxLayout(editor_page);
-    editor_page_layout->setContentsMargins(0, 0, 0, 0);
-    editor_page_layout->setSpacing(10);
-
-    auto *editor_page_title = new QLabel(fxm_tr("OBSTitles.EditorPreferences"), editor_page);
-    QFont title_font = editor_page_title->font();
-    title_font.setPointSize(title_font.pointSize() + 2);
-    title_font.setBold(true);
-    editor_page_title->setFont(title_font);
-    editor_page_layout->addWidget(editor_page_title);
-
-    auto *autosave_group = new QGroupBox(fxm_tr("OBSTitles.Autosave"), editor_page);
-    auto *autosave_layout = new QFormLayout(autosave_group);
-    autosave_layout->setContentsMargins(10, 12, 10, 10);
-    autosave_layout->setSpacing(8);
-    auto *autosave_enabled = new FxmSwitch(fxm_tr("OBSTitles.EnableAutosave"), autosave_group);
+    auto *editor_page_layout = dialog->addPage(
+        fxm_icon("edit.svg"), fxm_tr("OBSTitles.EditorPreferences"), fxm_tr("OBSTitles.SettingsAboutEditor"));
+    auto *editor_page = editor_page_layout->parentWidget();
+    SettingsWindow::add_heading(editor_page_layout, fxm_tr("OBSTitles.Autosave"));
+    auto *autosave_enabled = new FxmSwitch(fxm_tr("OBSTitles.EnableAutosave"), editor_page);
     autosave_enabled->setChecked(TitlePreferences::autosave_enabled());
     autosave_enabled->setToolTip(fxm_tr("OBSTitles.EnableAutosaveTooltip"));
-    auto *autosave_interval = new QSpinBox(autosave_group);
+    auto *autosave_interval = new QSpinBox(editor_page);
     autosave_interval->setRange(1, 60);
     autosave_interval->setSuffix(fxm_tr("OBSTitles.MinutesSuffix"));
     autosave_interval->setValue(TitlePreferences::autosave_interval_minutes());
     autosave_interval->setEnabled(autosave_enabled->isChecked());
     autosave_interval->setToolTip(fxm_tr("OBSTitles.AutosaveIntervalTooltip"));
-    autosave_layout->addRow(QString(), autosave_enabled);
-    autosave_layout->addRow(fxm_tr("OBSTitles.AutosaveInterval"), autosave_interval);
-    editor_page_layout->addWidget(autosave_group);
+    SettingsWindow::add_switch(editor_page_layout, autosave_enabled, fxm_tr("OBSTitles.AutosaveHint"));
+    SettingsWindow::add_field(editor_page_layout, fxm_tr("OBSTitles.AutosaveInterval"), autosave_interval, QString(), 120);
 
-    auto *preview_audio_group = new QGroupBox(
-        fxm_tr("OBSTitles.PreviewAudio"), editor_page);
-    auto *preview_audio_form = new QFormLayout(preview_audio_group);
-    preview_audio_form->setContentsMargins(10, 12, 10, 10);
-    preview_audio_form->setSpacing(8);
-    auto *preview_audio_device = new QComboBox(preview_audio_group);
+    SettingsWindow::add_heading(editor_page_layout, fxm_tr("OBSTitles.PreviewAudio"));
+    auto *preview_audio_device = new QComboBox(editor_page);
     preview_audio_device->addItem(
         fxm_tr("OBSTitles.SystemDefaultAudioDevice"), QString());
     if (auto *host = fxm::editor_host::editor_host()) {
@@ -622,39 +557,22 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
         selected_audio_device >= 0 ? selected_audio_device : 0);
     preview_audio_device->setToolTip(
         fxm_tr("OBSTitles.PreviewAudioDeviceTooltip"));
-    preview_audio_form->addRow(
-        fxm_tr("OBSTitles.AudioOutputDevice"), preview_audio_device);
-    editor_page_layout->addWidget(preview_audio_group);
+    SettingsWindow::add_field(editor_page_layout, fxm_tr("OBSTitles.AudioOutputDevice"), preview_audio_device, QString(), 300);
 
-    auto *flux_encoder_group = new QGroupBox(
-        fxm_tr("OBSTitles.FluxEncoderPreferences"), editor_page);
-    auto *flux_encoder_form = new QFormLayout(flux_encoder_group);
-    flux_encoder_form->setContentsMargins(10, 12, 10, 10);
-    flux_encoder_form->setSpacing(8);
-    auto *flux_encoder_path_row = new QWidget(flux_encoder_group);
-    auto *flux_encoder_path_layout = new QHBoxLayout(flux_encoder_path_row);
-    flux_encoder_path_layout->setContentsMargins(0, 0, 0, 0);
-    flux_encoder_path_layout->setSpacing(6);
+    SettingsWindow::add_heading(editor_page_layout, fxm_tr("OBSTitles.FluxEncoderPreferences"));
     auto *flux_encoder_executable = new QLineEdit(
         fxm::encoder::FluxEncoderClient::configuredExecutablePath(),
-        flux_encoder_path_row);
+        editor_page);
     flux_encoder_executable->setPlaceholderText(
         fxm_tr("OBSTitles.FluxEncoderExecutablePlaceholder"));
     flux_encoder_executable->setToolTip(
         fxm_tr("OBSTitles.FluxEncoderExecutableTooltip"));
     auto *browse_flux_encoder = new QPushButton(
-        fxm_tr("OBSTitles.Browse"), flux_encoder_path_row);
-    flux_encoder_path_layout->addWidget(flux_encoder_executable, 1);
-    flux_encoder_path_layout->addWidget(browse_flux_encoder);
-    flux_encoder_form->addRow(QStringLiteral("FLUX_ENCODER_EXECUTABLE"),
-                              flux_encoder_path_row);
-    auto *flux_encoder_hint = new QLabel(
-        fxm_tr("OBSTitles.FluxEncoderExecutableHint"), flux_encoder_group);
-    flux_encoder_hint->setWordWrap(true);
-    flux_encoder_hint->setStyleSheet(
-        QStringLiteral("color:%1;").arg(disabled_text.name(QColor::HexRgb)));
-    flux_encoder_form->addRow(QString(), flux_encoder_hint);
-    editor_page_layout->addWidget(flux_encoder_group);
+        fxm_tr("OBSTitles.Browse"), editor_page);
+    SettingsWindow::add_wide(editor_page_layout, fxm_tr("OBSTitles.FluxEncoderExecutable"),
+                             path_row(flux_encoder_executable, browse_flux_encoder),
+                             fxm_tr("OBSTitles.FluxEncoderExecutableHint"));
+    editor_page_layout->addStretch(1);
 
     const auto apply_flux_encoder_override =
         [flux_encoder_executable, editor]() {
@@ -688,73 +606,16 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
         apply_flux_encoder_override();
     });
 
-    auto *autosave_hint = new QLabel(fxm_tr("OBSTitles.AutosaveHint"), editor_page);
-    autosave_hint->setWordWrap(true);
-    autosave_hint->setStyleSheet(QStringLiteral("color:%1;").arg(disabled_text.name(QColor::HexRgb)));
-    editor_page_layout->addWidget(autosave_hint);
-    editor_page_layout->addStretch(1);
-
-    auto *colors_page = new QWidget(pages);
-    auto *colors_layout = new QVBoxLayout(colors_page);
-    colors_layout->setContentsMargins(0, 0, 0, 0);
-    colors_layout->setSpacing(10);
-
-    auto *colors_title = new QLabel(fxm_tr("OBSTitles.Appearance"), colors_page);
-    colors_title->setFont(title_font);
-    colors_layout->addWidget(colors_title);
-
-    auto *appearance_scroll = new QScrollArea(colors_page);
-    appearance_scroll->setWidgetResizable(true);
-    appearance_scroll->setFrameShape(QFrame::NoFrame);
-    auto *appearance_body = new QWidget(appearance_scroll);
-    auto *appearance_body_layout = new QVBoxLayout(appearance_body);
-    appearance_body_layout->setContentsMargins(0, 0, 0, 0);
-    appearance_body_layout->setSpacing(12);
-
-    auto *theme_group = new QGroupBox(fxm_tr("OBSTitles.EditorTheme"), appearance_body);
-    auto *theme_form = new QFormLayout(theme_group);
-    theme_form->setContentsMargins(10, 12, 10, 10);
-    theme_form->setSpacing(8);
-    auto *editor_theme = new QComboBox(theme_group);
+    auto *colors_layout = dialog->addPage(
+        fxm_icon("layer-type-color-solid.svg"), fxm_tr("OBSTitles.Appearance"), fxm_tr("OBSTitles.SettingsAboutAppearance"));
+    auto *colors_page = colors_layout->parentWidget();
+    auto *editor_theme = new QComboBox(colors_page);
     editor_theme->addItem(fxm_tr("OBSTitles.EditorThemeFluxMotion"),
                           fxm::editor::editor_theme_id(fxm::editor::EditorTheme::FluxMotion));
     const int current_theme_index = editor_theme->findData(
         fxm::editor::editor_theme_id(fxm::editor::current_editor_theme()));
     editor_theme->setCurrentIndex(current_theme_index >= 0 ? current_theme_index : 0);
-    theme_form->addRow(fxm_tr("OBSTitles.EditorTheme"), editor_theme);
-
-    auto *timeline_group = new QGroupBox(fxm_tr("OBSTitles.Timeline"), appearance_body);
-    auto *timeline_group_layout = new QVBoxLayout(timeline_group);
-    timeline_group_layout->setContentsMargins(10, 12, 10, 10);
-    auto *timeline_grid = new QGridLayout();
-    timeline_grid->setContentsMargins(0, 0, 0, 0);
-    timeline_grid->setHorizontalSpacing(12);
-    timeline_grid->setVerticalSpacing(8);
-    timeline_group_layout->addLayout(timeline_grid);
-
-    auto *canvas_group = new QGroupBox(fxm_tr("OBSTitles.Canvas"), appearance_body);
-    auto *canvas_group_layout = new QVBoxLayout(canvas_group);
-    canvas_group_layout->setContentsMargins(10, 12, 10, 10);
-    auto *canvas_grid = new QGridLayout();
-    canvas_grid->setContentsMargins(0, 0, 0, 0);
-    canvas_grid->setHorizontalSpacing(12);
-    canvas_grid->setVerticalSpacing(8);
-    canvas_group_layout->addLayout(canvas_grid);
-
-    const QString group_style = QStringLiteral(
-        "QGroupBox{color:%1;border:1px solid %2;border-radius:4px;margin-top:8px;font-weight:bold;}"
-        "QGroupBox::title{subcontrol-origin:margin;left:8px;padding:0 4px;background:%3;}")
-        .arg(text.name(QColor::HexRgb), border.name(QColor::HexRgb), window.name(QColor::HexRgb));
-    timeline_group->setStyleSheet(group_style);
-    canvas_group->setStyleSheet(group_style);
-    theme_group->setStyleSheet(group_style);
-
-    appearance_body_layout->addWidget(theme_group);
-    appearance_body_layout->addWidget(timeline_group);
-    appearance_body_layout->addWidget(canvas_group);
-    appearance_body_layout->addStretch(1);
-    appearance_scroll->setWidget(appearance_body);
-    colors_layout->addWidget(appearance_scroll, 1);
+    SettingsWindow::add_field(colors_layout, fxm_tr("OBSTitles.EditorTheme"), editor_theme);
 
     auto update_appearance = [editor]() {
         if (!editor) {
@@ -777,23 +638,20 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
         const QColor label_color = color.lightness() < 128 ? Qt::white : Qt::black;
         button->setText(color_to_text(color));
         button->setStyleSheet(QStringLiteral(
-            "QPushButton{color:%1;background:%2;border:1px solid %3;border-radius:4px;padding:4px 8px;text-align:left;}"
+            "QPushButton{color:%1;background:%2;border:1px solid %3;border-radius:4px;padding:4px 8px;text-align:left;font-weight:400;}"
             "QPushButton:hover{border-color:%4;}")
             .arg(label_color.name(QColor::HexRgb),
                  color.name(QColor::HexArgb),
                  border.name(QColor::HexRgb),
                  highlight.name(QColor::HexRgb)));
     };
-    auto add_color_button_row = [&](QGridLayout *target_grid, int row, const QString &label, std::function<QColor()> current_color,
+    auto add_color_button_row = [&](const QString &label, std::function<QColor()> current_color,
                                     std::function<void(const QColor &)> apply_color) {
-        auto *name = new QLabel(label, colors_page);
-        name->setStyleSheet(QStringLiteral("color:%1;").arg(text.name(QColor::HexRgb)));
         auto *button = new QPushButton(colors_page);
-        button->setMinimumWidth(116);
+        button->setAutoDefault(false);
         button->setCursor(Qt::PointingHandCursor);
         apply_color_button(button, current_color());
-        target_grid->addWidget(name, row, 0);
-        target_grid->addWidget(button, row, 1);
+        SettingsWindow::add_field(colors_layout, label, button, QString(), 120);
         connect(button, &QPushButton::clicked, dialog, [dialog, button, label, apply_color_button, apply_color, current_color]() mutable {
             auto *picker = new color_widgets::ColorDialog(dialog);
             picker->setAttribute(Qt::WA_DeleteOnClose);
@@ -811,103 +669,73 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
             picker->open();
         });
     };
-    auto add_timeline_color_row = [&](int row, const QString &label, TitlePreferences::TimelineColorRole role) {
-        add_color_button_row(timeline_grid, row, label, [role]() { return TitlePreferences::timeline_color(role); }, [role, update_appearance](const QColor &color) {
+    auto add_timeline_color_row = [&](const QString &label, TitlePreferences::TimelineColorRole role) {
+        add_color_button_row(label, [role]() { return TitlePreferences::timeline_color(role); }, [role, update_appearance](const QColor &color) {
             TitlePreferences::set_timeline_color(role, color);
             update_appearance();
         });
     };
 
-    int color_row = 0;
-    add_timeline_color_row(color_row++, fxm_tr("OBSTitles.TextLayers"), TitlePreferences::TimelineColorRole::TextLayer);
-    add_timeline_color_row(color_row++, fxm_tr("OBSTitles.ClockLayers"), TitlePreferences::TimelineColorRole::ClockLayer);
-    add_timeline_color_row(color_row++, fxm_tr("OBSTitles.TickerLayers"), TitlePreferences::TimelineColorRole::TickerLayer);
-    add_timeline_color_row(color_row++, fxm_tr("OBSTitles.ObjectLayers"), TitlePreferences::TimelineColorRole::ObjectLayer);
-    add_timeline_color_row(color_row++, fxm_tr("OBSTitles.ImageLayers"), TitlePreferences::TimelineColorRole::ImageLayer);
-    add_timeline_color_row(color_row++, fxm_tr("OBSTitles.VideoLayers"), TitlePreferences::TimelineColorRole::VideoLayer);
-    add_timeline_color_row(color_row++, fxm_tr("OBSTitles.AudioLayers"), TitlePreferences::TimelineColorRole::AudioLayer);
-    add_timeline_color_row(color_row++, fxm_tr("OBSTitles.EmptyLayers"), TitlePreferences::TimelineColorRole::EmptyLayer);
-    add_timeline_color_row(color_row++, fxm_tr("OBSTitles.AdjustmentLayers"), TitlePreferences::TimelineColorRole::AdjustmentLayer);
-    add_timeline_color_row(color_row++, fxm_tr("OBSTitles.ColorSolidLayers"), TitlePreferences::TimelineColorRole::ColorSolidLayer);
-    add_timeline_color_row(color_row++, fxm_tr("OBSTitles.CameraLayers"), TitlePreferences::TimelineColorRole::CameraLayer);
-    add_timeline_color_row(color_row++, fxm_tr("OBSTitles.LightLayers"), TitlePreferences::TimelineColorRole::LightLayer);
-    add_timeline_color_row(color_row++, fxm_tr("OBSTitles.GroupLayers"), TitlePreferences::TimelineColorRole::GroupLayer);
-    add_timeline_color_row(color_row++, fxm_tr("OBSTitles.CurrentTime"), TitlePreferences::TimelineColorRole::Current);
-    add_timeline_color_row(color_row++, fxm_tr("OBSTitles.PauseMarker"), TitlePreferences::TimelineColorRole::Pause);
-    add_timeline_color_row(color_row++, fxm_tr("OBSTitles.LoopStartEnd"), TitlePreferences::TimelineColorRole::Loop);
-    timeline_grid->setColumnStretch(2, 1);
+    SettingsWindow::add_heading(colors_layout, fxm_tr("OBSTitles.Timeline"));
+    add_timeline_color_row(fxm_tr("OBSTitles.TextLayers"), TitlePreferences::TimelineColorRole::TextLayer);
+    add_timeline_color_row(fxm_tr("OBSTitles.ClockLayers"), TitlePreferences::TimelineColorRole::ClockLayer);
+    add_timeline_color_row(fxm_tr("OBSTitles.TickerLayers"), TitlePreferences::TimelineColorRole::TickerLayer);
+    add_timeline_color_row(fxm_tr("OBSTitles.ObjectLayers"), TitlePreferences::TimelineColorRole::ObjectLayer);
+    add_timeline_color_row(fxm_tr("OBSTitles.ImageLayers"), TitlePreferences::TimelineColorRole::ImageLayer);
+    add_timeline_color_row(fxm_tr("OBSTitles.VideoLayers"), TitlePreferences::TimelineColorRole::VideoLayer);
+    add_timeline_color_row(fxm_tr("OBSTitles.AudioLayers"), TitlePreferences::TimelineColorRole::AudioLayer);
+    add_timeline_color_row(fxm_tr("OBSTitles.EmptyLayers"), TitlePreferences::TimelineColorRole::EmptyLayer);
+    add_timeline_color_row(fxm_tr("OBSTitles.AdjustmentLayers"), TitlePreferences::TimelineColorRole::AdjustmentLayer);
+    add_timeline_color_row(fxm_tr("OBSTitles.ColorSolidLayers"), TitlePreferences::TimelineColorRole::ColorSolidLayer);
+    add_timeline_color_row(fxm_tr("OBSTitles.CameraLayers"), TitlePreferences::TimelineColorRole::CameraLayer);
+    add_timeline_color_row(fxm_tr("OBSTitles.LightLayers"), TitlePreferences::TimelineColorRole::LightLayer);
+    add_timeline_color_row(fxm_tr("OBSTitles.GroupLayers"), TitlePreferences::TimelineColorRole::GroupLayer);
+    add_timeline_color_row(fxm_tr("OBSTitles.CurrentTime"), TitlePreferences::TimelineColorRole::Current);
+    add_timeline_color_row(fxm_tr("OBSTitles.PauseMarker"), TitlePreferences::TimelineColorRole::Pause);
+    add_timeline_color_row(fxm_tr("OBSTitles.LoopStartEnd"), TitlePreferences::TimelineColorRole::Loop);
 
-    auto add_canvas_color_row = [&](int row, const QString &label, TitlePreferences::CanvasHelperColorRole role) {
-        add_color_button_row(canvas_grid, row, label, [role]() { return TitlePreferences::canvas_helper_color(role); }, [role, update_appearance](const QColor &color) {
+    auto add_canvas_color_row = [&](const QString &label, TitlePreferences::CanvasHelperColorRole role) {
+        add_color_button_row(label, [role]() { return TitlePreferences::canvas_helper_color(role); }, [role, update_appearance](const QColor &color) {
             TitlePreferences::set_canvas_helper_color(role, color);
             update_appearance();
         });
     };
-    int canvas_row = 0;
-    add_canvas_color_row(canvas_row++, fxm_tr("OBSTitles.CanvasGuidelines"), TitlePreferences::CanvasHelperColorRole::Guides);
-    add_canvas_color_row(canvas_row++, fxm_tr("OBSTitles.ActiveGuidelines"), TitlePreferences::CanvasHelperColorRole::ActiveGuide);
-    add_canvas_color_row(canvas_row++, fxm_tr("OBSTitles.RulerMouseIndicators"), TitlePreferences::CanvasHelperColorRole::RulerMouseIndicator);
-    add_canvas_color_row(canvas_row++, fxm_tr("OBSTitles.HoverBoundingBoxes"), TitlePreferences::CanvasHelperColorRole::HoverBoundingBox);
-    add_canvas_color_row(canvas_row++, fxm_tr("OBSTitles.SelectionBoundingBoxes"), TitlePreferences::CanvasHelperColorRole::SelectionBoundingBox);
-    add_canvas_color_row(canvas_row++, fxm_tr("OBSTitles.TextBoundingBoxes"), TitlePreferences::CanvasHelperColorRole::TextBoundingBox);
-    add_canvas_color_row(canvas_row++, fxm_tr("OBSTitles.CanvasSnapLines"), TitlePreferences::CanvasHelperColorRole::CanvasSnapLines);
-    add_canvas_color_row(canvas_row++, fxm_tr("OBSTitles.ObjectSnapLines"), TitlePreferences::CanvasHelperColorRole::ObjectSnapLines);
-    add_canvas_color_row(canvas_row++, fxm_tr("OBSTitles.CanvasBorder"), TitlePreferences::CanvasHelperColorRole::CanvasBorder);
-    add_canvas_color_row(canvas_row++, fxm_tr("OBSTitles.ActionSafeGuides"), TitlePreferences::CanvasHelperColorRole::ActionSafe);
-    add_canvas_color_row(canvas_row++, fxm_tr("OBSTitles.GraphicsSafeGuides"), TitlePreferences::CanvasHelperColorRole::GraphicsSafe);
-    add_color_button_row(canvas_grid, canvas_row++, fxm_tr("OBSTitles.SceneMaskObjects"), []() { return TitlePreferences::scene_mask_color(); }, [update_appearance](const QColor &color) {
+    SettingsWindow::add_heading(colors_layout, fxm_tr("OBSTitles.Canvas"));
+    add_canvas_color_row(fxm_tr("OBSTitles.CanvasGuidelines"), TitlePreferences::CanvasHelperColorRole::Guides);
+    add_canvas_color_row(fxm_tr("OBSTitles.ActiveGuidelines"), TitlePreferences::CanvasHelperColorRole::ActiveGuide);
+    add_canvas_color_row(fxm_tr("OBSTitles.RulerMouseIndicators"), TitlePreferences::CanvasHelperColorRole::RulerMouseIndicator);
+    add_canvas_color_row(fxm_tr("OBSTitles.HoverBoundingBoxes"), TitlePreferences::CanvasHelperColorRole::HoverBoundingBox);
+    add_canvas_color_row(fxm_tr("OBSTitles.SelectionBoundingBoxes"), TitlePreferences::CanvasHelperColorRole::SelectionBoundingBox);
+    add_canvas_color_row(fxm_tr("OBSTitles.TextBoundingBoxes"), TitlePreferences::CanvasHelperColorRole::TextBoundingBox);
+    add_canvas_color_row(fxm_tr("OBSTitles.CanvasSnapLines"), TitlePreferences::CanvasHelperColorRole::CanvasSnapLines);
+    add_canvas_color_row(fxm_tr("OBSTitles.ObjectSnapLines"), TitlePreferences::CanvasHelperColorRole::ObjectSnapLines);
+    add_canvas_color_row(fxm_tr("OBSTitles.CanvasBorder"), TitlePreferences::CanvasHelperColorRole::CanvasBorder);
+    add_canvas_color_row(fxm_tr("OBSTitles.ActionSafeGuides"), TitlePreferences::CanvasHelperColorRole::ActionSafe);
+    add_canvas_color_row(fxm_tr("OBSTitles.GraphicsSafeGuides"), TitlePreferences::CanvasHelperColorRole::GraphicsSafe);
+    add_color_button_row(fxm_tr("OBSTitles.SceneMaskObjects"), []() { return TitlePreferences::scene_mask_color(); }, [update_appearance](const QColor &color) {
         TitlePreferences::set_scene_mask_color(color);
         update_appearance();
     });
-    canvas_grid->setColumnStretch(2, 1);
+    colors_layout->addStretch(1);
 
-    auto *three_d_page = new QWidget(pages);
-    auto *three_d_layout = new QVBoxLayout(three_d_page);
-    three_d_layout->setContentsMargins(0, 0, 0, 0);
-    three_d_layout->setSpacing(10);
-    auto *three_d_title = new QLabel(QStringLiteral("3D"), three_d_page);
-    three_d_title->setFont(title_font);
-    three_d_layout->addWidget(three_d_title);
-    auto make_three_d_group = [&](const QString &name) {
-        auto *group = new QGroupBox(name, three_d_page);
-        group->setStyleSheet(group_style);
-        auto *form = new QFormLayout(group);
-        form->setContentsMargins(10, 12, 10, 10);
-        form->setSpacing(8);
-        three_d_layout->addWidget(group);
-        return std::make_pair(group, form);
-    };
+    auto *three_d_layout = dialog->addPage(
+        fxm_icon("layer-type-object3d.svg"), QStringLiteral("3D"), fxm_tr("OBSTitles.SettingsAbout3D"));
+    auto *three_d_page = three_d_layout->parentWidget();
     /* First what Flux Broadcaster's Settings, 3D has too: the same settings, in
-     * the same order and words. The groups under it are Flux Motion's own. */
-    auto *ray_group = new QGroupBox(fxm_tr("OBSTitles.RayTracingGroup"), three_d_page);
-    ray_group->setStyleSheet(group_style);
-    auto *ray_layout = new QVBoxLayout(ray_group);
-    ray_layout->setContentsMargins(10, 12, 10, 10);
-    ray_layout->setSpacing(6);
-    three_d_layout->addWidget(ray_group);
-    const QString hint_style = QStringLiteral("color:%1;font-weight:normal;").arg(disabled_text.name(QColor::HexRgb));
-    const auto add_ray_hint = [&](const QString &hint) {
-        auto *label = new QLabel(hint, ray_group);
-        label->setWordWrap(true);
-        label->setStyleSheet(hint_style);
-        ray_layout->addWidget(label);
-        return label;
-    };
-    auto *ray_tracing = new FxmSwitch(fxm_tr("OBSTitles.RayTracing"), ray_group);
+     * the same order and words. The parts under it are Flux Motion's own. */
+    SettingsWindow::add_heading(three_d_layout, fxm_tr("OBSTitles.RayTracingGroup"));
+    auto *ray_tracing = new FxmSwitch(fxm_tr("OBSTitles.RayTracing"), three_d_page);
     ray_tracing->setChecked(TitlePreferences::ray_tracing_enabled());
-    ray_layout->addWidget(ray_tracing);
-    add_ray_hint(fxm_tr("OBSTitles.RayTracingHint"));
-    ray_layout->addSpacing(6);
+    SettingsWindow::add_switch(three_d_layout, ray_tracing, fxm_tr("OBSTitles.RayTracingHint"));
     const bool can_reconstruct = title_source_ray_reconstruction_installed();
-    auto *ray_reconstruction = new FxmSwitch(fxm_tr("OBSTitles.RayReconstruction"), ray_group);
+    auto *ray_reconstruction = new FxmSwitch(fxm_tr("OBSTitles.RayReconstruction"), three_d_page);
     ray_reconstruction->setEnabled(can_reconstruct);
     ray_reconstruction->setChecked(can_reconstruct && TitlePreferences::ray_reconstruction_enabled());
-    ray_layout->addWidget(ray_reconstruction);
-    add_ray_hint(can_reconstruct ? fxm_tr("OBSTitles.RayReconstructionHint")
-                                 : fxm_tr("OBSTitles.RayReconstructionMissing"));
-    ray_layout->addSpacing(6);
-    ray_layout->addWidget(new QLabel(fxm_tr("OBSTitles.RayUpscaler"), ray_group));
-    auto *ray_upscaler = fxm_choice_row(ray_group, ray_layout,
+    SettingsWindow::add_switch(three_d_layout, ray_reconstruction,
+                               can_reconstruct ? fxm_tr("OBSTitles.RayReconstructionHint")
+                                               : fxm_tr("OBSTitles.RayReconstructionMissing"));
+    three_d_layout->addWidget(new QLabel(fxm_tr("OBSTitles.RayUpscaler"), three_d_page));
+    auto *ray_upscaler = fxm_choice_row(three_d_page, three_d_layout,
                                         {{0, fxm_tr("OBSTitles.RayUpscalerOff")},
                                          {1, fxm_tr("OBSTitles.RayUpscalerDlss")},
                                          {2, fxm_tr("OBSTitles.RayUpscalerFsr")}},
@@ -920,17 +748,16 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
         upscaler_hint += QLatin1Char(' ') + fxm_tr(upscaler == 1 ? "OBSTitles.RayUpscalerDlssMissing"
                                                                  : "OBSTitles.RayUpscalerFsrMissing");
     }
-    add_ray_hint(upscaler_hint);
-    ray_layout->addSpacing(6);
-    ray_layout->addWidget(new QLabel(fxm_tr("OBSTitles.RayUpscaleQualityLabel"), ray_group));
-    auto *ray_upscale_quality = fxm_choice_row(ray_group, ray_layout,
+    SettingsWindow::add_hint(three_d_layout, upscaler_hint);
+    three_d_layout->addWidget(new QLabel(fxm_tr("OBSTitles.RayUpscaleQualityLabel"), three_d_page));
+    auto *ray_upscale_quality = fxm_choice_row(three_d_page, three_d_layout,
                                                {{0, fxm_tr("OBSTitles.RayUpscaleFull")},
                                                 {1, fxm_tr("OBSTitles.RayUpscaleQuality")},
                                                 {2, fxm_tr("OBSTitles.RayUpscaleBalanced")},
                                                 {3, fxm_tr("OBSTitles.RayUpscalePerformance")},
                                                 {4, fxm_tr("OBSTitles.RayUpscaleUltra")}},
                                                TitlePreferences::ray_upscale_quality());
-    auto *ray_quality_hint = add_ray_hint(QString());
+    auto *ray_quality_hint = SettingsWindow::add_hint(three_d_layout, QString());
     /* What goes together, as in Flux Broadcaster. */
     const auto sync_ray = [=]() {
         static const char *const sizes[] = {"1920 × 1080", "1280 × 720", "1129 × 635", "960 × 540", "640 × 360"};
@@ -949,14 +776,8 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
     };
     sync_ray();
 
-    const auto [quality_group, quality_form] =
-        make_three_d_group(QStringLiteral("Quality"));
-    const auto [occlusion_group, occlusion_form] =
-        make_three_d_group(fxm_tr("OBSTitles.AmbientOcclusion"));
-    const auto [reflection_group, reflection_form] =
-        make_three_d_group(QStringLiteral("Reflections"));
-
-    auto *shadow_map_size = new QComboBox(quality_group);
+    SettingsWindow::add_heading(three_d_layout, fxm_tr("OBSTitles.Quality"));
+    auto *shadow_map_size = new QComboBox(three_d_page);
     for (int size : {256, 512, 1024, 2048, 4096})
         shadow_map_size->addItem(fxm_tr("OBSTitles.Px2").arg(size), size);
     const int shadow_map_index = shadow_map_size->findData(
@@ -964,9 +785,9 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
     shadow_map_size->setCurrentIndex(shadow_map_index >= 0 ? shadow_map_index : 3);
     shadow_map_size->setToolTip(QStringLiteral(
         "Resolution used for 3D shadow maps. Higher values improve shadow detail but use more GPU memory and time. The selected value is saved permanently for future sessions."));
-    quality_form->addRow(fxm_tr("OBSTitles.ShadowmapSize"), shadow_map_size);
+    SettingsWindow::add_field(three_d_layout, fxm_tr("OBSTitles.ShadowmapSize"), shadow_map_size);
 
-    auto *antialiasing_3d = new QComboBox(quality_group);
+    auto *antialiasing_3d = new QComboBox(three_d_page);
     antialiasing_3d->addItem(fxm_tr("OBSTitles.Off"), 1);
     antialiasing_3d->addItem(fxm_tr("OBSTitles.x2SupersamplingDefault"), 2);
     antialiasing_3d->addItem(fxm_tr("OBSTitles.x3Supersampling"), 3);
@@ -976,9 +797,9 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
     antialiasing_3d->setToolTip(QStringLiteral(
         "Antialiasing of 3D layers. 3x3 and 4x4 draw 9 and 16 samples per pixel "
         "and need far more GPU time and memory than 2x2."));
-    quality_form->addRow(fxm_tr("OBSTitles.Antialiasing"), antialiasing_3d);
+    SettingsWindow::add_field(three_d_layout, fxm_tr("OBSTitles.Antialiasing"), antialiasing_3d);
 
-    auto *mesh_simplification = new QComboBox(quality_group);
+    auto *mesh_simplification = new QComboBox(three_d_page);
     mesh_simplification->addItem(fxm_tr("OBSTitles.OffFullDetail"), 0);
     mesh_simplification->addItem(fxm_tr("OBSTitles.BalancedDefault"), 1);
     mesh_simplification->addItem(fxm_tr("OBSTitles.Strong"), 2);
@@ -990,71 +811,57 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
         "without changing the shape. Strong also samples corners and curves "
         "more coarsely; the difference is only visible up close at bevel "
         "corners."));
-    quality_form->addRow(fxm_tr("OBSTitles.MeshSimplification"), mesh_simplification);
+    SettingsWindow::add_field(three_d_layout, fxm_tr("OBSTitles.MeshSimplification"), mesh_simplification);
 
-    auto *occlusion_enabled = new FxmSwitch(fxm_tr("OBSTitles.AmbientOcclusion"), occlusion_group);
+    SettingsWindow::add_heading(three_d_layout, fxm_tr("OBSTitles.AmbientOcclusion"));
+    auto *occlusion_enabled = new FxmSwitch(fxm_tr("OBSTitles.AmbientOcclusion"), three_d_page);
     occlusion_enabled->setChecked(TitlePreferences::ambient_occlusion_enabled());
     occlusion_enabled->setToolTip(QStringLiteral(
         "Darkens creases and the contact areas between 3D layers."));
-    occlusion_form->addRow(QString(), occlusion_enabled);
-    auto *occlusion_intensity = new QSpinBox(occlusion_group);
+    SettingsWindow::add_switch(three_d_layout, occlusion_enabled);
+    auto *occlusion_intensity = new QSpinBox(three_d_page);
     occlusion_intensity->setRange(0, 200);
     occlusion_intensity->setSuffix(QStringLiteral(" %"));
     occlusion_intensity->setValue(TitlePreferences::ambient_occlusion_intensity_percent());
-    occlusion_form->addRow(fxm_tr("OBSTitles.OcclusionIntensity"), occlusion_intensity);
-    auto *occlusion_radius = new QSpinBox(occlusion_group);
+    SettingsWindow::add_field(three_d_layout, fxm_tr("OBSTitles.OcclusionIntensity"), occlusion_intensity, QString(), 120);
+    auto *occlusion_radius = new QSpinBox(three_d_page);
     occlusion_radius->setRange(4, 400);
     occlusion_radius->setSuffix(QStringLiteral(" px"));
     occlusion_radius->setValue(TitlePreferences::ambient_occlusion_radius_px());
     occlusion_radius->setToolTip(QStringLiteral(
         "Distance within which surfaces occlude each other."));
-    occlusion_form->addRow(fxm_tr("OBSTitles.OcclusionRadius"), occlusion_radius);
+    SettingsWindow::add_field(three_d_layout, fxm_tr("OBSTitles.OcclusionRadius"), occlusion_radius, QString(), 120);
 
+    SettingsWindow::add_heading(three_d_layout, fxm_tr("OBSTitles.Reflections"));
     auto *planar_reflections = new FxmSwitch(
-        fxm_tr("OBSTitles.PlanarReflections"), reflection_group);
+        fxm_tr("OBSTitles.PlanarReflections"), three_d_page);
     planar_reflections->setChecked(
         TitlePreferences::planar_reflections_enabled());
     planar_reflections->setToolTip(QStringLiteral(
         "Exact mirroring on one flat layer. Turn on Planar Reflector in that "
         "layer's Material Options and give it a Reflection amount."));
-    reflection_form->addRow(QString(), planar_reflections);
+    SettingsWindow::add_switch(three_d_layout, planar_reflections);
     auto *screen_space_reflections = new FxmSwitch(
-        fxm_tr("OBSTitles.ScreenSpaceReflections"), reflection_group);
+        fxm_tr("OBSTitles.ScreenSpaceReflections"), three_d_page);
     screen_space_reflections->setChecked(
         TitlePreferences::screen_space_reflections_enabled());
     screen_space_reflections->setToolTip(QStringLiteral(
         "Reflections on every layer with a Reflection amount, including "
         "extruded sides. Only what the camera sees can be reflected."));
-    reflection_form->addRow(QString(), screen_space_reflections);
-    auto *reflection_hint = new QLabel(QStringLiteral(
+    SettingsWindow::add_switch(three_d_layout, screen_space_reflections);
+    SettingsWindow::add_hint(three_d_layout, QStringLiteral(
         "Layers reflect according to the Metallic and Roughness values of "
-        "their Material Options. Both need extra GPU time."),
-        reflection_group);
-    reflection_hint->setWordWrap(true);
-    reflection_hint->setStyleSheet(QStringLiteral("color:%1;font-weight:normal;")
-        .arg(disabled_text.name(QColor::HexRgb)));
-    reflection_form->addRow(reflection_hint);
+        "their Material Options. Both need extra GPU time."));
     three_d_layout->addStretch(1);
 
-    auto *advanced_page = new QWidget(pages);
-    auto *advanced_layout = new QVBoxLayout(advanced_page);
-    advanced_layout->setContentsMargins(0, 0, 0, 0);
-    advanced_layout->setSpacing(10);
-
-    auto *advanced_title = new QLabel(fxm_tr("OBSTitles.Advanced"), advanced_page);
-    advanced_title->setFont(title_font);
-    advanced_layout->addWidget(advanced_title);
-
+    auto *advanced_layout = dialog->addPage(
+        fxm_icon("settings.svg"), fxm_tr("OBSTitles.Advanced"), fxm_tr("OBSTitles.SettingsAboutAdvanced"));
+    auto *advanced_page = advanced_layout->parentWidget();
+    SettingsWindow::add_heading(advanced_layout, fxm_tr("OBSTitles.CachePrerendering"));
     auto *cache_enabled = new FxmSwitch(fxm_tr("OBSTitles.EnableCachingPrerender"), advanced_page);
     cache_enabled->setChecked(CacheManager::instance().cacheEnabled());
     cache_enabled->setToolTip(fxm_tr("OBSTitles.EnableCachingPrerenderTooltip"));
-    cache_enabled->setStyleSheet(QStringLiteral("QCheckBox{color:%1;}QCheckBox:disabled{color:%2;}")
-                                     .arg(text.name(QColor::HexRgb),
-                                          disabled_text.name(QColor::HexRgb)));
-    advanced_layout->addWidget(cache_enabled);
-    auto *cache_form = new QFormLayout();
-    cache_form->setContentsMargins(0, 0, 0, 0);
-    cache_form->setSpacing(8);
+    SettingsWindow::add_switch(advanced_layout, cache_enabled);
     auto *ram_limit = new QSpinBox(advanced_page);
     const int maximum_ram_cache_mb = fxm::system_memory::maximum_cache_ram_mb();
     ram_limit->setRange(fxm::system_memory::kMinimumCacheRamMb, maximum_ram_cache_mb);
@@ -1063,89 +870,45 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
     ram_limit->setValue(TitlePreferences::cache_ram_limit_mb());
     ram_limit->setToolTip(fxm_tr("OBSTitles.RamCacheLimitTooltip")
         .arg(maximum_ram_cache_mb));
-    cache_form->addRow(fxm_tr("OBSTitles.RamCacheLimit"), ram_limit);
+    SettingsWindow::add_field(advanced_layout, fxm_tr("OBSTitles.RamCacheLimit"), ram_limit, QString(), 120);
 
-    auto *disk_path_row = new QWidget(advanced_page);
-    auto *disk_path_layout = new QHBoxLayout(disk_path_row);
-    disk_path_layout->setContentsMargins(0, 0, 0, 0);
-    disk_path_layout->setSpacing(6);
-    auto *disk_path = new QLineEdit(CacheManager::instance().diskCacheLocation(), disk_path_row);
-    auto *browse_cache = new QPushButton(fxm_tr("OBSTitles.Browse"), disk_path_row);
-    disk_path_layout->addWidget(disk_path, 1);
-    disk_path_layout->addWidget(browse_cache);
-    cache_form->addRow(fxm_tr("OBSTitles.DiskCacheFolder"), disk_path_row);
+    auto *disk_path = new QLineEdit(CacheManager::instance().diskCacheLocation(), advanced_page);
+    auto *browse_cache = new QPushButton(fxm_tr("OBSTitles.Browse"), advanced_page);
+    SettingsWindow::add_wide(advanced_layout, fxm_tr("OBSTitles.DiskCacheFolder"), path_row(disk_path, browse_cache));
 
     auto *cache_usage = new QLabel(advanced_page);
+    cache_usage->setProperty("fluxRole", QStringLiteral("hint"));
     cache_usage->setWordWrap(true);
-    cache_form->addRow(fxm_tr("OBSTitles.CacheUsage"), cache_usage);
-
-    auto *cache_actions_row = new QWidget(advanced_page);
-    auto *cache_actions_layout = new QHBoxLayout(cache_actions_row);
-    cache_actions_layout->setContentsMargins(0, 0, 0, 0);
-    cache_actions_layout->setSpacing(6);
-    auto *clear_cache_now = new QPushButton(fxm_tr("OBSTitles.ClearCacheNow"), cache_actions_row);
+    auto *clear_cache_now = new QPushButton(fxm_tr("OBSTitles.ClearCacheNow"), advanced_page);
+    clear_cache_now->setAutoDefault(false);
     clear_cache_now->setToolTip(fxm_tr("OBSTitles.ClearCacheNowTooltip"));
-    cache_actions_layout->addWidget(clear_cache_now);
-    cache_actions_layout->addStretch(1);
-    cache_form->addRow(QString(), cache_actions_row);
+    auto *cache_row = new QHBoxLayout;
+    cache_row->addWidget(cache_usage, 1);
+    cache_row->addWidget(clear_cache_now, 0, Qt::AlignTop);
+    advanced_layout->addLayout(cache_row);
 
     auto *clear_cache_on_exit = new FxmSwitch(fxm_tr("OBSTitles.ClearCacheOnExit"), advanced_page);
     clear_cache_on_exit->setChecked(TitlePreferences::clear_cache_on_exit());
     clear_cache_on_exit->setToolTip(fxm_tr("OBSTitles.ClearCacheOnExitTooltip"));
-    clear_cache_on_exit->setStyleSheet(QStringLiteral("QCheckBox{color:%1;}QCheckBox:disabled{color:%2;}")
-                                           .arg(text.name(QColor::HexRgb),
-                                                disabled_text.name(QColor::HexRgb)));
-    cache_form->addRow(QString(), clear_cache_on_exit);
+    SettingsWindow::add_switch(advanced_layout, clear_cache_on_exit);
 
-    advanced_layout->addLayout(cache_form);
-
-    auto *danger_box = new QGroupBox(fxm_tr("OBSTitles.ResetFluxMotion"), advanced_page);
-    auto *danger_layout = new QVBoxLayout(danger_box);
-    danger_layout->setContentsMargins(10, 10, 10, 10);
-    danger_layout->setSpacing(8);
-    auto *danger_description = new QLabel(
-        fxm_tr("OBSTitles.PermanentlyDeleteAllSettingsRegistryEntriesAnd"),
-        danger_box);
-    danger_description->setWordWrap(true);
+    SettingsWindow::add_heading(advanced_layout, fxm_tr("OBSTitles.ResetFluxMotion"));
+    SettingsWindow::add_hint(advanced_layout, fxm_tr("OBSTitles.PermanentlyDeleteAllSettingsRegistryEntriesAnd"));
     auto *reset_all_settings = new QPushButton(
-        fxm_tr("OBSTitles.ResetAllFluxMotionSettings"), danger_box);
+        fxm_tr("OBSTitles.ResetAllFluxMotionSettings"), advanced_page);
     reset_all_settings->setObjectName(QStringLiteral("FxmDangerResetButton"));
-    reset_all_settings->setCursor(Qt::PointingHandCursor);
-    reset_all_settings->setStyleSheet(fxm_themed(QStringLiteral(
-        "QPushButton#FxmDangerResetButton{background:@danger;color:white;border:1px solid @danger_border;"
-        "border-radius:4px;padding:7px 12px;font-weight:600;}"
-        "QPushButton#FxmDangerResetButton:hover{background:@danger_hover;}"
-        "QPushButton#FxmDangerResetButton:pressed{background:@danger_pressed;}"
-        "QPushButton#FxmDangerResetButton:disabled{background:@danger_disabled;color:@text;}")));
-    danger_layout->addWidget(danger_description);
-    danger_layout->addWidget(reset_all_settings, 0, Qt::AlignLeft);
-    advanced_layout->addWidget(danger_box);
+    reset_all_settings->setProperty("fluxRole", QStringLiteral("danger"));
+    reset_all_settings->setAutoDefault(false);
+    advanced_layout->addWidget(reset_all_settings, 0, Qt::AlignLeft);
     advanced_layout->addStretch(1);
 
-    auto *logging_page = new QWidget(pages);
-    auto *logging_layout = new QVBoxLayout(logging_page);
-    logging_layout->setContentsMargins(0, 0, 0, 0);
-    logging_layout->setSpacing(10);
-
-    auto *logging_title = new QLabel(fxm_tr("OBSTitles.Logging"), logging_page);
-    logging_title->setFont(title_font);
-    logging_layout->addWidget(logging_title);
-    auto *logging_scope_hint = new QLabel(
-        fxm_tr("OBSTitles.PluginEditorRenderingCacheAndMediaLogs"),
-        logging_page);
-    logging_scope_hint->setWordWrap(true);
-    logging_scope_hint->setStyleSheet(QStringLiteral("color:%1;")
-        .arg(disabled_text.name(QColor::HexRgb)));
-    logging_layout->addWidget(logging_scope_hint);
-
+    auto *logging_layout = dialog->addPage(
+        fxm_icon("list-view.svg"), fxm_tr("OBSTitles.Logging"), fxm_tr("OBSTitles.PluginEditorRenderingCacheAndMediaLogs"));
+    auto *logging_page = logging_layout->parentWidget();
     auto *logging_enabled = new FxmSwitch(fxm_tr("OBSTitles.EnableFileLogging"), logging_page);
     logging_enabled->setChecked(TitlePreferences::logging_enabled());
     logging_enabled->setToolTip(fxm_tr("OBSTitles.FileLoggingTooltip"));
-    logging_layout->addWidget(logging_enabled);
-
-    auto *logging_form = new QFormLayout();
-    logging_form->setContentsMargins(0, 0, 0, 0);
-    logging_form->setSpacing(8);
+    SettingsWindow::add_switch(logging_layout, logging_enabled);
     auto *logging_level = new QComboBox(logging_page);
     logging_level->addItem(fxm_tr("OBSTitles.Off"), 0);
     logging_level->addItem(fxm_tr("OBSTitles.Error"), 1);
@@ -1155,40 +918,36 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
     logging_level->addItem(fxm_tr("OBSTitles.Trace"), 5);
     const int logging_level_index = logging_level->findData(TitlePreferences::logging_level());
     logging_level->setCurrentIndex(logging_level_index >= 0 ? logging_level_index : 3);
-    logging_form->addRow(fxm_tr("OBSTitles.Level"), logging_level);
+    SettingsWindow::add_field(logging_layout, fxm_tr("OBSTitles.Level"), logging_level);
 
-    auto *logging_path_row = new QWidget(logging_page);
-    auto *logging_path_layout = new QHBoxLayout(logging_path_row);
-    logging_path_layout->setContentsMargins(0, 0, 0, 0);
-    logging_path_layout->setSpacing(6);
-    auto *logging_path = new QLineEdit(TitlePreferences::logging_directory(), logging_path_row);
-    auto *browse_log = new QPushButton(fxm_tr("OBSTitles.Browse"), logging_path_row);
-    logging_path_layout->addWidget(logging_path, 1);
-    logging_path_layout->addWidget(browse_log);
-    logging_form->addRow(fxm_tr("OBSTitles.LogFolder"), logging_path_row);
+    auto *logging_path = new QLineEdit(TitlePreferences::logging_directory(), logging_page);
+    auto *browse_log = new QPushButton(fxm_tr("OBSTitles.Browse"), logging_page);
+    SettingsWindow::add_wide(logging_layout, fxm_tr("OBSTitles.LogFolder"), path_row(logging_path, browse_log));
 
     auto *current_session_log = new QLabel(TitleLogger::currentSessionFilePath(), logging_page);
+    current_session_log->setProperty("fluxRole", QStringLiteral("hint"));
     current_session_log->setTextInteractionFlags(Qt::TextSelectableByMouse);
     current_session_log->setWordWrap(true);
-    logging_form->addRow(fxm_tr("OBSTitles.CurrentSessionLog"), current_session_log);
+    SettingsWindow::add_wide(logging_layout, fxm_tr("OBSTitles.CurrentSessionLog"), current_session_log);
+    auto *open_log_folder = new QPushButton(fxm_tr("OBSTitles.OpenFolder"), logging_page);
+    auto *clear_log = new QPushButton(fxm_tr("OBSTitles.ClearLog"), logging_page);
+    auto *log_actions = new QHBoxLayout;
+    log_actions->addWidget(open_log_folder);
+    log_actions->addWidget(clear_log);
+    log_actions->addStretch(1);
+    logging_layout->addLayout(log_actions);
     auto *mirror_obs = new FxmSwitch(fxm_tr("OBSTitles.AlsoWriteObsLog"), logging_page);
     mirror_obs->setChecked(TitlePreferences::logging_mirror_to_obs());
-    logging_form->addRow(QString(), mirror_obs);
-    logging_layout->addLayout(logging_form);
+    SettingsWindow::add_switch(logging_layout, mirror_obs);
 
-    auto *categories_label = new QLabel(fxm_tr("OBSTitles.LoggingCategories"), logging_page);
-    QFont logging_section_font = categories_label->font();
-    logging_section_font.setBold(true);
-    categories_label->setFont(logging_section_font);
-    logging_layout->addWidget(categories_label);
-    auto *category_scroll = new QScrollArea(logging_page);
-    category_scroll->setWidgetResizable(true);
-    category_scroll->setFrameShape(QFrame::StyledPanel);
-    category_scroll->setMinimumHeight(230);
-    auto *category_container = new QWidget(category_scroll);
-    auto *category_layout = new QVBoxLayout(category_container);
-    category_layout->setContentsMargins(8, 8, 8, 8);
-    category_layout->setSpacing(5);
+    SettingsWindow::add_heading(logging_layout, fxm_tr("OBSTitles.LoggingCategories"));
+    auto *logging_actions = new QHBoxLayout;
+    auto *select_all_categories = new QPushButton(fxm_tr("OBSTitles.SelectAll"), logging_page);
+    auto *select_no_categories = new QPushButton(fxm_tr("OBSTitles.SelectNone"), logging_page);
+    logging_actions->addWidget(select_all_categories);
+    logging_actions->addWidget(select_no_categories);
+    logging_actions->addStretch(1);
+    logging_layout->addLayout(logging_actions);
     QVector<QPair<QString, QCheckBox *>> category_checks;
     QMap<QString, QVBoxLayout *> category_group_layouts;
     for (const TitleLogCategory &category : TitleLogger::categories()) {
@@ -1196,57 +955,24 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
             continue;
         QVBoxLayout *group_layout = category_group_layouts.value(category.group, nullptr);
         if (!group_layout) {
-            auto *group_box = new QGroupBox(category.group, category_container);
-            group_layout = new QVBoxLayout(group_box);
-            group_layout->setContentsMargins(8, 10, 8, 8);
+            group_layout = new QVBoxLayout;
+            group_layout->setContentsMargins(0, 6, 0, 0);
             group_layout->setSpacing(4);
-            category_layout->addWidget(group_box);
+            logging_layout->addLayout(group_layout);
+            group_layout->addWidget(flux::workspace::make_label(category.group, "hint", logging_page));
             category_group_layouts.insert(category.group, group_layout);
         }
-        auto *check = new FxmSwitch(category.display_name, category_container);
+        auto *check = new FxmSwitch(category.display_name, logging_page);
         check->setChecked(TitlePreferences::logging_category_enabled(
             category.key, category.default_enabled));
         check->setToolTip(category.description);
         group_layout->addWidget(check);
         category_checks.push_back(qMakePair(category.key, check));
     }
-    category_layout->addStretch(1);
-    category_scroll->setWidget(category_container);
-    logging_layout->addWidget(category_scroll, 1);
+    logging_layout->addStretch(1);
 
-    auto *logging_actions = new QHBoxLayout;
-    auto *select_all_categories = new QPushButton(fxm_tr("OBSTitles.SelectAll"), logging_page);
-    auto *select_no_categories = new QPushButton(fxm_tr("OBSTitles.SelectNone"), logging_page);
-    auto *open_log_folder = new QPushButton(fxm_tr("OBSTitles.OpenFolder"), logging_page);
-    auto *clear_log = new QPushButton(fxm_tr("OBSTitles.ClearLog"), logging_page);
-    logging_actions->addWidget(select_all_categories);
-    logging_actions->addWidget(select_no_categories);
-    logging_actions->addStretch(1);
-    logging_actions->addWidget(open_log_folder);
-    logging_actions->addWidget(clear_log);
-    logging_layout->addLayout(logging_actions);
-
-    pages->addWidget(editor_page);
-    pages->addWidget(colors_page);
-    /* Taller than the window: it scrolls. */
-    auto *three_d_scroll = new QScrollArea(pages);
-    three_d_scroll->setWidgetResizable(true);
-    three_d_scroll->setFrameShape(QFrame::NoFrame);
-    three_d_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    three_d_layout->setContentsMargins(0, 0, 8, 0);
-    three_d_scroll->setWidget(three_d_page);
-    pages->addWidget(three_d_scroll);
-    pages->addWidget(advanced_page);
-    pages->addWidget(logging_page);
-    content_layout->addWidget(tabs);
-    content_layout->addWidget(pages, 1);
-    layout->addWidget(content, 1);
-
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
-    layout->addWidget(buttons);
-
-    tabs->setCurrentRow(0);
-    connect(tabs, &QListWidget::currentRowChanged, pages, &QStackedWidget::setCurrentIndex);
+    for (QPushButton *button : dialog->findChildren<QPushButton *>())
+        button->setAutoDefault(false);
     auto refresh_open_editor_autosave = []() {
         for (QWidget *widget : QApplication::topLevelWidgets()) {
             if (auto *open_editor = qobject_cast<TitleEditor *>(widget))
@@ -1521,7 +1247,6 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
         QSignalBlocker blocker(cache_enabled);
         cache_enabled->setChecked(enabled);
     });
-    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
 
     dialog->show();
     dialog->raise();

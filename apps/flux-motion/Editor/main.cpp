@@ -15,6 +15,7 @@
 #include "editor-host-interfaces.h"
 #include "effect-extension-catalog.h"
 #include "effect-runtime.h"
+#include "flux-ui-snapshot.h"
 #include "title-assets.h"
 #include "title-data.h"
 #include "title-editor.h"
@@ -45,6 +46,7 @@
 #include <util/base.h>
 
 #include <cstdio>
+#include <cstring>
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -117,6 +119,9 @@ std::string first_or_new_project_id()
 
 int main(int argc, char **argv)
 {
+    for (int i = 1; i < argc; ++i)
+        if (std::strcmp(argv[i], "--ui-snapshot") == 0 && !flux::snapshot::isolate())
+            return 1;
     QApplication application(argc, argv);
     QCoreApplication::setOrganizationName(QStringLiteral("FluxMotion"));
     QCoreApplication::setApplicationName(QStringLiteral("Flux Motion"));
@@ -199,7 +204,13 @@ int main(int argc, char **argv)
         QStringLiteral("Only these moments, in seconds, as 0.2,0.4."),
         QStringLiteral("times"));
     builtin_preview_times_option.setFlags(QCommandLineOption::HiddenFromHelp);
-    parser.addOptions({title_option, hosted_option, config_option, scope_option,
+    /* Development aid: pictures of the windows, then exits (flux-ui-snapshot.h). */
+    QCommandLineOption ui_snapshot_option(
+        QStringLiteral("ui-snapshot"),
+        QStringLiteral("Save pictures of the windows and exit."),
+        QStringLiteral("folder"));
+    ui_snapshot_option.setFlags(QCommandLineOption::HiddenFromHelp);
+    parser.addOptions({ui_snapshot_option, title_option, hosted_option, config_option, scope_option,
                        data_option, preferences_option, obs_bin_option,
                        graphics_smoke_option, host_width_option,
                        host_height_option, host_fps_num_option,
@@ -758,6 +769,9 @@ int main(int argc, char **argv)
                         editor->set_project_context(
                             project, QFileInfo(selected_path).absoluteFilePath());
                 });
+            welcome->setSettingsHandler([&]() {
+                TitleEditor::show_global_preferences(application_window.get());
+            });
             application_window->showHome(welcome.get());
             editor_host.set_main_window(application_window.get());
             application_window->show();
@@ -815,7 +829,37 @@ int main(int argc, char **argv)
             else if (splash)
                 splash->close();
         }
-        result = run_event_loop ? application.exec() : 1;
+        if (run_event_loop && parser.isSet(ui_snapshot_option)) {
+            const QDir folder(parser.value(ui_snapshot_option));
+            folder.mkpath(QStringLiteral("."));
+            QWidget *shown = application_window
+                ? static_cast<QWidget *>(application_window.get())
+                : static_cast<QWidget *>(editor.get());
+            shown->showNormal();
+            shown->setGeometry(-20000, 60, 1720, 980);
+            flux::snapshot::wait(5000);
+            flux::snapshot::save(shown, folder, QStringLiteral("main"));
+            if (editor) {
+                flux::snapshot::save_button_menus(editor.get(), folder);
+                flux::snapshot::save_combo(editor.get(), folder, QStringLiteral("combo"));
+            }
+            if (editor)
+                flux::snapshot::save_menus(editor->findChild<QMenuBar *>(), folder);
+            TitleEditor::show_global_preferences(shown);
+            /* Taking the pictures handles events, which may delete windows of
+             * the list: the settings are found first. */
+            QWidget *settings = nullptr;
+            for (QWidget *widget : QApplication::topLevelWidgets()) {
+                if (widget != shown && widget->isVisible() && qobject_cast<QDialog *>(widget))
+                    settings = widget;
+            }
+            if (settings)
+                flux::snapshot::save_pages(settings, folder, QStringLiteral("settings"));
+            run_event_loop = false;
+            result = 0;
+        } else {
+            result = run_event_loop ? application.exec() : 1;
+        }
         editor_host.set_main_window(nullptr);
         editor.reset();
         welcome.reset();

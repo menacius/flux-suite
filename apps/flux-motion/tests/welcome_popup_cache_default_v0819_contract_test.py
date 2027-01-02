@@ -29,9 +29,8 @@ assert "pages_->setCurrentWidget(home_backdrop_);" in welcome
 assert "pages_->addWidget(home);" not in welcome
 assert "Qt::Dialog" not in welcome
 assert "FluxMotionWelcomePopup" in welcome
-assert "QGraphicsDropShadowEffect" in welcome
 assert "welcomeBrandLogo" in welcome
-assert "fxm_brand_icon().pixmap(QSize(48, 48))" in welcome
+assert "fxm_brand_icon().pixmap(QSize(40, 40), devicePixelRatioF())" in welcome
 assert "Flux Motion logo" in welcome
 
 # The visual vocabulary intentionally matches Flux Installer surfaces.

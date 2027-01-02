@@ -118,7 +118,7 @@ for token in (
     assert token in recent or token in read("data/locale/en-US.ini"), token
 assert "RecentProjects::entries()" in welcome
 assert "item->setToolTip(project->full_path" in welcome
-assert "itemDoubleClicked" in welcome
+assert "QListWidget::itemClicked" in welcome
 
 # Asset tags round-trip and participate in browser discovery immediately.
 assert "asset_tags" in model

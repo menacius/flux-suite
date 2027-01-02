@@ -73,9 +73,8 @@
 <context>
     <name>AudioCache</name>
     <message>
-        <location filename="../src/app/editor.h" line="+605"/>
         <source>Reading the sound of %1 (%2%)</source>
-        <translation>Διαβάζεται ο ήχος του %1 (%2%)</translation>
+        <translation type="vanished">Διαβάζεται ο ήχος του %1 (%2%)</translation>
     </message>
 </context>
 <context>
@@ -159,7 +158,7 @@
 <context>
     <name>AutoCamerasDialog</name>
     <message>
-        <location filename="../qml/AutoCamerasDialog.qml" line="+22"/>
+        <location filename="../qml/AutoCamerasDialog.qml" line="+25"/>
         <location line="+26"/>
         <source>Automatic cameras</source>
         <translation>Αυτόματες κάμερες</translation>
@@ -278,6 +277,21 @@
         <location line="+1"/>
         <source>No cut to a camera while it pans, zooms or shakes. The recordings are looked at first, which takes a while.</source>
         <translation>Κανένα cut σε κάμερα όσο στρίβει, ζουμάρει ή κουνιέται. Πρώτα εξετάζονται οι εγγραφές, κάτι που παίρνει λίγη ώρα.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Always close shots, unless the camera moves</source>
+        <translation>Πάντα κοντινά, εκτός αν κινείται η κάμερα</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Say above which cameras are close shots.</source>
+        <translation>Πείτε παραπάνω ποιες κάμερες είναι κοντινές.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Another camera is shown only while the close ones pan, zoom or shake, and then it comes back.</source>
+        <translation>Άλλη κάμερα εμφανίζεται μόνο όσο οι κοντινές στρίβουν, ζουμάρουν ή κουνιούνται, και μετά επιστρέφει η κοντινή.</translation>
     </message>
     <message>
         <location line="+4"/>
@@ -5152,12 +5166,17 @@
         <translation>Αυτά δεν ταίριαξαν από τον ήχο και έμειναν στη θέση τους: %1</translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+9"/>
+        <source>Reading the sound of %1 (%2%)</source>
+        <translation>Διαβάζεται ο ήχος του %1 (%2%)</translation>
+    </message>
+    <message>
+        <location line="+32"/>
         <source>Listening to the sound</source>
         <translation>Ακρόαση του ήχου</translation>
     </message>
     <message>
-        <location line="+116"/>
+        <location line="+114"/>
         <source>Choose a multicam clip, a virtual set or a graphic with cameras in the timeline, or put the playhead on one.</source>
         <translation>Διαλέξτε στη γραμμή χρόνου ένα κλιπ multicam, ένα εικονικό στούντιο ή ένα γραφικό με κάμερες, ή βάλτε τον δείκτη πάνω σε ένα.</translation>
     </message>
@@ -5172,7 +5191,12 @@
         <translation>Γραμμή %1</translation>
     </message>
     <message>
-        <location line="+68"/>
+        <location line="+58"/>
+        <source>Say which cameras are close shots.</source>
+        <translation>Πείτε ποιες κάμερες είναι κοντινές.</translation>
+    </message>
+    <message>
+        <location line="+16"/>
         <source>Say which camera shows each speaker, and which sound is theirs.</source>
         <translation>Πείτε ποια κάμερα δείχνει κάθε ομιλητή και ποιος ήχος είναι δικός του.</translation>
     </message>
@@ -5187,7 +5211,7 @@
         <translation>Επιλογή καμερών…</translation>
     </message>
     <message>
-        <location line="+78"/>
+        <location line="+105"/>
         <location line="+243"/>
         <source>No beat was found in that sound.</source>
         <translation>Δεν βρέθηκε ρυθμός σε αυτόν τον ήχο.</translation>

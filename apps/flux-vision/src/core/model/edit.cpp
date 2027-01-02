@@ -281,15 +281,20 @@ Ids place(Project &project, Sequence &sequence, QList<Placed> clips, bool insert
     return made;
 }
 
+bool razors(const Track &track, qint64 frame, const Ids &clips)
+{
+    const int index = track.indexAt(frame);
+    return !stays(track) && index >= 0 && clips.contains(track.clips.at(index).id) && track.clips.at(index).start != frame;
+}
+
 Ids razor(Project &project, Sequence &sequence, qint64 frame, const Ids &clips)
 {
     Ids made;
     QMap<qint64, qint64> links;
     for (Track &track : sequence.tracks) {
-        const int index = track.indexAt(frame);
-        if (stays(track) || index < 0 || !clips.contains(track.clips.at(index).id) ||
-            track.clips.at(index).start == frame)
+        if (!razors(track, frame, clips))
             continue;
+        const int index = track.indexAt(frame);
         cut(project, sequence, track, frame);
         Clip &right = track.clips[index + 1];
         if (right.link) {

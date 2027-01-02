@@ -1,5 +1,6 @@
 #include "standalone-welcome-screen.h"
 #include "flux-theme-tokens.h"
+#include "flux-workspace-widgets.h"
 #include "title-localization.h"
 
 #include "build-info.h"
@@ -8,8 +9,10 @@
 #include "title-assets.h"
 
 #include <QCloseEvent>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFileInfo>
 #include <QFrame>
-#include <QGraphicsDropShadowEffect>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -17,12 +20,18 @@
 #include <QListWidget>
 #include <QIcon>
 #include <QLocale>
+#include <QMenu>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QSettings>
 #include <QScreen>
+#include <QShortcut>
 #include <QStackedWidget>
+#include <QStyledItemDelegate>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QWindow>
 
@@ -39,13 +48,76 @@ constexpr auto kMainWindowNormalSizeKey = "normalSize";
 constexpr auto kMainWindowMaximizedKey = "maximized";
 constexpr auto kMainWindowFullScreenKey = "fullScreen";
 
-QPushButton *make_action_button(const QString &text, QWidget *parent)
+QPushButton *make_side_button(const char *icon, const QString &text, const char *role, QWidget *parent)
 {
-    auto *button = new QPushButton(text, parent);
-    button->setMinimumHeight(40);
-    button->setCursor(Qt::PointingHandCursor);
+    auto *button = new QPushButton(
+        QLatin1String(role) == QLatin1String("primary") ? fxm_icon(icon, Qt::white) : fxm_icon(icon), text, parent);
+    button->setProperty("fluxRole", QString::fromLatin1(role));
+    button->setFixedHeight(36);
+    button->setIconSize(QSize(16, 16));
+    button->setFocusPolicy(Qt::NoFocus);
     return button;
 }
+
+enum ProjectRole { ProjectPath = Qt::UserRole, ProjectFolder, ProjectOpened };
+
+/* A project: its picture, its name, its folder and when it was open. */
+class ProjectRowDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override { return QSize(200, 62); }
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        namespace theme = flux::theme;
+        const auto color = [](const char *token) { return theme::workspace_color(token, theme::kMotionAccent); };
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing, true);
+        const QRect row = option.rect.adjusted(0, 1, -8, -1);
+        const bool hovered = option.state.testFlag(QStyle::State_MouseOver);
+        if (hovered || (option.state.testFlag(QStyle::State_Selected) && option.state.testFlag(QStyle::State_HasFocus))) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(color(hovered ? "@hover" : "@selection"));
+            painter->drawRoundedRect(row, 6, 6);
+        }
+        const QRect frame(row.left() + 6, row.top() + 4, (row.height() - 8) * 16 / 9, row.height() - 8);
+        QPainterPath clip;
+        clip.addRoundedRect(frame, 3, 3);
+        painter->fillPath(clip, color("@input"));
+        const QPixmap picture = index.data(Qt::DecorationRole).value<QPixmap>();
+        if (!picture.isNull()) {
+            painter->save();
+            painter->setClipPath(clip);
+            painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
+            QRect drawn(QPoint(), picture.size().scaled(frame.size(), Qt::KeepAspectRatio));
+            drawn.moveCenter(frame.center());
+            painter->drawPixmap(drawn, picture);
+            painter->restore();
+        } else {
+            QRect icon(0, 0, 18, 18);
+            icon.moveCenter(frame.center());
+            fxm_icon("graphic.svg").paint(painter, icon);
+        }
+        const int left = frame.right() + 13;
+        const int width = std::max(0, row.right() - 10 - left);
+        const int opened = std::min(130, width / 4);
+        const int name = (width - opened - 24) * 220 / 600;
+        const auto text = [&](int x, int w, const QString &value, const char *token, int pixels, Qt::Alignment side,
+                              Qt::TextElideMode elide) {
+            QFont font = option.font;
+            font.setPixelSize(pixels);
+            painter->setFont(font);
+            painter->setPen(color(token));
+            painter->drawText(QRect(x, row.top(), w, row.height()), side | Qt::AlignVCenter,
+                              QFontMetrics(font).elidedText(value, elide, w));
+        };
+        text(left, name, index.data(Qt::DisplayRole).toString(), "@bright", 12, Qt::AlignLeft, Qt::ElideRight);
+        text(left + name + 12, width - name - opened - 24, index.data(ProjectFolder).toString(), "@muted", 11,
+             Qt::AlignLeft, Qt::ElideMiddle);
+        text(left + width - opened, opened, index.data(ProjectOpened).toString(), "@muted", 11, Qt::AlignRight,
+             Qt::ElideRight);
+        painter->restore();
+    }
+};
 
 } // namespace
 
@@ -54,168 +126,124 @@ StandaloneWelcomeScreen::StandaloneWelcomeScreen(QWidget *parent)
 {
     setObjectName(QStringLiteral("FluxMotionWelcomePopup"));
     setAttribute(Qt::WA_StyledBackground, true);
-    setMinimumSize(720, 470);
-    auto *shadow = new QGraphicsDropShadowEffect(this);
-    shadow->setBlurRadius(42.0);
-    shadow->setOffset(0.0, 12.0);
-    shadow->setColor(QColor(0, 0, 0, 185));
-    setGraphicsEffect(shadow);
+    using flux::workspace::make_label;
     auto *root = new QHBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
 
     auto *sidebar = new QFrame(this);
     sidebar->setObjectName(QStringLiteral("welcomeSidebar"));
-    sidebar->setFixedWidth(288);
+    sidebar->setFixedWidth(260);
     auto *actions = new QVBoxLayout(sidebar);
-    actions->setContentsMargins(38, 42, 38, 38);
-    actions->setSpacing(12);
+    actions->setContentsMargins(20, 20, 20, 20);
+    actions->setSpacing(8);
     auto *brand_row = new QHBoxLayout;
     brand_row->setSpacing(12);
     auto *brand_logo = new QLabel(sidebar);
     brand_logo->setObjectName(QStringLiteral("welcomeBrandLogo"));
-    brand_logo->setFixedSize(48, 48);
-    brand_logo->setAlignment(Qt::AlignCenter);
+    brand_logo->setFixedSize(40, 40);
     brand_logo->setAccessibleName(fxm_tr("OBSTitles.FluxMotionLogo"));
-    brand_logo->setPixmap(fxm_brand_icon().pixmap(QSize(48, 48)));
+    brand_logo->setPixmap(fxm_brand_icon().pixmap(QSize(40, 40), devicePixelRatioF()));
     auto *brand = new QLabel(fxm_tr("OBSTitles.DockName"), sidebar);
     brand->setObjectName(QStringLiteral("welcomeBrand"));
     brand_row->addWidget(brand_logo);
-    brand_row->addWidget(brand);
-    brand_row->addStretch(1);
-    auto *home_label = new QLabel(fxm_tr("OBSTitles.Home"), sidebar);
-    home_label->setObjectName(QStringLiteral("welcomeNavigation"));
-    auto *welcome = new QLabel(fxm_tr("OBSTitles.Welcome"), sidebar);
-    welcome->setObjectName(QStringLiteral("welcomeTitle"));
-    auto *subtitle = new QLabel(
-        fxm_tr("OBSTitles.CreateAMotionGraphicOrContinueWhere"),
-        sidebar);
-    subtitle->setWordWrap(true);
-    subtitle->setObjectName(QStringLiteral("welcomeSubtitle"));
+    brand_row->addWidget(brand, 1);
 
-    auto *create_button = make_action_button(
-        fxm_tr("OBSTitles.CreateNewProject"), sidebar);
-    create_button->setObjectName(QStringLiteral("welcomePrimaryButton"));
-    open_project_button_ = make_action_button(fxm_tr("OBSTitles.OpenProject"),
-                                              sidebar);
-    open_recent_button_ = make_action_button(fxm_tr("OBSTitles.OpenRecent"),
-                                             sidebar);
-    auto *import_button = make_action_button(
-        fxm_tr("OBSTitles.ImportProjectComingSoon"), sidebar);
-#ifdef Q_OS_LINUX
-    // The usual Linux fonts are wider: one line would be clipped.
-    import_button->setText(import_button->text().replace(
-        QStringLiteral("  ("), QStringLiteral("\n(")));
-#endif
-    import_button->setEnabled(false);
-    import_button->setToolTip(QStringLiteral(
-        "Project import is reserved for a future Flux Motion release."));
-
+    auto *create_button = make_side_button("add.svg", fxm_tr("OBSTitles.NewProject"), "primary", sidebar);
+    auto *open_button = make_side_button("folder-open.svg", fxm_tr("OBSTitles.OpenProjectEllipsis"), "", sidebar);
+    auto *settings_button = make_side_button("settings.svg", fxm_tr("OBSTitles.Settings"), "", sidebar);
+    settings_button->setObjectName(QStringLiteral("welcomeSettings"));
     actions->addLayout(brand_row);
-    actions->addSpacing(28);
-    actions->addWidget(home_label);
-    actions->addSpacing(18);
-    actions->addWidget(welcome);
-    actions->addWidget(subtitle);
-    actions->addSpacing(22);
+    actions->addSpacing(20);
     actions->addWidget(create_button);
-    actions->addWidget(open_project_button_);
-    actions->addWidget(open_recent_button_);
-    actions->addWidget(import_button);
+    actions->addWidget(open_button);
     actions->addStretch(1);
+    actions->addWidget(settings_button);
 
     auto *project_area = new QWidget(this);
     project_area->setObjectName(QStringLiteral("welcomeContent"));
     auto *projects = new QVBoxLayout(project_area);
-    projects->setContentsMargins(52, 46, 52, 46);
-    projects->setSpacing(12);
-    list_heading_ = new QLabel(fxm_tr("OBSTitles.RecentProjects"), project_area);
-    list_heading_->setObjectName(QStringLiteral("welcomeSectionTitle"));
+    projects->setContentsMargins(20, 20, 12, 20);
+    projects->setSpacing(14);
+    auto *head = new QHBoxLayout;
+    head->setContentsMargins(0, 0, 8, 0);
+    head->addWidget(make_label(fxm_tr("OBSTitles.RecentProjects"), "title", project_area), 1);
     search_edit_ = new QLineEdit(project_area);
     search_edit_->setPlaceholderText(fxm_tr("OBSTitles.SearchProjectsPlaceholder"));
     search_edit_->setClearButtonEnabled(true);
-    search_edit_->setMinimumHeight(36);
+    search_edit_->setFixedWidth(260);
+    head->addWidget(search_edit_);
     project_list_ = new QListWidget(project_area);
     project_list_->setObjectName(QStringLiteral("welcomeProjectList"));
-    project_list_->setIconSize(QSize(112, 63));
-    project_list_->setAlternatingRowColors(false);
-    project_list_->setSpacing(4);
-    project_list_->setSelectionMode(QAbstractItemView::SingleSelection);
-    empty_label_ = new QLabel(project_area);
+    project_list_->setItemDelegate(new ProjectRowDelegate(project_list_));
+    project_list_->setMouseTracking(true);
+    project_list_->setCursor(Qt::PointingHandCursor);
+    project_list_->setUniformItemSizes(true);
+    project_list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    project_list_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    project_list_->setContextMenuPolicy(Qt::CustomContextMenu);
+    empty_label_ = make_label(QString(), "hint", project_area);
     empty_label_->setAlignment(Qt::AlignCenter);
     empty_label_->setWordWrap(true);
-    empty_label_->setObjectName(QStringLiteral("welcomeEmptyState"));
 
-    projects->addWidget(list_heading_);
-    projects->addWidget(search_edit_);
+    projects->addLayout(head);
     projects->addWidget(project_list_, 1);
     projects->addWidget(empty_label_, 1);
     root->addWidget(sidebar);
     root->addWidget(project_area, 1);
+    setFocusProxy(project_list_);
 
-    setStyleSheet(flux::theme::apply_launcher_tokens(QStringLiteral(
-        "#FluxMotionWelcomePopup { background: @l_base; color: @l_text; "
-        "border: 1px solid @l_border_strong; border-radius: 16px; }"
-        "#welcomeSidebar { background: @l_chrome; "
-        "border-right: 1px solid @l_border; "
-        "border-top-left-radius: 15px; border-bottom-left-radius: 15px; }"
-        "#welcomeContent { background: @l_base; "
-        "border-top-right-radius: 15px; border-bottom-right-radius: 15px; }"
-        "#welcomeBrandLogo { background: transparent; }"
-        "#welcomeBrand { color: @l_accent_text; font-size: 12px; font-weight: 800; "
-        "letter-spacing: 2px; }"
-        "#welcomeNavigation { color: @l_text; font-size: 14px; font-weight: 700; "
-        "padding: 10px 12px; border-left: 3px solid @l_accent; "
-        "background: @l_accent_fill; border-radius: 8px; }"
-        "#welcomeTitle { color: @l_text; font-size: 30px; font-weight: 700; }"
-        "#welcomeSubtitle { color: @l_muted; font-size: 13px; }"
-        "#welcomeEmptyState { color: @l_dim; "
-        "font-size: 13px; }"
-        "#welcomeSectionTitle { color: @l_text; font-size: 21px; font-weight: 700; }"
-        "QLineEdit { color: @l_text; background: @l_panel; "
-        "border: 1px solid @l_border_strong; border-radius: 8px; padding: 0 12px; }"
-        "QLineEdit:focus { border-color: @l_accent; }"
-        "QPushButton { color: @l_soft; background: @l_raised; "
-        "border: 1px solid @l_border_button; border-radius: 8px; padding: 8px 14px; "
-        "font-weight: 650; }"
-        "QPushButton:hover { color: white; background: @l_hover_strong; "
-        "border-color: @l_accent_border; }"
-        "QPushButton:disabled { color: @l_disabled; background: @l_card; "
-        "border-color: @l_hover; }"
-        "#welcomePrimaryButton { background: @l_accent; color: white; "
-        "border: 0; font-weight: 700; }"
-        "#welcomePrimaryButton:hover { background: @l_accent_hover; }"
-        "#welcomeProjectList { color: @l_text; background: @l_panel; "
-        "border: 1px solid @l_hover; border-radius: 12px; padding: 6px; "
-        "outline: 0; }"
-        "#welcomeProjectList::item { padding: 11px 10px; "
-        "border-radius: 8px; }"
-        "#welcomeProjectList::item:hover { background: @l_raised; }"
-        "#welcomeProjectList::item:selected { background: @l_accent_selected; "
-        "color: white; border: 1px solid @l_accent_border; }")));
+    setStyleSheet(flux::theme::apply_workspace_tokens(QStringLiteral(
+        "#FluxMotionWelcomePopup { background: @gutter; }"
+        "#welcomeSidebar { background: @window; border: none; border-right: 1px solid @border; }"
+        "#welcomeContent, #welcomeBrandLogo { background: transparent; }"
+        "#welcomeBrand { color: @bright; font-size: 19px; font-weight: 700; }"
+        "#welcomeSettings { background: transparent; }"
+        "#welcomeSettings:hover { background: @hover; }"
+        "#welcomeProjectList { background: transparent; border: none; padding: 0; outline: 0; }"),
+        flux::theme::kMotionAccent));
 
     connect(create_button, &QPushButton::clicked, this, [this]() {
         if (create_project_handler_)
             create_project_handler_();
     });
-    connect(open_project_button_, &QPushButton::clicked, this, [this]() {
+    connect(open_button, &QPushButton::clicked, this, [this]() {
         if (open_project_handler_)
             open_project_handler_(QString());
     });
-    connect(open_recent_button_, &QPushButton::clicked, this, [this]() {
-        if (project_view_ == ProjectView::Recent)
-            openSelectedProject();
-        else
-            showRecentProjects();
+    connect(settings_button, &QPushButton::clicked, this, [this]() {
+        if (settings_handler_)
+            settings_handler_();
     });
-    connect(project_list_, &QListWidget::itemDoubleClicked, this,
-            [this](QListWidgetItem *) { openSelectedProject(); });
-    connect(project_list_, &QListWidget::itemSelectionChanged, this, [this]() {
-        const bool selected = project_list_->currentItem() != nullptr;
-        open_recent_button_->setEnabled(
-            project_view_ != ProjectView::Recent || selected);
-        if (project_view_ == ProjectView::All)
-            open_project_button_->setEnabled(selected);
+    connect(project_list_, &QListWidget::itemClicked, this,
+            [this](QListWidgetItem *item) { openProject(item); });
+    for (QWidget *from : {static_cast<QWidget *>(project_list_), static_cast<QWidget *>(search_edit_)})
+        for (const int key : {Qt::Key_Return, Qt::Key_Enter})
+            connect(new QShortcut(QKeySequence(key), from, nullptr, nullptr, Qt::WidgetShortcut),
+                    &QShortcut::activated, this, [this]() { openProject(project_list_->currentItem()); });
+    connect(project_list_, &QWidget::customContextMenuRequested, this, [this](const QPoint &at) {
+        const QListWidgetItem *item = project_list_->itemAt(at);
+        if (!item)
+            return;
+        const QString path = item->data(ProjectPath).toString();
+        QMenu menu(this);
+        QAction *open = menu.addAction(fxm_icon("folder-open.svg"), fxm_tr("OBSTitles.Open"));
+        QAction *show = menu.addAction(fxm_icon("folder.svg"), fxm_tr("OBSTitles.ShowProjectInFolder"));
+        menu.addSeparator();
+        QAction *remove = menu.addAction(fxm_icon("x.svg"), fxm_tr("OBSTitles.RemoveFromList"));
+        const QAction *chosen = menu.exec(project_list_->viewport()->mapToGlobal(at));
+        if (chosen == open) {
+            if (open_project_handler_)
+                open_project_handler_(path);
+        } else if (chosen == show) {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+        } else if (chosen == remove) {
+            RecentProjects::remove(path);
+            projects_.erase(std::remove_if(projects_.begin(), projects_.end(),
+                                           [&path](const WelcomeProject &project) { return project.full_path == path; }),
+                            projects_.end());
+            rebuildProjectList();
+        }
     });
     connect(search_edit_, &QLineEdit::textChanged, this,
             [this]() { rebuildProjectList(); });
@@ -234,8 +262,8 @@ StandaloneApplicationWindow::StandaloneApplicationWindow(QWidget *parent)
     pages_->setContentsMargins(0, 0, 0, 0);
     home_backdrop_ = new QWidget(pages_);
     home_backdrop_->setObjectName(QStringLiteral("FluxMotionWelcomeBackdrop"));
-    home_backdrop_->setStyleSheet(flux::theme::apply_launcher_tokens(QStringLiteral(
-        "#FluxMotionWelcomeBackdrop { background: @l_sunken; }")));
+    home_backdrop_->setStyleSheet(flux::theme::apply_workspace_tokens(QStringLiteral(
+        "#FluxMotionWelcomeBackdrop { background: @gutter; }"), flux::theme::kMotionAccent));
     pages_->addWidget(home_backdrop_);
     setCentralWidget(pages_);
     restoreWindowPlacement();
@@ -285,16 +313,7 @@ void StandaloneApplicationWindow::layoutWelcomePopup()
 {
     if (!home_ || !pages_)
         return;
-    const QRect available = pages_->rect().adjusted(32, 28, -32, -28);
-    if (!available.isValid() || available.isEmpty())
-        return;
-    const QSize popup_size(
-        std::min(1040, available.width()),
-        std::min(660, available.height()));
-    home_->setGeometry(QRect(
-        available.center() - QPoint(popup_size.width() / 2,
-                                    popup_size.height() / 2),
-        popup_size));
+    home_->setGeometry(pages_->rect());
 }
 
 void StandaloneApplicationWindow::closeEvent(QCloseEvent *event)
@@ -430,113 +449,70 @@ void StandaloneWelcomeScreen::recordProjectOpened(
                                  thumbnail_png_base64);
 }
 
-QStringList StandaloneWelcomeScreen::recentProjectPaths() const
+void StandaloneWelcomeScreen::setSettingsHandler(std::function<void()> handler)
 {
-    QStringList paths;
-    for (const RecentProject &project : RecentProjects::entries())
-        paths.push_back(project.path);
-    return paths;
-}
-
-void StandaloneWelcomeScreen::showAllProjects()
-{
-    project_view_ = ProjectView::All;
-    list_heading_->setText(fxm_tr("OBSTitles.AllProjects"));
-    open_project_button_->setText(fxm_tr("OBSTitles.OpenSelected"));
-    open_recent_button_->setText(fxm_tr("OBSTitles.ShowRecent"));
-    rebuildProjectList();
-    search_edit_->setFocus();
-}
-
-void StandaloneWelcomeScreen::showRecentProjects()
-{
-    project_view_ = ProjectView::Recent;
-    list_heading_->setText(fxm_tr("OBSTitles.RecentProjects"));
-    open_project_button_->setText(fxm_tr("OBSTitles.OpenProject"));
-    open_recent_button_->setText(fxm_tr("OBSTitles.OpenRecent"));
-    rebuildProjectList();
+    settings_handler_ = std::move(handler);
 }
 
 void StandaloneWelcomeScreen::rebuildProjectList()
 {
-    const QString selected_id = project_list_->currentItem()
-        ? project_list_->currentItem()->data(Qt::UserRole).toString() : QString();
+    const QString current = project_list_->currentItem()
+        ? project_list_->currentItem()->data(ProjectPath).toString() : QString();
     const QString query = search_edit_->text().trimmed();
-    const QStringList recent_paths = recentProjectPaths();
     project_list_->clear();
 
-    std::vector<const WelcomeProject *> visible;
-    if (project_view_ == ProjectView::Recent) {
-        for (const QString &recent_path : recent_paths) {
-            const auto found = std::find_if(
-                projects_.begin(), projects_.end(),
-                [&recent_path](const WelcomeProject &project) {
-                    return project.full_path.compare(
-                        recent_path, Qt::CaseInsensitive) == 0;
-                });
-            if (found != projects_.end())
-                visible.push_back(&*found);
-        }
-    } else {
-        for (const WelcomeProject &project : projects_)
-            visible.push_back(&project);
-    }
-
-    for (const WelcomeProject *project : visible) {
-        if (!project || (!query.isEmpty() &&
-            !project->name.contains(query, Qt::CaseInsensitive) &&
-            !project->detail.contains(query, Qt::CaseInsensitive)))
+    /* Those that are still in the list of recent projects. With a search, those
+     * that have it in their name come before those that have it in the folder. */
+    std::vector<const WelcomeProject *> named, others;
+    for (const RecentProject &recent : RecentProjects::entries()) {
+        const auto found = std::find_if(
+            projects_.begin(), projects_.end(), [&recent](const WelcomeProject &project) {
+                return project.full_path.compare(recent.path, Qt::CaseInsensitive) == 0;
+            });
+        if (found == projects_.end())
             continue;
+        if (found->name.contains(query, Qt::CaseInsensitive))
+            named.push_back(&*found);
+        else if (found->full_path.contains(query, Qt::CaseInsensitive))
+            others.push_back(&*found);
+    }
+    named.insert(named.end(), others.begin(), others.end());
+
+    for (const WelcomeProject *project : named) {
         auto *item = new QListWidgetItem(project->name, project_list_);
-        item->setData(Qt::UserRole, project->id);
-        item->setData(Qt::UserRole + 1, project->full_path);
-        const QString opened = project->last_opened.isValid()
-            ? QLocale().toString(project->last_opened, QLocale::ShortFormat)
-            : QString();
-        QString secondary = opened.isEmpty()
-            ? project->full_path
-            : QStringLiteral("%1  •  %2").arg(opened, project->full_path);
-        if (secondary.isEmpty())
-            secondary = project->detail;
-        item->setText(QStringLiteral("%1\n%2").arg(project->name, secondary));
-        item->setToolTip(project->full_path.isEmpty()
-            ? project->detail : project->full_path);
-        if (!project->thumbnail_png_base64.isEmpty()) {
-            QPixmap thumbnail;
-            if (thumbnail.loadFromData(
-                    QByteArray::fromBase64(project->thumbnail_png_base64),
-                    "PNG"))
-                item->setIcon(QIcon(thumbnail));
-        }
-        item->setSizeHint(QSize(0, 68));
-        if (project->id == selected_id)
+        item->setData(ProjectPath, project->full_path);
+        item->setData(ProjectFolder, QDir::toNativeSeparators(QFileInfo(project->full_path).absolutePath()));
+        item->setData(ProjectOpened, project->last_opened.isValid()
+            ? QLocale().toString(project->last_opened, QLocale::ShortFormat) : QString());
+        item->setToolTip(project->full_path);
+        QPixmap thumbnail;
+        if (!project->thumbnail_png_base64.isEmpty() &&
+            thumbnail.loadFromData(QByteArray::fromBase64(project->thumbnail_png_base64), "PNG"))
+            item->setData(Qt::DecorationRole, thumbnail);
+        if (project->full_path == current)
             project_list_->setCurrentItem(item);
     }
 
     const bool empty = project_list_->count() == 0;
     project_list_->setVisible(!empty);
+    search_edit_->setVisible(!projects_.empty());
     empty_label_->setVisible(empty);
-    empty_label_->setText(project_view_ == ProjectView::Recent
-        ? fxm_tr("OBSTitles.NoRecentProjectsYetNCreateAProject")
-        : fxm_tr("OBSTitles.NoProjectsMatchYourSearch"));
+    empty_label_->setText(fxm_tr(query.isEmpty() ? "OBSTitles.RecentProjectsEmpty"
+                                                 : "OBSTitles.RecentProjectsNotFound"));
     if (!empty && !project_list_->currentItem())
         project_list_->setCurrentRow(0);
-
-    const bool selected = project_list_->currentItem() != nullptr;
-    open_recent_button_->setEnabled(
-        project_view_ != ProjectView::Recent || selected);
-    open_project_button_->setEnabled(
-        project_view_ != ProjectView::All || selected);
 }
 
-void StandaloneWelcomeScreen::openSelectedProject()
+void StandaloneWelcomeScreen::openProject(const QListWidgetItem *item)
 {
-    const auto *item = project_list_->currentItem();
-    if (!item || !open_project_handler_)
+    /* A double click is two clicks: the second must not open it again. */
+    if (!item || !open_project_handler_ || opening_)
         return;
-    const QString id = item->data(Qt::UserRole).toString();
-    if (!id.isEmpty())
-        open_project_handler_(id);
+    opening_ = true;
+    const QString path = item->data(ProjectPath).toString();
+    if (!path.isEmpty())
+        open_project_handler_(path);
+    opening_ = false;
 }
 
 } // namespace fxm::editor

@@ -17,8 +17,6 @@ int main(int argc, char **argv)
     QCoreApplication::setOrganizationName(QStringLiteral("Flux"));
     QCoreApplication::setApplicationName(QStringLiteral("Flux Encoder"));
     QCoreApplication::setApplicationVersion(QStringLiteral(FLUX_ENCODER_VERSION));
-    QCoreApplication::instance()->setProperty("fluxDevelopmentVersion",
-                                              QStringLiteral(FLUX_ENCODER_DEVELOPMENT_VERSION));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Flux Encoder"));

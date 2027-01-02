@@ -1,6 +1,7 @@
 #include "ui/flux-branding.h"
 #include "flux-locale.h"
 #include "flux-theme-tokens.h"
+#include "flux-workspace-style.h"
 
 #include <QApplication>
 #include <QCoreApplication>
@@ -40,11 +41,8 @@ void applyFluxBrandFont(QApplication &application)
         return result;
     }();
 
-    QFont font = application.font();
-    if (!family.isEmpty())
-        font.setFamily(family);
-    font.setStyleStrategy(QFont::PreferAntialias);
-    application.setFont(font);
+    /* The same letters as Flux Broadcaster; Satoshi where they are missing. */
+    application.setFont(flux::workspace::ui_font(family));
 }
 
 QIcon fluxEncoderIcon()
@@ -76,8 +74,6 @@ flux::brand::CardSpec fluxEncoderCardSpec()
     spec.product = QStringLiteral("Flux Encoder");
     spec.tagline = QStringLiteral("Fast, reliable media encoding");
     spec.version = QCoreApplication::applicationVersion();
-    const QString dev = QCoreApplication::instance()->property("fluxDevelopmentVersion").toString();
-    if (!dev.isEmpty()) spec.build = QStringLiteral("Development Version ") + dev;
     spec.copyright = QStringLiteral("© 2026 OMNIATV. All rights reserved.");
     spec.aboutTitle = flux_text("FluxEncoder.AboutTitle");
     spec.iconPath = QStringLiteral(":/branding/flux-encoder-icon.svg");

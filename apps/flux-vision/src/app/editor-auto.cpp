@@ -446,7 +446,8 @@ QVariantMap Editor::autoCamerasInfo() const
 /* options: by ("speaker", "music", "pace", "still"), shortest, longest,
  * reaction, beats, seed, music (a mic's id), speakers [{ mic, cameras: [ids] }],
  * shots { camera id: "close" or "wide" }, favour ("close", "wide"), still:
- * only to cameras that do not move. */
+ * only to cameras that do not move, onlyClose: with by "still", the close
+ * ones all the time but while they move. */
 void Editor::autoCameras(const QVariantMap &options)
 {
     const QVariantMap info = autoCamerasInfo();
@@ -488,6 +489,11 @@ void Editor::autoCameras(const QVariantMap &options)
     }
     const QString favour = options.value(QStringLiteral("favour")).toString();
     plan.favour = favour == QLatin1String("close") ? 1 : favour == QLatin1String("wide") ? -1 : 0;
+    plan.onlyClose = plan.by == CameraPlan::By::Still && options.value(QStringLiteral("onlyClose")).toBool();
+    if (plan.onlyClose && plan.close.empty()) {
+        complain(tr("Say which cameras are close shots."));
+        return;
+    }
     const bool still = item.kind == MediaKind::Multicam && (plan.by == CameraPlan::By::Still || options.value(QStringLiteral("still")).toBool());
     QStringList mics;
     if (plan.by == CameraPlan::By::Speaker) {

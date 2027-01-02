@@ -12,6 +12,8 @@
 #include <QFileInfo>
 #include <QUrl>
 
+#include <algorithm>
+
 namespace {
 bool isSha256(const QString &value)
 {
@@ -211,6 +213,11 @@ Manifest Manifest::fromJson(const QByteArray &json, QString *error)
         }
         result.products.append(product);
     }
+
+    // By name, whatever the order of the feed.
+    std::stable_sort(result.products.begin(), result.products.end(), [](const Product &a, const Product &b) {
+        return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+    });
 
     const QJsonObject installer = root.value(QStringLiteral("installer")).toObject();
     result.installer.version = installer.value(QStringLiteral("version")).toString();

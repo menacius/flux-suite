@@ -13,7 +13,7 @@ ApplicationWindow {
     minimumHeight: 640
     visible: false   /* main.cpp hands Qt the engine's device, then shows it */
     color: Theme.gutter
-    title: "Flux Broadcaster " + fluxVersion + (fluxDevelopmentVersion ? " — Development Version " + fluxDevelopmentVersion : "")
+    title: "Flux Broadcaster " + fluxVersion
 
     readonly property var stats: EngineController.stats
     readonly property bool anyLive: OutputController.streaming || OutputController.recording
@@ -1554,7 +1554,7 @@ ApplicationWindow {
                 jobs: { tick; return timed(list) }
                 onStopRequested: (key) => { if (key.startsWith("remux")) OutputController.cancelRemux(); else if (key === "speed") SpeedTest.cancel() }
             }
-            Text { text: fluxDevelopmentVersion ? "Development Version " + fluxDevelopmentVersion : "v" + fluxVersion; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
+            Text { text: "v" + fluxVersion; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
             /* The date and time, when the settings ask for it. */
             Text {
                 id: statusClock

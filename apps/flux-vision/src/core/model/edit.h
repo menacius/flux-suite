@@ -56,6 +56,8 @@ qint64 free_row_after(Project &project, Sequence &sequence, qint64 track, qint64
 /* Cuts at a frame: the clips given, or those of `tracks`. The right halves of
  * linked clips are linked to each other. Returns the new clips. */
 Ids razor(Project &project, Sequence &sequence, qint64 frame, const Ids &clips);
+/* Whether it would cut this track there. */
+bool razors(const Track &track, qint64 frame, const Ids &clips);
 
 /* Moves clips in time and across tracks (by rows, up is positive for video and
  * down for audio). Returns whether anything moved. */

@@ -12,6 +12,9 @@ FluxDialog {
     property var shots: ({})       // camera id: "close", "wide"
     property string favour: ""     // the same: what there is more of
     property bool still: false
+    property bool onlyClose: false // of the still ones: a close one unless it moves
+    readonly property bool closeOnly: by === "still" && onlyClose
+    readonly property bool hasClose: cameras.some(c => shots[c.id] === "close")
     readonly property bool sized: cameras.some(c => shots[c.id])
     property real shortest: 2.5
     property real longest: 14
@@ -21,7 +24,7 @@ FluxDialog {
     readonly property var mics: info.mics || []
     title: qsTr("Automatic cameras")
     acceptText: qsTr("Choose the cameras")
-    acceptEnabled: by !== "speaker" || speakers.some(s => s.mic && s.cameras.length > 0)
+    acceptEnabled: by === "speaker" ? speakers.some(s => s.mic && s.cameras.length > 0) : !closeOnly || hasClose
     width: 640
     function show() {
         const found = Editor.autoCamerasInfo()
@@ -44,7 +47,7 @@ FluxDialog {
     function setSpeaker(i, what) { const next = speakers.slice(); next[i] = Object.assign({}, next[i], what); speakers = next }
     function setShot(id, size) { const next = Object.assign({}, shots); next[id] = size; shots = next }
     function toggled(list, id) { return list.includes(id) ? list.filter(x => x !== id) : list.concat([id]) }
-    onAccepted: Editor.autoCameras({ by: by, shortest: shortest, longest: longest, beats: beats, music: music, speakers: speakers, shots: shots, favour: sized ? favour : "", still: still, seed: Math.floor(Math.random() * 100000) })
+    onAccepted: Editor.autoCameras({ by: by, shortest: shortest, longest: longest, beats: beats, music: music, speakers: speakers, shots: shots, favour: sized ? favour : "", still: still, onlyClose: closeOnly, seed: Math.floor(Math.random() * 100000) })
     FluxDialog { id: problemDialog; title: qsTr("Automatic cameras"); rejectText: qsTr("Close"); contentItem: VisionLabel { id: problem; wrapMode: Text.WordWrap } }
     contentItem: ColumnLayout {
         spacing: 10
@@ -122,7 +125,7 @@ FluxDialog {
             }
         }
         SettingRow {
-            visible: dialog.sized
+            visible: dialog.sized && !dialog.closeOnly
             label: qsTr("More of")
             Choices { options: [{ value: "", label: qsTr("A mix") }, { value: "close", label: qsTr("Close shots") }, { value: "wide", label: qsTr("Wide shots") }]; current: dialog.favour; onChosen: (value) => dialog.favour = value }
         }
@@ -143,6 +146,14 @@ FluxDialog {
             hint: qsTr("No cut to a camera while it pans, zooms or shakes. The recordings are looked at first, which takes a while.")
             checked: dialog.still
             onToggled: (on) => dialog.still = on
+        }
+        FluxSwitch {
+            visible: dialog.by === "still"
+            text: qsTr("Always close shots, unless the camera moves")
+            hint: dialog.onlyClose && !dialog.hasClose ? qsTr("Say above which cameras are close shots.")
+                                                       : qsTr("Another camera is shown only while the close ones pan, zoom or shake, and then it comes back.")
+            checked: dialog.onlyClose
+            onToggled: (on) => dialog.onlyClose = on
         }
         FormHint { visible: dialog.by === "still"; Layout.fillWidth: true; text: qsTr("Cuts only to cameras that stand still, and away from one as soon as it pans, zooms or shakes. The recordings are looked at first, which takes a while.") }
         FormHint { Layout.fillWidth: true; text: qsTr("The clip is cut where the camera changes. Every cut can then be moved, or its camera changed, as any other.") }

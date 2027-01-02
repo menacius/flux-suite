@@ -1,21 +1,20 @@
 #include "editor-theme.h"
 #include "title-assets.h"
 #include "flux-theme-tokens.h"
+#include "flux-workspace-style.h"
 
 #include <QApplication>
 #include <QPalette>
-#include <QProxyStyle>
 #include <QSettings>
-#include <QStyleFactory>
 #include <QStyleHints>
 
 namespace {
 
-/* Dock title buttons, the toolbar overflow button and the line edit clear
- * button ask the style for their glyphs; hand them the application's set. */
-class FluxMotionStyle final : public QProxyStyle {
+/* The suite's style, with glyphs of the application's own set for what asks the
+ * style for them. */
+class FluxMotionStyle final : public flux::workspace::WorkspaceStyle {
 public:
-    FluxMotionStyle() : QProxyStyle(QStyleFactory::create(QStringLiteral("Fusion"))) {}
+    FluxMotionStyle() : WorkspaceStyle(flux::theme::kMotionAccent) {}
 
     QIcon standardIcon(StandardPixmap standard, const QStyleOption *option,
                        const QWidget *widget) const override
@@ -36,7 +35,7 @@ public:
             if (!icon.isNull())
                 return icon;
         }
-        return QProxyStyle::standardIcon(standard, option, widget);
+        return WorkspaceStyle::standardIcon(standard, option, widget);
     }
 };
 
@@ -58,116 +57,17 @@ QPalette flux_motion_palette()
  * of carrying private style sheets. */
 QString flux_motion_stylesheet()
 {
-    QString style = QStringLiteral(R"(
-QMainWindow, QDialog { background: @window; }
-QMainWindow::separator { background: @gutter; width: 4px; height: 4px; }
-QMainWindow::separator:hover { background: @accent; }
-QSplitter::handle { background: @gutter; }
-QSplitter::handle:hover { background: @accent; }
-
-QMenuBar { background: @gutter; border: none; padding: 0 4px; }
-QMenuBar::item { background: transparent; padding: 3px 9px; border-radius: 4px; }
-QMenuBar::item:selected { background: @hover; color: @bright; }
-QMenu { background: @raised; border: 1px solid @border_strong; padding: 4px; }
-QMenu::item { padding: 5px 24px; border-radius: 4px; }
-QMenu::item:selected { background: @accent; color: white; }
-QMenu::item:disabled { color: @disabled; }
-/* A checked item that has an icon shows its state as a framed icon. */
-QMenu::icon { left: 5px; padding: 2px; }
-QMenu::icon:checked { background: @selection; border: 1px solid @accent; border-radius: 4px; }
-QMenu::separator { height: 1px; background: @border_strong; margin: 4px 8px; }
-
-QDockWidget { font-weight: 600; }
-QDockWidget::title {
-    background: @window; border-bottom: 1px solid @border;
-    padding: 5px 8px; text-align: left;
-}
-
-QTabWidget::pane { border: none; border-top: 1px solid @border; }
-QTabBar { background: transparent; }
-QTabBar::tab {
-    background: transparent; color: @muted; border: none;
-    border-bottom: 2px solid transparent; padding: 4px 9px;
-}
-QTabBar::tab:hover { color: @bright; background: @raised; }
-QTabBar::tab:selected { color: @bright; border-bottom-color: @accent; }
-QTabBar::scroller { width: 18px; }
-QTabBar QToolButton { background: @raised; border: none; border-radius: 0; padding: 0; }
-QTabBar QToolButton:hover { background: @hover; }
-
-QToolBar { background: @window; border: none; spacing: 2px; padding: 2px 4px; }
-QToolBar::separator:horizontal { background: @border_strong; width: 1px; margin: 6px 4px; }
-QToolBar::separator:vertical { background: @border_strong; height: 1px; margin: 4px 6px; }
-
-QPushButton, QToolButton {
-    background: @button; border: 1px solid @border; border-radius: 4px; padding: 3px 8px;
-}
-/* Tool buttons are mostly icons: side padding would shrink the glyph. */
-QToolButton { padding: 2px; }
-QPushButton:hover, QToolButton:hover { background: @hover; border-color: @border_strong; }
-QPushButton:pressed, QToolButton:pressed { background: @gutter; }
-QPushButton:checked, QToolButton:checked {
-    background: @selection; border-color: @accent; color: white;
-}
-QPushButton:default { border-color: @accent; }
-QPushButton:focus, QToolButton:focus { border-color: @accent; }
-QPushButton:disabled, QToolButton:disabled { color: @disabled; border-color: @border; }
-
-QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {
-    background: @input; border: 1px solid @border; border-radius: 4px; padding: 3px 6px;
-    selection-background-color: @accent; selection-color: white;
-}
-QLineEdit:hover, QPlainTextEdit:hover, QTextEdit:hover, QComboBox:hover,
-QSpinBox:hover, QDoubleSpinBox:hover { border-color: @border_strong; }
-QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus,
-QSpinBox:focus, QDoubleSpinBox:focus { border-color: @accent; }
-QComboBox QAbstractItemView {
-    background: @raised; border: 1px solid @border_strong; outline: none;
-    selection-background-color: @accent; selection-color: white;
-}
-
-QListView, QTreeView, QTableView {
-    background: @input; border: 1px solid @border; border-radius: 4px; outline: none;
-}
-QListView::item:hover, QTreeView::item:hover { background: @raised; }
-QListView::item:selected, QTreeView::item:selected, QTableView::item:selected {
-    background: @selection; color: white;
-}
-QHeaderView::section {
-    background: @window; color: @muted; border: none;
-    border-right: 1px solid @border; border-bottom: 1px solid @border; padding: 4px 6px;
-}
-
-QGroupBox { border: 1px solid @border; border-radius: 4px; margin-top: 14px; padding-top: 4px; }
-QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 3px; color: @muted; }
-
-QSlider::groove:horizontal { height: 3px; background: @border_strong; border-radius: 1px; }
-QSlider::sub-page:horizontal { height: 3px; background: @accent; border-radius: 1px; }
-QSlider::handle:horizontal { width: 11px; margin: -4px 0; background: @bright; border-radius: 5px; }
-
-QProgressBar { background: @input; border: 1px solid @border; border-radius: 4px; text-align: center; }
-QProgressBar::chunk { background: @accent; border-radius: 3px; }
-
-QScrollBar:vertical { background: transparent; border: none; width: 7px; margin: 0; }
-QScrollBar:horizontal { background: transparent; border: none; height: 7px; margin: 0; }
-QScrollBar::handle:vertical { background: @border_strong; min-height: 28px; border-radius: 3px; }
-QScrollBar::handle:horizontal { background: @border_strong; min-width: 28px; border-radius: 3px; }
-QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { background: @scroll_hover; }
-QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
-QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
-
-QStatusBar { background: @gutter; color: @muted; border-top: 1px solid @border; }
-QStatusBar::item { border: none; }
-QStatusBar QLabel { color: @muted; padding: 0 6px; }
-QToolTip { color: @bright; background: @raised; border: 1px solid @border_strong; padding: 4px 6px; }
+    QString style = flux::workspace::workspace_stylesheet() + QStringLiteral(R"(
+/* What fills a panel has the panel's edge. */
+QDockWidget QAbstractScrollArea[fxmFillsDock="true"] { border: none; border-radius: 0; }
 
 QLabel#FluxMotionProjectEmpty { color: @muted; border: none; }
 QToolBar#FluxMotionDockToolbar { border-top: 1px solid @border; padding: 2px 3px; spacing: 1px; }
 QToolBar#FluxMotionDockToolbar QToolButton {
     background: transparent; border-color: transparent; padding: 3px;
 }
-QToolBar#FluxMotionDockToolbar QToolButton:hover { background: @hover; border-color: @border_strong; }
-QToolBar#FluxMotionDockToolbar QToolButton:pressed { background: @gutter; }
+QToolBar#FluxMotionDockToolbar QToolButton:hover { background: @hover; }
+QToolBar#FluxMotionDockToolbar QToolButton:pressed { background: @border; }
 QToolBar#FluxMotionDockToolbar QToolButton:checked {
     background: @selection; border-color: @accent;
 }
@@ -181,10 +81,10 @@ QToolBar[fxmBar="main"] { border-bottom: 1px solid @border; padding: 4px 8px; sp
 QToolBar[fxmBar="main"]::separator:horizontal { margin: 5px 5px; }
 QToolBar[fxmBar="main"] QToolButton {
     background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 0;
-    min-width: 26px; max-width: 26px; min-height: 26px; max-height: 26px;
+    min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px;
 }
 QToolBar[fxmBar="main"] QToolButton:hover { background: @hover; }
-QToolBar[fxmBar="main"] QToolButton:pressed { background: @gutter; }
+QToolBar[fxmBar="main"] QToolButton:pressed { background: @border; }
 QToolBar[fxmBar="main"] QToolButton:checked { background: @selection; border-color: @accent; }
 QToolBar[fxmBar="main"] QToolButton:disabled { background: transparent; border-color: transparent; }
 /* Buttons that open a menu are a little wider and say so with an arrow. */

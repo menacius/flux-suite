@@ -2,6 +2,8 @@
 
 #include "asset-path-provider.h"
 
+#include "flux-workspace-style.h"
+
 #include <QApplication>
 #include <QFontDatabase>
 #include <QStringList>
@@ -47,9 +49,6 @@ QFont fxm_satoshi_ui_font()
         return resolved_family;
     }();
 
-    QFont font = qApp ? qApp->font() : QFont();
-    if (!family.isEmpty())
-        font.setFamily(family);
-    font.setStyleStrategy(QFont::PreferAntialias);
-    return font;
+    /* The letters of Flux Broadcaster; Satoshi where they are missing. */
+    return flux::workspace::ui_font(family);
 }

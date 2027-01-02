@@ -20,7 +20,7 @@ timeline_header = read("src/timeline/timeline-widget.h")
 timeline_source = read("src/timeline/timeline-widget.cpp")
 navigator = read("src/timeline/timeline-scroll-zoom-bar.h")
 docks = read("src/editor/title-editor/commands-docks.inc")
-theme = read("Editor/editor-theme.cpp")
+theme = read("Editor/editor-theme.cpp") + read("../../packages/flux-common/Shared/flux-workspace-style.h")
 dock_lifecycle = read("src/editor/title-dock/dock-lifecycle.inc")
 
 assert flux_development_version() >= 412
@@ -44,9 +44,9 @@ assert "new QSlider(Qt::Horizontal, timeline_zoom_bar)" not in docks
 assert "auto *zoom_out = new QPushButton(timeline_zoom_bar)" not in docks
 assert "auto *zoom_in = new QPushButton(timeline_zoom_bar)" not in docks
 
-assert "padding: 4px 9px" in theme
-assert "width: 7px" in theme
-assert "height: 7px" in theme
+assert "padding: 5px 12px" in theme
+assert "width: 8px" in theme
+assert "height: 8px" in theme
 assert "fxm_apply_satoshi_ui_font(this);" not in dock_lifecycle
 
 print("Development Version 412 editor audio/timeline navigator contract passed")

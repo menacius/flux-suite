@@ -150,6 +150,23 @@ Rectangle {
                         onCaptionOpened: (id) => root.captionRequested(id)
                         onMarkerOpened: (id) => root.markerRequested(Editor.markers().find(m => m.id === id))
                     }
+                    /* Where the razor would cut */
+                    Item {
+                        y: timeline.rulerHeight
+                        width: parent.width; height: parent.height - y
+                        clip: true
+                        Repeater {
+                            model: timeline.razorCuts
+                            delegate: Rectangle {
+                                required property var modelData
+                                x: Math.round(timeline.razorX) - 1
+                                y: modelData.y - timeline.scrollY
+                                width: 3; height: modelData.height
+                                color: "#a0000000"
+                                Rectangle { x: 1; width: 1; height: parent.height; color: Theme.bright }
+                            }
+                        }
+                    }
                     /* The playhead */
                     Item {
                         visible: x >= -8 && x <= parent.width

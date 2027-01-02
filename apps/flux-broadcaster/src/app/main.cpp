@@ -92,9 +92,6 @@ flux::brand::CardSpec card_spec()
     spec.product = QStringLiteral("Flux Broadcaster");
     spec.tagline = QCoreApplication::translate("main", "Live production and streaming");
     spec.version = QStringLiteral("v") + QStringLiteral(FLUX_BROADCASTER_SEMANTIC_VERSION);
-    const QString development = QStringLiteral(FLUX_BROADCASTER_DEVELOPMENT_VERSION);
-    if (!development.isEmpty())
-        spec.build = QCoreApplication::translate("main", "Development Version %1").arg(development);
     spec.copyright = QStringLiteral("© 2026 OMNIATV. All rights reserved.");
     spec.iconPath = QStringLiteral(":/flux-broadcaster-icon.svg");
     spec.accent = QColor(QLatin1String(flux::theme::kBroadcasterAccent.accent_bright));
@@ -348,8 +345,6 @@ int main(int argc, char *argv[])
         qml.rootContext()->setContextProperty(QStringLiteral("fluxSafeMode"), flux::broadcaster::safe_mode());
         qml.rootContext()->setContextProperty(QStringLiteral("fluxVersion"),
                                               QStringLiteral(FLUX_BROADCASTER_SEMANTIC_VERSION));
-        qml.rootContext()->setContextProperty(QStringLiteral("fluxDevelopmentVersion"),
-                                              QStringLiteral(FLUX_BROADCASTER_DEVELOPMENT_VERSION));
         QObject::connect(&qml, &QQmlApplicationEngine::objectCreationFailed, &app,
                          [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
         qml.addImageProvider(QStringLiteral("scenes"), new SceneThumbnailProvider);

@@ -4,7 +4,6 @@
 #include <QByteArray>
 #include <QDateTime>
 #include <QString>
-#include <QStringList>
 #include <QWidget>
 
 #include <functional>
@@ -13,7 +12,7 @@
 class QLabel;
 class QLineEdit;
 class QListWidget;
-class QPushButton;
+class QListWidgetItem;
 class QResizeEvent;
 class QStackedWidget;
 
@@ -28,10 +27,9 @@ struct WelcomeProject {
     QByteArray thumbnail_png_base64;
 };
 
-/* The welcome surface is a child overlay owned by the standalone shell. It is
- * centered above the application workspace like a creative-suite start
- * dialog, but remains inside the main window rather than becoming another
- * native top-level window or a full-size stacked page. */
+/* What the program opens with, as Flux Vision's: the projects that were open
+ * last and the ways to another. It is a child of the standalone shell and
+ * covers its workspace. */
 class StandaloneWelcomeScreen final : public QWidget {
 public:
     explicit StandaloneWelcomeScreen(QWidget *parent = nullptr);
@@ -39,31 +37,25 @@ public:
     void setProjects(std::vector<WelcomeProject> projects);
     void setCreateProjectHandler(std::function<void()> handler);
     void setOpenProjectHandler(std::function<void(const QString &)> handler);
+    void setSettingsHandler(std::function<void()> handler);
 
     static void recordProjectOpened(const QString &project_path,
                                     const QString &project_name = {},
                                     const QByteArray &thumbnail_png_base64 = {});
 
 private:
-    enum class ProjectView { Recent, All };
-
     void rebuildProjectList();
-    void showAllProjects();
-    void showRecentProjects();
-    void openSelectedProject();
-    QStringList recentProjectPaths() const;
+    void openProject(const QListWidgetItem *item);
 
     std::vector<WelcomeProject> projects_;
     std::function<void()> create_project_handler_;
     std::function<void(const QString &)> open_project_handler_;
-    ProjectView project_view_ = ProjectView::Recent;
+    std::function<void()> settings_handler_;
+    bool opening_ = false;
 
-    QLabel *list_heading_ = nullptr;
     QLabel *empty_label_ = nullptr;
     QLineEdit *search_edit_ = nullptr;
     QListWidget *project_list_ = nullptr;
-    QPushButton *open_project_button_ = nullptr;
-    QPushButton *open_recent_button_ = nullptr;
 };
 
 class StandaloneApplicationWindow final : public QMainWindow {

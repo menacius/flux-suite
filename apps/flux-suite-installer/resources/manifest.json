@@ -1,110 +1,21 @@
 {
   "schema": 2,
-  "suiteVersion": "2027 - v0.9.0-alpha",
+  "suiteVersion": "2027 - v0.9.0",
   "channel": "Alpha",
   "products": [
-    {
-      "id": "encoder",
-      "name": "Flux Encoder",
-      "tagline": "Media encoder",
-      "description": "Encodes video with FFmpeg, using hardware acceleration when available.",
-      "version": "2027 - v.0.8.50-alpha",
-      "accent": "#7457ff",
-      "glyph": "FE",
-      "icon": ":/flux/icons/flux-encoder.svg",
-      "package": "../Flux Encoder/Flux_Encoder_2027_-_v.0.8.50-alpha_windows-x64.zip",
-      "url": "",
-      "sha256": "2646ed3ccc5196312096f758d84c2797df98a81777a458eb40bfa2dd71f54f4b",
-      "size": 164826881,
-      "installFolder": "Flux Encoder",
-      "executable": "Flux Encoder.exe",
-      "linuxExecutable": "flux-encoder",
-      "packageRoot": "",
-      "kind": "application",
-      "archiveLimit": 3,
-      "changelog": {
-        "fromVersion": "2026 - v0.8.18-alpha",
-        "version": "2027 - v.0.8.50-alpha",
-        "entries": [
-          "New layout and workflow with Pause and confirmation before stopping.",
-          "Uses the shared Flux Motion renderer to fix blank or incorrect project frames.",
-          "Fixed built-in encoding profiles and improved preview seeking.",
-          "Updated language resources, shared theme, version information and renderer-provider metadata."
-        ]
-      }
-    },
-    {
-      "id": "motion-editor",
-      "name": "Flux Motion",
-      "tagline": "Motion graphics editor",
-      "description": "Editor for broadcast graphics, titles and animated scenes.",
-      "version": "2027 - v0.9.0-alpha",
-      "accent": "#ff416c",
-      "glyph": "FM",
-      "icon": ":/flux/icons/flux-motion.svg",
-      "package": "../Flux Motion/Flux_Motion_2027_-_v0.9.0-alpha_windows-x64.zip",
-      "url": "",
-      "sha256": "b85a4c67c47e87b850a5df221ed3e7b5ff9b4ad708554f26be4f50b6d1739ec2",
-      "size": 136606714,
-      "installFolder": "Flux Motion",
-      "executable": "Flux Motion.exe",
-      "linuxExecutable": "flux-motion",
-      "packageRoot": "",
-      "kind": "application",
-      "archiveLimit": 3,
-      "changelog": {
-        "fromVersion": "2027 - v0.8.90-alpha",
-        "version": "2027 - v0.9.0-alpha",
-        "entries": [
-          "Ten new template collections, each with a stinger: eight after television programmes, Gaming and Retro.",
-          "The template collections were drawn again with larger type and plainer shapes.",
-          "Four new virtual sets: two for news and current affairs, two for podcasts.",
-          "Gradients on wide or tall shapes export to Motion Graphics Templates as they are drawn."
-        ]
-      }
-    },
-    {
-      "id": "motion-obs",
-      "name": "Flux Motion Plugin for OBS",
-      "tagline": "OBS plugin",
-      "description": "Plays Flux Motion projects inside OBS Studio.",
-      "version": "2027 - v0.8.90-alpha",
-      "accent": "#14c9b3",
-      "glyph": "FX",
-      "icon": ":/flux/icons/flux-motion-obs.svg",
-      "package": "../Flux Motion Plugin for OBS/Flux_Motion_Plugin_for_OBS_2027_-_v0.8.90-alpha_windows-x64.zip",
-      "url": "",
-      "sha256": "885344044fca4701067022362b83dbbab813cf674c4ee550b752ff7cf81a054b",
-      "size": 60547754,
-      "installFolder": "flux-motion",
-      "executable": "flux-motion.dll",
-      "linuxExecutable": "bin/64bit/flux-motion.so",
-      "packageRoot": "flux-motion",
-      "kind": "obs-plugin",
-      "archiveLimit": 3,
-      "changelog": {
-        "fromVersion": "2027 - v0.8.80-alpha",
-        "version": "2027 - v0.8.90-alpha",
-        "entries": [
-          "IES lights and responsive 16:9 / 9:16 titles from Flux Motion.",
-          "Graphics no longer freeze while the log file is written.",
-          "Less processor work for scene masks, and even frame pacing."
-        ]
-      }
-    },
     {
       "id": "broadcaster",
       "name": "Flux Broadcaster",
       "tagline": "Live production and streaming",
       "description": "Mix scenes, sources and audio, then stream and record with GPU compositing and Flux Motion titles.",
-      "version": "2027 - v0.9.0-alpha",
+      "version": "2027 - v0.9.0",
       "accent": "#2f7df6",
       "glyph": "FB",
       "icon": ":/flux/icons/flux-broadcaster.svg",
-      "package": "../Flux Broadcaster/Flux_Broadcaster_2027_-_v0.9.0-alpha_windows-x64.zip",
+      "package": "../Flux Broadcaster/Flux_Broadcaster_2027_-_v0.9.0_windows-x64.zip",
       "url": "",
-      "sha256": "13067d1b332c8d0bcb25fe572e9ad025d9b4ba575b7b92db2fa86fded923c2a9",
-      "size": 103344846,
+      "sha256": "0ce19ed62b0d388d4cf69092ac26cc829bc0c4f15d61c3ed301919b0b94b43b4",
+      "size": 103414207,
       "installFolder": "Flux Broadcaster",
       "executable": "Flux Broadcaster.exe",
       "platforms": [
@@ -114,15 +25,12 @@
       "kind": "application",
       "archiveLimit": 3,
       "changelog": {
-        "fromVersion": "2027 - v0.8.93-alpha",
-        "version": "2027 - v0.9.0-alpha",
+        "fromVersion": "2027 - v0.9.0-alpha",
+        "version": "2027 - v0.9.0",
         "entries": [
-          "Wizards for the first setup, new scene collections and new profiles; each can be skipped.",
-          "First scenes made with a collection of graphics (needs Flux Motion).",
-          "Accounts belong to the profile; sign-in to Facebook and Instagram with a Meta application of your own.",
-          "Mixer scale, peaks and clip lamp, and audio filters on the master.",
-          "Fixed: media files are decoded by the graphics card again.",
-          "Sources play once the window is open."
+          "What is running shows at the right of the status bar, with the time left.",
+          "Remuxing to MP4 can be stopped.",
+          "The window opens on the display it was on the last time."
         ]
       }
     },
@@ -131,11 +39,11 @@
       "name": "Flux Broadcaster for Stream Deck",
       "tagline": "Keys and dials for live production",
       "description": "Switch scenes, mix audio, cue graphics, stream and record from an Elgato Stream Deck.",
-      "version": "2027 - v0.9.0-alpha",
+      "version": "2027 - v0.9.0",
       "accent": "#2f7df6",
       "glyph": "SD",
       "icon": ":/flux/icons/flux-broadcaster-streamdeck.svg",
-      "package": "../Flux Broadcaster Stream Deck/Flux_Broadcaster_Stream_Deck_2027_-_v0.9.0-alpha_windows-x64.zip",
+      "package": "../Flux Broadcaster Stream Deck/Flux_Broadcaster_Stream_Deck_2027_-_v0.9.0_windows-x64.zip",
       "url": "",
       "sha256": "7af627f04e642c7b988090292954fcdb0d290307e9f01ddf94e03de6bfa4d71a",
       "size": 98060,
@@ -148,11 +56,95 @@
       "kind": "streamdeck-plugin",
       "archiveLimit": 3,
       "changelog": {
-        "fromVersion": "2027 - v0.8.90-alpha",
-        "version": "2027 - v0.9.0-alpha",
+        "fromVersion": "2027 - v0.9.0-alpha",
+        "version": "2027 - v0.9.0",
         "entries": [
-          "The Scene key can bring a scene together with a camera of its virtual set.",
-          "Update together with Flux Broadcaster 0.9.0."
+          "Same version as Flux Broadcaster; nothing else changed."
+        ]
+      }
+    },
+    {
+      "id": "encoder",
+      "name": "Flux Encoder",
+      "tagline": "Media encoder",
+      "description": "Encodes video with FFmpeg, using hardware acceleration when available.",
+      "version": "2027 - v0.9.0",
+      "accent": "#7457ff",
+      "glyph": "FE",
+      "icon": ":/flux/icons/flux-encoder.svg",
+      "package": "../Flux Encoder/Flux_Encoder_2027_-_v0.9.0_windows-x64.zip",
+      "url": "",
+      "sha256": "2143a0c5d3c7f514f6d444630828b5b54a9da26ba4aea6870bfbe632d1f9da68",
+      "size": 237519209,
+      "installFolder": "Flux Encoder",
+      "executable": "Flux Encoder.exe",
+      "linuxExecutable": "flux-encoder",
+      "packageRoot": "",
+      "kind": "application",
+      "archiveLimit": 3,
+      "changelog": {
+        "fromVersion": "2027 - v.0.8.50-alpha",
+        "version": "2027 - v0.9.0",
+        "entries": [
+          "New look, like the other applications, with one Settings window.",
+          "Exports the projects of Flux Vision.",
+          "Settings choose the encoder that new items of the queue start with."
+        ]
+      }
+    },
+    {
+      "id": "motion-editor",
+      "name": "Flux Motion",
+      "tagline": "Motion graphics editor",
+      "description": "Editor for broadcast graphics, titles and animated scenes.",
+      "version": "2027 - v0.9.0",
+      "accent": "#ff416c",
+      "glyph": "FM",
+      "icon": ":/flux/icons/flux-motion.svg",
+      "package": "../Flux Motion/Flux_Motion_2027_-_v0.9.0_windows-x64.zip",
+      "url": "",
+      "sha256": "7888a1565c1c0e01792366e1d11f876376bab0149cc168f8401ff431227d10d8",
+      "size": 136674609,
+      "installFolder": "Flux Motion",
+      "executable": "Flux Motion.exe",
+      "linuxExecutable": "flux-motion",
+      "packageRoot": "",
+      "kind": "application",
+      "archiveLimit": 3,
+      "changelog": {
+        "fromVersion": "2027 - v0.9.0-alpha",
+        "version": "2027 - v0.9.0",
+        "entries": [
+          "New look, like the other applications, with one Settings window.",
+          "The start window lists the recent projects and can search them.",
+          "Draws graphics and virtual sets for Flux Vision."
+        ]
+      }
+    },
+    {
+      "id": "motion-obs",
+      "name": "Flux Motion Plugin for OBS",
+      "tagline": "OBS plugin",
+      "description": "Plays Flux Motion projects inside OBS Studio.",
+      "version": "2027 - v0.9.0",
+      "accent": "#14c9b3",
+      "glyph": "FX",
+      "icon": ":/flux/icons/flux-motion-obs.svg",
+      "package": "../Flux Motion Plugin for OBS/Flux_Motion_Plugin_for_OBS_2027_-_v0.9.0_windows-x64.zip",
+      "url": "",
+      "sha256": "67f87f890913a4bab27c8314f53b1c3c4a5c645b5235a9f4e4adb00485862b03",
+      "size": 87272907,
+      "installFolder": "flux-motion",
+      "executable": "flux-motion.dll",
+      "linuxExecutable": "bin/64bit/flux-motion.so",
+      "packageRoot": "flux-motion",
+      "kind": "obs-plugin",
+      "archiveLimit": 3,
+      "changelog": {
+        "fromVersion": "2027 - v0.8.90-alpha",
+        "version": "2027 - v0.9.0",
+        "entries": [
+          "The ten template collections and four virtual sets that came to Flux Motion with v0.9.0-alpha."
         ]
       }
     },
@@ -161,14 +153,14 @@
       "name": "Flux Vision",
       "tagline": "Video editor",
       "description": "Edit video with multicam, automatic montage, effects and Flux Motion graphics.",
-      "version": "2027 - v0.5.0-alpha",
+      "version": "2027 - v0.9.0",
       "accent": "#f09a35",
       "glyph": "FV",
       "icon": ":/flux/icons/flux-vision.svg",
-      "package": "../Flux Vision/Flux_Vision_2027_-_v0.5.0-alpha_windows-x64.zip",
+      "package": "../Flux Vision/Flux_Vision_2027_-_v0.9.0_windows-x64.zip",
       "url": "",
-      "sha256": "640c0464fb2a21583c4da8a645b66ad0fe76a86f8557b304858a5fdbc6ce1a01",
-      "size": 101348856,
+      "sha256": "edc0ae360c7037c359a1f46e26b20356fcd70bd05d079be6a49e566089544913",
+      "size": 101444857,
       "installFolder": "Flux Vision",
       "executable": "Flux Vision.exe",
       "platforms": [
@@ -179,11 +171,12 @@
       "archiveLimit": 3,
       "changelog": {
         "fromVersion": "",
-        "version": "2027 - v0.5.0-alpha",
+        "version": "2027 - v0.9.0",
         "entries": [
-          "First version.",
+          "First public version.",
           "Multicam clips open as a timeline of their own, with a track for each camera.",
-          "Graphics and virtual sets need Flux Motion, and export needs Flux Encoder, both in versions newer than 0.9.0 and 0.8.50."
+          "The razor shows with a line where it will cut.",
+          "Graphics and virtual sets need Flux Motion, and export needs Flux Encoder, both 0.9.0 or newer."
         ]
       }
     }

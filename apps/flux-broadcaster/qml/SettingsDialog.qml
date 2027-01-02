@@ -1452,8 +1452,7 @@ FluxWindow {
                 ColumnLayout {
                     spacing: 10
                     Heading { text: "Flux Broadcaster" }
-                    Label { text: fluxDevelopmentVersion ? qsTr("Version %1 · Development Version %2").arg(fluxVersion).arg(fluxDevelopmentVersion)
-                                                         : qsTr("Version %1").arg(fluxVersion) }
+                    Label { text: qsTr("Version %1").arg(fluxVersion) }
                     Hint { text: (EngineController.stats.adapter || "") + (EngineController.stats.debugLayer ? " · D3D12 debug layer" : "") }
                     Divider {}
                     Label { text: qsTr("Data folder") }

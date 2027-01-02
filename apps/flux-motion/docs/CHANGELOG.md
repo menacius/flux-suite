@@ -1,3 +1,11 @@
+# 2027 - v0.9.0 — Development Version 598
+
+- New look, like Flux Broadcaster and Flux Vision: one header with the project,
+  the menus and the main buttons, panels with tabs, and a Layout button.
+- One Settings window with its pages in a list at the side.
+- The start window lists the recent projects and can search them.
+- The renderer draws graphics and virtual sets for Flux Vision.
+
 # 2027 - v0.9.0-alpha — Development Version 597
 
 - Two new virtual sets for podcasts, casual and warm. Virtual Solo Podcast is a
